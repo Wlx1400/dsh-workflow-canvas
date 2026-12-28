@@ -38,6 +38,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - 真实 GUI 验证：默认工作流选中 LLM →「仅运行节点」→ 输入改写为「请只回答：SINGLE-NODE-OK。不要解释。」→ 输出 `SINGLE-NODE-OK`；步骤仅「LLM」1 步（688 ms，56 in / 47 out tokens）；画布仅 LLM 绿色 ✓；无历史按钮、`runs/` 未创建；截图 `docs/screenshot-single-node.jpg`。
 - 真实 GUI 验证：点击节点面板「回答」→ 节点添加在画布中心并选中（未保存），`Ctrl+Z` 撤销后恢复；撤销禁用、重做可用；证明点击添加与历史集成正常。
 - 真实 GUI 验证（Agent 取消）：`开始 → Agent → 回答` 任务执行 `Start-Sleep -Seconds 30`，运行约 16.8 s 后点击「停止运行」→ 界面「运行已取消」、Agent 红色 `!`、历史 `RUN_CANCELLED`；DSH 会话日志显示 `pwsh` 子进程 `status=killed`、`tool/result` 为 `Error: tool call aborted`（AbortError/ABORTED）、`turn/end` 为 `aborted(hook: dify-studio workflow cancelled)`；截图 `docs/screenshot-agent-cancel.jpg`。
+- 真实 GUI 验证（Agent 超时）：`timeoutMs=3000` 的任务执行 `Start-Sleep -Seconds 20` → 约 3.2 s 后报「节点「Agent」失败：Agent 执行超时（AGENT_TIMEOUT）」，历史 `ms=3190, error=AGENT_TIMEOUT`；会话日志显示 pwsh job `killed`、`turn/end aborted(hook: dify-studio agent node timeout)`；截图 `docs/screenshot-agent-timeout.jpg`。
 - 真实 GUI 验证：临时 `开始 → Agent → 结束` 中 Agent Inspector 显示模型下拉（默认「DSH 默认模型（跟随设置）」）、推理强度输入与生效模型；展开下拉列出 22 个模型项；未实际以非默认模型运行 Agent（Host 路由测试覆盖）。
 - 测试：Host 冒烟覆盖模板/分支/变量/缺失变量/无效图/旧版迁移/BOM 容忍；tsc、构建、client smoke 通过。
 
@@ -94,6 +95,8 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ![Dify Studio Agent 取消验证](docs/screenshot-agent-cancel.jpg)
 
 ![Dify Studio 复制工作流](docs/screenshot-duplicate.jpg)
+
+![Dify Studio Agent 超时验证](docs/screenshot-agent-timeout.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

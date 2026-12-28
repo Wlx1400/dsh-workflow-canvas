@@ -219,4 +219,15 @@ export interface AgentNodeResult {
     - `turn/end`：`reason={kind:'aborted', reason:{kind:'hook', reason:'dify-studio workflow cancelled'}}`。
   - 结论：停止按钮 → `/run-stream` 断连 → Host AbortSignal → `executeAgentNode` 官方 `agent.cancel()` 全链路生效，Agent 工具循环被中止、正在运行的 `pwsh` 子进程被 kill、会话回合以 `aborted(hook)` 收敛，历史记为 `RUN_CANCELLED`。截图：`docs/screenshot-agent-cancel.jpg`。
 - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致）并移除 `runs/` 与临时脚本；该 Agent 会话按设计保留。
-- 仍未真实验证：工具审批挂起/批准（本机默认 `danger-full-access` 未触发）、Agent 自身 `timeoutMs` 超时真实路径、preset 错误（fake-ctx 覆盖）；本轮只验证了「取消」。
+- 仍未真实验证：工具审批挂起/批准（本机默认 `danger-full-access` 未触发）、preset 错误（fake-ctx 覆盖）；Agent 超时真实路径见 §12。
+
+## 12. 真实超时路径验证（2026-12-29 追加）
+
+- 场景：临时工作流 `开始 → Agent → 回答`；Agent 任务「请使用 shell 工具运行命令 Start-Sleep -Seconds 20，等它完成后只回答 DONE…」；`timeoutMs = 3000`，preset/cwd 留空。
+- 运行结果（不人工干预）：
+  - 约 3.2 s 后 `运行完成` 未出现，运行面板错误 banner：**「节点「Agent」失败：Agent 执行超时（AGENT_TIMEOUT）」**；画布开始绿色 ✓、Agent 红色 `!`、回答无标记；「历史 (1)」。
+  - `runs/default.json`：`status=error, source=stream, input="开始超时任务", ms=3190, error.code=AGENT_TIMEOUT, error.message="节点「Agent」失败：Agent 执行超时"`，无 `result`。
+  - DSH 会话 `721ad3a5-5e98-4e22-8a4c-be33096418f8` 日志：pwsh job `Start-Sleep -Seconds 20` → `job/settled status="killed", cause="kill"`；`turn/end reason={kind:'aborted', reason:{kind:'hook', reason:'dify-studio agent node timeout'}}`。
+  - 结论：`timeoutMs` 到点后 Agent 被官方 `agent.cancel()` 中止，工具子进程被 kill，回合以 `aborted(hook)` 收敛，节点以 `AGENT_TIMEOUT` 失败并写入历史。截图：`docs/screenshot-agent-timeout.jpg`。
+- 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致），移除 `runs/` 与临时脚本；该 Agent 会话按设计保留。
+- 仍未真实验证：工具审批挂起/批准（本机 `danger-full-access` 未触发）；preset 错误由 fake-ctx 覆盖；超时错误文本未包含具体 ms 值（仅 code/概述）。

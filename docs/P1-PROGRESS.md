@@ -223,7 +223,7 @@
 - Client（lead）：Inspector 头部新增「▶ 仅运行节点」；点击打开小型模态框（标题「仅运行节点 · 节点名」、说明、输入 textarea 预填当前 Start 默认输入可改写、提示上下游为空、运行/取消、遮罩/Esc）；`executeRun({kind:'single'}, inputOverride)` 复用流式运行发送 `onlyNodeId`+`input`；状态「正在单独运行节点→已单独运行节点」；结果标签「仅运行节点 · 节点名」+ 提示；仅该节点显示运行态标记；不刷新历史。
 - 真实 GUI 验证（默认工作流 `开始 → LLM → 结束`）：选中 LLM →「仅运行节点」弹窗预填 Start 默认输入；改为「请只回答：SINGLE-NODE-OK。不要解释。」→ 运行：状态「已单独运行节点「LLM」」，输出标签「仅运行节点 · LLM」+「仅执行当前节点（未执行上游/下游，不记录运行历史）」，最终输出 **`SINGLE-NODE-OK`**；步骤仅「LLM」1 步（688 ms，模型 `qwen-token-plan-cn/deepseek-v4.1-flash`，tokens 56 in / 47 out）；画布只有 LLM 绿色 ✓（开始/结束无标记）；运行面板无「历史」按钮；`runs/` 目录不存在（无历史写入）；默认工作流 SHA-256 `B147…CB0FF` 未变；截图 `docs/screenshot-single-node.jpg`。
 - 测试：新增 `tests/single-node-smoke.mjs`（单节点事件序列/输入覆盖/answer/start/template/未知节点/非法值/互斥/取消/失败/历史跳过/既有回归）通过；`node-debug`、`host`、`stream`、`cancel`、`run-history`、`tool`、`answer`、`client` 冒烟、tsc、构建全部通过。
-- 限制/未覆盖：不支持手动注入 variables/outputs 或上游上下文，引用上游会 `VARIABLE_NOT_FOUND`；不做图校验；仅 `/run-stream`；不写历史；真实 GUI 未验证弹窗取消/停止、错误节点展示与其它节点类型单跑（single-node-smoke 覆盖）；Tool 节点仍未实现；Agent 审批/取消真实路径待补测。
+- 限制/未覆盖：不支持手动注入 variables/outputs 或上游上下文，引用上游会 `VARIABLE_NOT_FOUND`；不做图校验；仅 `/run-stream`；不写历史；真实 GUI 未验证弹窗取消/停止、错误节点展示与其它节点类型单跑（single-node-smoke 覆盖）；Tool 节点仍未实现；Agent 取消与超时真实路径已分别于 1.19/1.21 验证，审批路径待补测。
 
 ### 1.19 画布点击添加节点 + Agent 取消真实路径验证（2026-12-29 追加）
 
@@ -244,6 +244,14 @@
 - 测试：新增 `tests/duplicate-smoke.mjs`（副本名称/内容深比较、源不可变、相互独立、运行历史隔离、错误信封、损坏源、虚拟默认、create/save/delete/bootstrap 回归）通过；`host`、`run-history`、`monitor`、`tool`、`single-node`、`client` 冒烟、tsc、构建全部通过。
 - 限制/未覆盖：不复制运行历史/知识库/发布状态（当前发布为全局工具无每应用状态）；副本名称不要求唯一；真实 GUI 未验证 dirty 确认路径与虚拟默认复制（Host 测试覆盖虚拟默认）。
 
+### 1.21 Agent 超时真实路径验证（2026-12-29 追加）
+
+- 临时 `开始 → Agent → 回答`：任务用 shell 执行 `Start-Sleep -Seconds 20`，`timeoutMs=3000`，preset/cwd 留空。
+- 结果（不人工干预）：约 3.2 s 后错误 banner「节点「Agent」失败：Agent 执行超时（AGENT_TIMEOUT）」；开始绿色 ✓、Agent 红色 `!`、回答无标记；历史 (1)；`runs/default.json` → `status=error, source=stream, input="开始超时任务", ms=3190, error.code=AGENT_TIMEOUT, error.message="节点「Agent」失败：Agent 执行超时"`，无 result。
+- DSH 会话 `721ad3a5-5e98-4e22-8a4c-be33096418f8`：pwsh job `Start-Sleep -Seconds 20` → `job/settled status="killed", cause="kill"`；`turn/end reason={kind:'aborted', reason:{kind:'hook', reason:'dify-studio agent node timeout'}}`。证明 `timeoutMs` 到点后走官方 cancel 中止工具循环并 kill 子进程。
+- 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致）、移除 `runs/` 与临时脚本；该 Agent 会话按设计保留；截图 `docs/screenshot-agent-timeout.jpg`。
+- 仍未真实验证：工具审批挂起/批准（本机 danger-full-access 未触发）、preset 错误（fake 测试覆盖）；错误文本未包含具体毫秒值。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -255,7 +263,7 @@
 - Tool 节点（多工作流、撤销重做、流式输出、取消运行、运行历史、运行到此节点、仅运行节点、Agent 模型覆盖 UI、Answer 节点已具备并实测/验证）；
 - Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
 - 视觉回归：浅色主题、拖拽新增节点/连线的自动 UI 测试（窄容器已在约 175% 界面缩放实测；本轮真实 GUI 验证为手工点击 + 临时工作流文件）；
-- Agent 节点的审批/超时真实路径与 cwd 工具边界待补测（取消真实路径已于 1.19 验证）。
+- Agent 节点的审批真实路径与 cwd 工具边界待补测（取消已于 1.19、超时已于 1.21 验证）。
 
 ## 4. 下一步
 

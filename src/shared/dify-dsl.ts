@@ -78,6 +78,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   'if-else': 'if-else',
   'template-transform': 'template-transform',
   'variable-assigner': 'variable-assigner',
+  agent: 'agent',
   assigner: 'variable-assigner', // legacy alias
 }
 
@@ -91,6 +92,7 @@ const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   'if-else': 'if-else',
   'template-transform': 'template-transform',
   'variable-assigner': 'variable-assigner',
+  agent: 'agent',
 }
 
 /** Dify if-else comparison operator strings -> Studio operators. */
@@ -648,6 +650,13 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         }
         break
       }
+      case 'agent': {
+        const { system, user } = convertLlmPromptTemplate(entry.data.prompt_template, warnings)
+        if (system.length > 0) nodeData.systemPrompt = convertImportText(system.join('\n\n'), ctx)
+        nodeData.prompt = user.length > 0 ? convertImportText(user.join('\n\n'), ctx) : '{{input}}'
+        warnings.push('Dify Agent 节点的策略/工具/模型配置未导入：使用 DSH Agent 默认 preset 与工具；需要时请设置 Agent 节点的 presetId / 工作目录')
+        break
+      }
       case 'code': {
         const languageRaw = asString(entry.data.code_language) ?? 'python3'
         if (languageRaw !== 'python3' && languageRaw !== 'javascript') {
@@ -1078,6 +1087,31 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         warnings.push(`变量赋值节点「${data.title || node.id}」导出为 sys.* 工作流变量（Dify 旧版 items 格式）`)
         break
       }
+      case 'agent': {
+        const promptItems: Array<Record<string, unknown>> = []
+        if (typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== '') {
+          promptItems.push({ role: 'system', text: convertExportText(data.systemPrompt) })
+        }
+        promptItems.push({
+          role: 'user',
+          text: convertExportText(typeof data.prompt === 'string' && data.prompt.trim() !== '' ? data.prompt : '{{#sys.query#}}'),
+        })
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            prompt_template: promptItems,
+            agent_strategy_provider_name: '',
+            agent_strategy_name: '',
+            agent_parameters: {},
+            tools: [],
+          },
+        })
+        warnings.push(`Agent 节点「${data.title || node.id}」导出为占位 Dify agent 节点：Dify 侧需重新配置 Agent 策略与工具；Dify agent 节点导入时仍会被跳过`)
+        break
+      }
     }
   }
 
@@ -1100,6 +1134,6 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       graph: { nodes, edges },
     },
   }
-  warnings.push('导出为 Dify DSL 0.7.0 子集：不支持 answer/tool/agent/知识库/迭代/循环等节点，多 case 条件分支只导出第一个 case')
+  warnings.push('导出为 Dify DSL 0.7.0 子集：不支持 answer/tool/知识库/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case')
   return { dsl, warnings }
 }

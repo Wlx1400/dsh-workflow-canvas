@@ -210,6 +210,36 @@ assert.ok(res.payload.value.path, 'export should return the saved path')
 assert.match(res.payload.value.path, /exports/)
 const exportedText = await readFile(res.payload.value.path, 'utf8')
 assert.match(exportedText, /0\.7\.0/)
+// Dify agent node -> Studio agent (simplified); Studio agent -> placeholder Dify agent on export.
+const difyAgentDsl = {
+  version: '0.7.0',
+  kind: 'app',
+  app: { name: 'Agent DSL', mode: 'workflow' },
+  workflow: {
+    graph: {
+      nodes: [
+        { id: 'agent_start', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'start', title: 'Start', variables: [{ variable: 'question', label: 'Question', type: 'text-input', default: 'hi' }] } },
+        { id: 'agent_node', type: 'custom', position: { x: 240, y: 0 }, data: { type: 'agent', title: 'Agent', prompt_template: [{ role: 'user', text: 'Do {{#agent_start.question#}}' }], agent_strategy_name: 'function_calling', tools: [] } },
+        { id: 'agent_end', type: 'custom', position: { x: 480, y: 0 }, data: { type: 'end', title: 'End' } },
+      ],
+      edges: [
+        { id: 'ae1', source: 'agent_start', target: 'agent_node', sourceHandle: 'source', targetHandle: 'target' },
+        { id: 'ae2', source: 'agent_node', target: 'agent_end', sourceHandle: 'source', targetHandle: 'target' },
+      ],
+    },
+  },
+}
+res = await call('import-dsl', { dsl: difyAgentDsl })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+const importedAgent = res.payload.value.workflow.workflow.graph.nodes.find((node) => node.type === 'agent')
+assert.ok(importedAgent, 'agent node should be imported')
+assert.equal(importedAgent.data.prompt, 'Do {{input}}')
+assert.ok(res.payload.value.warnings.some((warning) => /Agent/.test(warning)))
+res = await call('export-dsl', { workflow: res.payload.value.workflow })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+const exportedAgent = res.payload.value.dsl.workflow.graph.nodes.find((node) => node.data.type === 'agent')
+assert.ok(exportedAgent, 'agent node should be exported as a Dify agent placeholder')
+assert.ok(res.payload.value.warnings.some((warning) => /Agent/.test(warning)))
 res = await call('import-dsl', { dsl: {} })
 assert.equal(res.status, 400)
 assert.match(res.payload.error.code, /^DIFY_DSL_/)
@@ -438,6 +468,17 @@ res = await call('run', {
 })
 assert.equal(res.status, 503)
 assert.equal(res.payload.error.code, 'CODE_SANDBOX_UNAVAILABLE')
+
+// 16b. Agent node fails closed when the DSH agent service is unavailable (fake ctx has none).
+res = await call('run', {
+  workflow: wf('agent-no-service', [
+    node('s', 'start', '开始', { input: 'hi' }),
+    node('a', 'agent', 'Agent', { prompt: 'do something' }),
+    node('e', 'end', '结束'),
+  ], [edge('s', 'a'), edge('a', 'e')]),
+})
+assert.equal(res.status, 503)
+assert.equal(res.payload.error.code, 'AGENT_SERVICE_UNAVAILABLE')
 
 // 17. cleanup disposer removes the route and data directory can be removed
 for (const dispose of disposers) dispose()

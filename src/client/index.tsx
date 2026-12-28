@@ -64,6 +64,7 @@ const zh = {
   'palette.title': '节点',
   'palette.start': '开始',
   'palette.llm': 'LLM',
+  'palette.agent': 'Agent',
   'palette.end': '结束',
   'palette.startDesc': '工作流入口与用户输入',
   'palette.llmDesc': '调用 DSH 模型',
@@ -142,6 +143,7 @@ const zh = {
   'palette.codeDesc': '运行 Python / JavaScript 片段',
   'palette.http': 'HTTP',
   'palette.httpDesc': '发起受控 HTTP 请求',
+  'palette.agentDesc': '运行真实 DSH Agent（带工具循环）',
   'inspector.language': '语言',
   'inspector.code': '代码',
   'inspector.codeHint': '定义 main(inputs) 并返回 JSON 可序列化对象；inputs 含 input（上游文本）、vars（工作流变量）、nodes（已执行节点输出）。',
@@ -164,6 +166,16 @@ const zh = {
   'inspector.copied': '已复制：',
   'inspector.copyFailed': '复制失败（剪贴板不可用）',
   'inspector.copyVar': '点击复制引用',
+  'inspector.agentTask': '任务 / Prompt',
+  'inspector.agentTaskHint': '支持变量；会作为用户消息发送给 DSH Agent。',
+  'inspector.agentPreset': 'Agent Preset（可选）',
+  'inspector.agentPresetHint': '留空使用部署默认（standard）；例如 standard / minimal / ptc / cordis（以本机 preset 为准）。',
+  'inspector.agentCwd': '工作目录（可选）',
+  'inspector.agentCwdHint': '留空使用 DSH 默认工作目录；Agent 的工具将在此目录执行。',
+  'inspector.agentTimeout': '超时（毫秒）',
+  'inspector.agentMaxSteps': '最大步数（可选，软上限）',
+  'inspector.agentModelNote': 'Agent 节点使用 DSH 默认模型；节点级模型覆盖暂未在本 UI 暴露。',
+  'inspector.agentHint': '节点会创建一个真实 DSH Agent 会话（带工具循环）；需要审批的工具调用会挂起等待，在超时前到对应会话中批准。',
 }
 
 const en: Record<keyof typeof zh, string> = {
@@ -192,6 +204,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.title': 'Nodes',
   'palette.start': 'Start',
   'palette.llm': 'LLM',
+  'palette.agent': 'Agent',
   'palette.end': 'End',
   'palette.startDesc': 'Workflow entry and user input',
   'palette.llmDesc': 'Call a DSH model',
@@ -270,6 +283,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.codeDesc': 'Run a Python / JavaScript snippet',
   'palette.http': 'HTTP',
   'palette.httpDesc': 'Make a guarded HTTP request',
+  'palette.agentDesc': 'Run a real DSH agent with a tool loop',
   'inspector.language': 'Language',
   'inspector.code': 'Code',
   'inspector.codeHint': 'Define main(inputs) returning a JSON-serializable value; inputs contains input, vars and nodes.',
@@ -292,6 +306,16 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.copied': 'Copied: ',
   'inspector.copyFailed': 'Copy failed (clipboard unavailable)',
   'inspector.copyVar': 'Click to copy reference',
+  'inspector.agentTask': 'Task / prompt',
+  'inspector.agentTaskHint': 'Supports variables; sent as the user message to the DSH agent.',
+  'inspector.agentPreset': 'Agent preset (optional)',
+  'inspector.agentPresetHint': 'Empty uses the deployment default (standard); for example standard / minimal / ptc / cordis, as installed here.',
+  'inspector.agentCwd': 'Working directory (optional)',
+  'inspector.agentCwdHint': 'Empty uses the DSH default working directory; the agent runs tools there.',
+  'inspector.agentTimeout': 'Timeout (ms)',
+  'inspector.agentMaxSteps': 'Max steps (optional, soft cap)',
+  'inspector.agentModelNote': 'Agent nodes use the DSH default model; per-node model overrides are not exposed in this UI yet.',
+  'inspector.agentHint': 'Creates a real DSH agent session with a tool loop. Tool calls that need approval stay paused until approved in that session or the timeout expires.',
 }
 
 interface ModelSelection {
@@ -401,6 +425,7 @@ interface NodeLabels {
   assigner: string
   code: string
   http: string
+  agent: string
   input: string
 }
 
@@ -413,6 +438,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   'variable-assigner': 'var(--dsw-alias-state-success-primary, #3aa675)',
   code: 'var(--dsw-alias-button-info-fill, #4d7cff)',
   http: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
+  agent: 'var(--dsw-alias-button-info-fill, #4d7cff)',
 }
 
 const NODE_TAGS: Record<StudioNodeKind, string> = {
@@ -424,6 +450,7 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   'variable-assigner': 'VAR',
   code: 'CODE',
   http: 'HTTP',
+  agent: 'AGENT',
 }
 
 function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labels: NodeLabels): Node {
@@ -462,6 +489,16 @@ function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labe
       body: '',
       timeoutMs: 30000,
     }
+  } else if (kind === 'agent') {
+    data = {
+      kind,
+      title: labels.agent,
+      prompt: '{{input}}',
+      systemPrompt: '',
+      presetId: '',
+      cwd: '',
+      timeoutMs: 180000,
+    }
   } else {
     data = { kind, title: labels.end }
   }
@@ -489,6 +526,9 @@ function nodePreview(data: StudioNodeData): string {
   }
   if (data.kind === 'http') {
     return `${data.method ?? 'GET'} ${data.url ?? ''}`.trim()
+  }
+  if (data.kind === 'agent') {
+    return `Agent · ${data.presetId || 'standard'}\n${data.prompt?.trim() || '{{input}}'}`
   }
   const model = data.provider && data.model ? `${data.provider} / ${data.model}` : ''
   const prompt = data.prompt?.trim() || '{{input}}'
@@ -545,6 +585,7 @@ const nodeTypes = {
   'variable-assigner': StudioNodeView,
   code: StudioNodeView,
   http: StudioNodeView,
+  agent: StudioNodeView,
 }
 
 function useLocaleTick(locale: { subscribe?: (listener: () => void) => () => void } | undefined): number {
@@ -704,6 +745,7 @@ function StudioPage({ locale }: StudioPageProps) {
       assigner: t('palette.assigner'),
       code: t('palette.code'),
       http: t('palette.http'),
+      agent: t('palette.agent'),
       input: t('run.defaultInput'),
     })
     setNodes((nds) => [...nds, node])
@@ -733,7 +775,7 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent']
     if (!templateKinds.includes(selectedData.kind)) return []
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
     for (const item of nodes) {
@@ -1046,6 +1088,7 @@ function StudioPage({ locale }: StudioPageProps) {
       title: t('palette.section.model'),
       items: [
         { kind: 'llm' as const, label: t('palette.llm'), desc: t('palette.llmDesc'), glyph: 'AI' },
+        { kind: 'agent' as const, label: t('palette.agent'), desc: t('palette.agentDesc'), glyph: 'AG' },
       ],
     },
     {
@@ -1441,6 +1484,85 @@ function StudioPage({ locale }: StudioPageProps) {
                   >
                     {t('inspector.addAssignment')}
                   </button>
+                  <p className="dify-inspector-hint">{t('inspector.varHint')}</p>
+                </>
+              )}
+              {selectedData.kind === 'agent' && (
+                <>
+                  <label className="dify-field">
+                    <span>{t('inspector.agentTask')}</span>
+                    <textarea
+                      value={selectedData.prompt ?? ''}
+                      onChange={(event) => updateSelectedData({ prompt: event.target.value })}
+                      rows={6}
+                      placeholder="{{input}}"
+                    />
+                    <small>{t('inspector.agentTaskHint')}</small>
+                  </label>
+                  <label className="dify-field">
+                    <span>{t('inspector.systemPrompt')}</span>
+                    <textarea
+                      value={selectedData.systemPrompt ?? ''}
+                      onChange={(event) => updateSelectedData({ systemPrompt: event.target.value })}
+                      rows={4}
+                      placeholder="You are a helpful coding agent."
+                    />
+                  </label>
+                  <label className="dify-field">
+                    <span>{t('inspector.agentPreset')}</span>
+                    <input
+                      value={selectedData.presetId ?? ''}
+                      onChange={(event) => updateSelectedData({ presetId: event.target.value })}
+                      placeholder="standard"
+                      spellCheck={false}
+                    />
+                    <small>{t('inspector.agentPresetHint')}</small>
+                  </label>
+                  <label className="dify-field">
+                    <span>{t('inspector.agentCwd')}</span>
+                    <input
+                      value={selectedData.cwd ?? ''}
+                      onChange={(event) => updateSelectedData({ cwd: event.target.value })}
+                      placeholder="F:\\path\\to\\repo"
+                      spellCheck={false}
+                    />
+                    <small>{t('inspector.agentCwdHint')}</small>
+                  </label>
+                  <label className="dify-field">
+                    <span>{t('inspector.agentTimeout')}</span>
+                    <input
+                      type="number"
+                      min={1000}
+                      max={600000}
+                      step={1000}
+                      value={selectedData.timeoutMs ?? 180000}
+                      onChange={(event) => updateSelectedData({ timeoutMs: Number(event.target.value) || undefined })}
+                    />
+                  </label>
+                  <label className="dify-field">
+                    <span>{t('inspector.agentMaxSteps')}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={1000}
+                      step={1}
+                      value={selectedData.maxSteps ?? ''}
+                      onChange={(event) => updateSelectedData({ maxSteps: event.target.value === '' ? undefined : Number(event.target.value) })}
+                      placeholder="—"
+                    />
+                  </label>
+                  <div className="dify-model-note">
+                    <span>{t('inspector.model')}</span>
+                    <strong>
+                      {selectedData.provider && selectedData.model
+                        ? `${selectedData.provider} / ${selectedData.model}`
+                        : model
+                          ? `${model.provider} / ${model.model}${model.reasoningEffort ? ` · ${model.reasoningEffort}` : ''}`
+                          : t('inspector.modelNone')}
+                    </strong>
+                    <small>{t('inspector.agentModelNote')}</small>
+                  </div>
+                  <p className="dify-inspector-hint">{t('inspector.agentHint')}</p>
                   <p className="dify-inspector-hint">{t('inspector.varHint')}</p>
                 </>
               )}

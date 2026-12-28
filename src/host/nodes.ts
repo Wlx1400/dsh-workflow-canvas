@@ -2,6 +2,7 @@ import { StudioError } from './errors'
 import { callModel, type ModelCallUsage } from './llm'
 import { executeCode } from './code-node'
 import { executeHttp } from './http-node'
+import { executeAgentNode } from './agent-node'
 import { compareValues, resolveTemplate, type TemplateContext } from './template'
 import type { StudioHostConfig } from './storage'
 import type { StudioNode, StudioNodeKind } from '../shared/workflow'
@@ -125,6 +126,50 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       config: exec.config,
     })
     return { text: result.text, fields: result.fields }
+  },
+
+  async agent(exec) {
+    const data = exec.node.data
+    const context = templateContext(exec)
+    const taskTemplate = typeof data.prompt === 'string' && data.prompt.trim() !== '' ? data.prompt : '{{input}}'
+    const task = resolveTemplate(taskTemplate, context)
+    const systemPrompt = typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== ''
+      ? resolveTemplate(data.systemPrompt, context)
+      : undefined
+    const result = await executeAgentNode({
+      ctx: exec.ctx,
+      config: exec.config,
+      task,
+      ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+      ...(data.presetId ? { agentPreset: data.presetId } : {}),
+      ...(data.provider ? { provider: data.provider } : {}),
+      ...(data.model ? { model: data.model } : {}),
+      ...(data.reasoningEffort ? { reasoningEffort: data.reasoningEffort } : {}),
+      ...(data.cwd ? { cwd: data.cwd } : {}),
+      ...(typeof data.timeoutMs === 'number' ? { timeoutMs: data.timeoutMs } : {}),
+      ...(typeof data.maxSteps === 'number' ? { maxSteps: data.maxSteps } : {}),
+    })
+    const fields: Record<string, string> = {
+      sessionId: result.sessionId,
+      provider: result.provider,
+      model: result.model,
+      steps: String(result.steps),
+      toolCalls: String(result.toolCalls),
+      turnEndReason: result.turnEndReason,
+      ...(result.preset ? { preset: result.preset } : {}),
+      ...(result.usage ? {
+        inputTokens: String(result.usage.inputTokens ?? 0),
+        outputTokens: String(result.usage.outputTokens ?? 0),
+        ...(typeof result.usage.totalTokens === 'number' ? { totalTokens: String(result.usage.totalTokens) } : {}),
+      } : {}),
+    }
+    return {
+      text: result.text,
+      fields,
+      ...(result.usage ? { usage: result.usage } : {}),
+      provider: result.provider,
+      model: result.model,
+    }
   },
 }
 

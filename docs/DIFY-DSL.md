@@ -105,3 +105,9 @@ node tests/dify-dsl-smoke.mjs
     `saveToFile: true` 时以 `yaml` 序列化写到 `$DSH_HOME/dify-studio/exports/<appName>-<timestamp>.dify.yml` 并返回绝对路径。
 - Client：工具栏「导入 DSL」用原生文件选择器读取 `.yml/.yaml/.json`，`yaml.parse` 后调用 import API，替换画布并标为未保存；「导出 DSL」调用 export API（`saveToFile: true`），在底部状态显示导出路径，warnings 显示在顶部 banner。
 - 真实 GUI 验证：导出默认工作流得到 `version: 0.7.0` 的 YAML 文件；导入 `docs/examples/sample.dify.yml` 后运行输出 `Imported: hello from dify`。
+
+## Agent 节点映射（2026-12-29 追加）
+
+- Studio `agent` → Dify `agent` 节点占位导出：写入 `prompt_template`（system/user）与空的 `agent_strategy_*` / `agent_parameters` / `tools`，并 warning 提示 Dify 侧需重新配置策略与工具。
+- Dify `agent` → Studio `agent` 简化导入：`prompt_template` 的 system/user 合并为 `systemPrompt`/`prompt`（无 user 时 prompt 用 `{{input}}`）；Dify 的 Agent 策略、工具与模型丢弃并 warning；presetId/cwd 不映射（由 DSH 侧配置）。
+- 此前支持矩阵中“其他（含 agent）跳过”的说明以本节为准；`dify-dsl-smoke` 的 8 类节点基础用例仍通过。

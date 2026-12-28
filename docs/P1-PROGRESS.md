@@ -1,6 +1,6 @@
 # P1 进度记录（2026-12-28）
 
-状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流与 Dify DSL 子集导入导出已完成**（8 类节点 + 多工作流 + DSL）。Tool / Answer、撤销重做、流式输出仍在后续批次。
+状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点已完成**（9 类节点 + 多工作流 + DSL）。Tool / Answer、撤销重做、流式输出仍在后续批次。
 
 ## 1. 本轮完成
 
@@ -119,6 +119,17 @@
 - 真实 GUI 验证：选中 LLM 节点可见模型覆盖下拉/默认模型提示/温度/推理强度；滚动到 Inspector 底部可见「可用变量」并展开，点击条目后底部显示 `已复制：{{#nodes.end_1.text#}}`（该条目随后已从列表排除，避免引用结束节点）。
 - 未手工验证：通过下拉实际切换模型后运行（Host 冒烟覆盖请求参数；UI 下拉选项来自 `bootstrap.models`）；浅色主题下新增控件外观。
 
+### 1.10 Agent 节点（真实 DSH Agent，2026-12-29 追加）
+
+- 子代理 `agent-node-dev` 研究并实现 `src/host/agent-node.ts`：在 host 插件 HTTP 上下文无父 Agent 时，走官方 `ctx.agents.create()` + `agent.followup()` + `whenIdle()`（而非需要父 Agent 的 `subagents.startActivation`）；setup 内 mount preset 并注入自定义系统提示词段；通过官方 `cancel` 处理超时/取消；从会话日志读取 `turn/end`、assistant 文本、usage、`tool/call` 计数；`dispose()` 后保留持久化会话日志。
+- 集成：`nodes.ts` 增加 `agent` 执行器；`workflow.ts` 增加 `agent` 节点及 `presetId/cwd/maxSteps/timeoutMs`；Client 增加 Agent 节点（模型分组面板）、Inspector（任务 Prompt、System Prompt、preset、工作目录、超时、最大步数、模型说明）与可用变量面板支持。
+- 真实 GUI 验证：`开始 → Agent → 结束`，任务为“用 shell 工具只读列出当前目录最多 3 项并总结”；preset/cwd 留空；运行完成，Agent 步骤 3269 ms，模型 `qwen-token-plan-cn / deepseek-v4.1-flash`，输出正确列出 `plugin-manager`、`node_modules`、`cordis.patch.yml` 并说明未修改文件。
+- 会话/工具证据：新会话 `a6164d85-f5f4-4d66-8235-a63b685c4ba2` 落盘（`_no-cwd`，41 KB）；解压 `session.v4.jsonl.zst` 确认 `tool/call=1`、`tool/result=1`、实际 `pwsh` + `Get-ChildItem`/`Select-Object`；`assistant/message=2`、`turn/end=1`。会话按设计保留。
+- 重要观察：未指定 cwd 时工具默认运行在 `C:\Users\wlx20\.dsh\profiles\desktop`（DSH 默认目录）；编程任务应填写 Agent 节点的 cwd 为目标仓库。
+- 测试：`tests/agent-node-smoke.mjs`（15 例 fake-ctx）通过；`host-smoke` 新增无 Agent 服务时 fail closed（503 `AGENT_SERVICE_UNAVAILABLE`）；`tsc`、构建、DSL 冒烟、client smoke 均通过。
+- 限制/未验证：真实审批挂起/批准、超时/取消、preset 错误路径未在 GUI 验证（fake-ctx 覆盖）；Agent 节点 UI 尚未暴露模型覆盖（Host 支持 provider/model 覆盖）；单轮任务；Dify DSL 中 Studio Agent 导出为占位 Dify agent，Dify agent 导入为简化映射（策略/工具丢弃 + warning）。
+- 截图：`docs/screenshot-agent.jpg`。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -129,8 +140,9 @@
 - 变量选择器目前为「可用变量面板 + 点击复制」，尚未做成自动插入当前输入框的光标位置；单节点调试、边缘校验 UI 待做；
 - 撤销重做、流式输出、运行历史（多工作流与命名已具备；切换/删除/新建已实测）；
 - Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
-- 视觉回归：浅色主题、窄窗口、拖拽新增节点/连线的自动 UI 测试（本轮真实 GUI 验证为手工点击 + 临时工作流文件）。
+- 视觉回归：浅色主题、窄窗口、拖拽新增节点/连线的自动 UI 测试（本轮真实 GUI 验证为手工点击 + 临时工作流文件）；
+- Agent 节点的审批/取消/超时真实路径与 cwd 工具边界待补测。
 
 ## 4. 下一步
 
-按 [P1-PLAN.md](./P1-PLAN.md) 继续：撤销重做/流式输出/运行历史、answer/tool 节点、LLM 模型覆盖 UI 与变量选择器；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。
+按 [P1-PLAN.md](./P1-PLAN.md) 继续：撤销重做/流式输出/运行历史、answer/tool 节点、Agent 节点的模型覆盖 UI 与审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。

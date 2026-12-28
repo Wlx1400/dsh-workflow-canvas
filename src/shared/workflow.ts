@@ -17,6 +17,7 @@ export type StudioNodeKind =
   | 'variable-assigner'
   | 'code'
   | 'http'
+  | 'agent'
 
 export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'start',
@@ -27,6 +28,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'variable-assigner',
   'code',
   'http',
+  'agent',
 ]
 
 export type ComparisonOperator =
@@ -100,6 +102,12 @@ export interface StudioNodeData {
   headers?: VariableAssignment[]
   body?: string
   timeoutMs?: number
+  /** agent node: DSH agent preset id (empty = deployment default). */
+  presetId?: string
+  /** agent node: optional working directory. */
+  cwd?: string
+  /** agent node: optional soft step cap. */
+  maxSteps?: number
 }
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD'
@@ -176,6 +184,7 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   'variable-assigner': '变量赋值',
   code: '代码',
   http: 'HTTP',
+  agent: 'Agent',
 }
 
 /** A small, editable workflow used on first load (unchanged from P0). */
@@ -348,7 +357,7 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       const input = boundedString(data.input, 20_000)
       if (input !== undefined) nodeData.input = input
     }
-    if (nodeKind === 'llm') {
+    if (nodeKind === 'llm' || nodeKind === 'agent') {
       const systemPrompt = boundedString(data.systemPrompt, 20_000)
       const prompt = boundedString(data.prompt, 32_000)
       if (systemPrompt !== undefined) nodeData.systemPrompt = systemPrompt
@@ -359,8 +368,10 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       if (provider !== undefined) nodeData.provider = provider
       if (model !== undefined) nodeData.model = model
       if (reasoningEffort !== undefined) nodeData.reasoningEffort = reasoningEffort
-      const temperature = finiteNumber(data.temperature)
-      if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
+      if (nodeKind === 'llm') {
+        const temperature = finiteNumber(data.temperature)
+        if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
+      }
     }
     if (nodeKind === 'template-transform') {
       const template = boundedString(data.template, 32_000)
@@ -385,6 +396,16 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       nodeData.body = boundedString(data.body, 100_000) ?? ''
       const timeout = finiteNumber(data.timeoutMs)
       if (timeout !== undefined && timeout >= 1000 && timeout <= 120_000) nodeData.timeoutMs = Math.floor(timeout)
+    }
+    if (nodeKind === 'agent') {
+      const presetId = boundedString(data.presetId, 100)
+      if (presetId !== undefined) nodeData.presetId = presetId
+      const cwd = boundedString(data.cwd, 1000)
+      if (cwd !== undefined) nodeData.cwd = cwd
+      const timeout = finiteNumber(data.timeoutMs)
+      if (timeout !== undefined && timeout >= 1000 && timeout <= 600_000) nodeData.timeoutMs = Math.floor(timeout)
+      const maxSteps = finiteNumber(data.maxSteps)
+      if (maxSteps !== undefined && maxSteps >= 1 && maxSteps <= 1000) nodeData.maxSteps = Math.floor(maxSteps)
     }
     nodes.push({ id, type: nodeKind, position: safePosition(rawNode.position), data: nodeData })
   }

@@ -4,7 +4,6 @@ import {
   Background,
   Controls,
   Handle,
-  MiniMap,
   Position,
   ReactFlow,
   ReactFlowProvider,
@@ -53,6 +52,8 @@ const zh = {
   'toolbar.apps': '工作流',
   'toolbar.new': '新建',
   'toolbar.delete': '删除',
+  'toolbar.undo': '撤销',
+  'toolbar.redo': '重做',
   'toolbar.deleteConfirm': '确定删除当前工作流？此操作不可撤销。',
   'toolbar.switchConfirm': '有未保存的修改，确定切换工作流？',
   'toolbar.import': '导入 DSL',
@@ -193,6 +194,8 @@ const en: Record<keyof typeof zh, string> = {
   'toolbar.apps': 'Workflows',
   'toolbar.new': 'New',
   'toolbar.delete': 'Delete',
+  'toolbar.undo': 'Undo',
+  'toolbar.redo': 'Redo',
   'toolbar.deleteConfirm': 'Delete the current workflow? This cannot be undone.',
   'toolbar.switchConfirm': 'There are unsaved changes. Switch workflows anyway?',
   'toolbar.import': 'Import DSL',
@@ -542,6 +545,35 @@ function edgeStyleFor(sourceHandle?: string | null): React.CSSProperties | undef
   return undefined
 }
 
+interface GraphSnapshot {
+  name: string
+  nodes: any[]
+  edges: any[]
+}
+
+function snapshotOf(name: string, nodes: any[], edges: any[]): GraphSnapshot {
+  return {
+    name,
+    nodes: nodes.map((node) => ({
+      id: String(node.id),
+      type: (node.data as unknown as StudioNodeData).kind,
+      position: { x: node.position?.x ?? 0, y: node.position?.y ?? 0 },
+      data: JSON.parse(JSON.stringify(node.data ?? {})),
+    })),
+    edges: edges.map((edge) => ({
+      id: String(edge.id),
+      source: String(edge.source),
+      target: String(edge.target),
+      sourceHandle: typeof edge.sourceHandle === 'string' ? edge.sourceHandle : null,
+      targetHandle: typeof edge.targetHandle === 'string' ? edge.targetHandle : null,
+    })),
+  }
+}
+
+function snapshotKey(snapshot: GraphSnapshot): string {
+  return JSON.stringify(snapshot)
+}
+
 function StudioNodeView({ data, selected }: NodeProps) {
   const d = data as unknown as StudioNodeData
   const accent = NODE_ACCENTS[d.kind] ?? 'var(--dsw-alias-state-idle-primary, #8b93a7)'
@@ -634,9 +666,17 @@ function StudioPage({ locale }: StudioPageProps) {
   const [status, setStatus] = useState('')
   const { fitView, screenToFlowPosition } = useReactFlow()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const historyRef = useRef<{ past: GraphSnapshot[]; future: GraphSnapshot[]; current: GraphSnapshot | null }>({
+    past: [],
+    future: [],
+    current: null,
+  })
+  const historyTimerRef = useRef<number | null>(null)
+  const [, setHistoryVersion] = useState(0)
 
   const applyWorkflow = useCallback((workflow: StudioWorkflow) => {
-    setName(workflow.app?.name || '新工作流')
+    const nextName = workflow.app?.name || '新工作流'
+    setName(nextName)
     const nextNodes = (workflow.workflow?.graph?.nodes ?? []).map((node) => ({
       id: node.id,
       type: node.type,
@@ -653,6 +693,12 @@ function StudioPage({ locale }: StudioPageProps) {
     }))
     setNodes(nextNodes)
     setEdges(nextEdges)
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current)
+      historyTimerRef.current = null
+    }
+    historyRef.current = { past: [], future: [], current: snapshotOf(nextName, nextNodes, nextEdges) }
+    setHistoryVersion((value) => value + 1)
     setSelectedId(null)
     setRunResult(null)
     setError(null)
@@ -1068,6 +1114,115 @@ function StudioPage({ locale }: StudioPageProps) {
     }
   }, [busy, errorText, t, toWorkflow])
 
+  useEffect(() => {
+    if (!hydrated) return
+    const snap = snapshotOf(name, nodes, edges)
+    const hist = historyRef.current
+    if (hist.current && snapshotKey(snap) === snapshotKey(hist.current)) return
+    if (historyTimerRef.current !== null) window.clearTimeout(historyTimerRef.current)
+    historyTimerRef.current = window.setTimeout(() => {
+      historyTimerRef.current = null
+      const latest = snapshotOf(name, nodes, edges)
+      const currentHistory = historyRef.current
+      if (!currentHistory.current) {
+        currentHistory.current = latest
+        setHistoryVersion((value) => value + 1)
+        return
+      }
+      if (snapshotKey(latest) === snapshotKey(currentHistory.current)) return
+      currentHistory.past = [...currentHistory.past.slice(-49), currentHistory.current]
+      currentHistory.future = []
+      currentHistory.current = latest
+      setHistoryVersion((value) => value + 1)
+    }, 350)
+    return () => {
+      if (historyTimerRef.current !== null) {
+        window.clearTimeout(historyTimerRef.current)
+        historyTimerRef.current = null
+      }
+    }
+  }, [name, nodes, edges, hydrated])
+
+  const commitHistoryNow = useCallback(() => {
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current)
+      historyTimerRef.current = null
+    }
+    const latest = snapshotOf(name, nodes, edges)
+    const hist = historyRef.current
+    if (!hist.current) {
+      hist.current = latest
+      return
+    }
+    if (snapshotKey(latest) === snapshotKey(hist.current)) return
+    hist.past = [...hist.past.slice(-49), hist.current]
+    hist.future = []
+    hist.current = latest
+  }, [name, nodes, edges])
+
+  const applyHistorySnapshot = useCallback((snapshot: GraphSnapshot) => {
+    setName(snapshot.name)
+    setNodes(snapshot.nodes.map((node) => ({
+      id: node.id,
+      type: node.type,
+      position: { x: node.position.x, y: node.position.y },
+      data: JSON.parse(JSON.stringify(node.data ?? {})),
+    })))
+    setEdges(snapshot.edges.map((edge) => {
+      const style = edgeStyleFor(edge.sourceHandle)
+      return { ...edge, ...(style ? { style } : {}) }
+    }))
+    setSelectedId(null)
+    setDirty(true)
+    setError(null)
+  }, [setEdges, setNodes])
+
+  const undo = useCallback(() => {
+    if (busy !== null) return
+    commitHistoryNow()
+    const hist = historyRef.current
+    if (hist.past.length === 0) return
+    const previous = hist.past[hist.past.length - 1]
+    hist.past = hist.past.slice(0, -1)
+    if (hist.current) hist.future = [hist.current, ...hist.future].slice(0, 50)
+    hist.current = previous
+    applyHistorySnapshot(previous)
+    setHistoryVersion((value) => value + 1)
+  }, [applyHistorySnapshot, busy, commitHistoryNow])
+
+  const redo = useCallback(() => {
+    if (busy !== null) return
+    commitHistoryNow()
+    const hist = historyRef.current
+    if (hist.future.length === 0) return
+    const next = hist.future[0]
+    hist.future = hist.future.slice(1)
+    if (hist.current) hist.past = [...hist.past.slice(-49), hist.current]
+    hist.current = next
+    applyHistorySnapshot(next)
+    setHistoryVersion((value) => value + 1)
+  }, [applyHistorySnapshot, busy, commitHistoryNow])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!hydrated || busy !== null) return
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable === true) return
+      if (!(event.ctrlKey || event.metaKey)) return
+      const key = event.key.toLowerCase()
+      if (key === 'z' && !event.shiftKey) {
+        event.preventDefault()
+        undo()
+      } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+        event.preventDefault()
+        redo()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [busy, hydrated, redo, undo])
+
   const savedLabel = savedAt
     ? `${t('toolbar.saved')} ${((): string => {
       try { return new Date(savedAt).toLocaleTimeString() } catch { return '' }
@@ -1150,27 +1305,51 @@ function StudioPage({ locale }: StudioPageProps) {
           style={{ display: 'none' }}
           onChange={handleImportFile}
         />
-        <button className="dify-btn" type="button" onClick={() => fileInputRef.current?.click()} disabled={busy !== null || !hydrated}>
-          {t('toolbar.import')}
-        </button>
-        <button className="dify-btn" type="button" onClick={handleExportDsl} disabled={busy !== null || !hydrated}>
-          {t('toolbar.export')}
-        </button>
-        <button className="dify-btn" type="button" onClick={handleNewApp} disabled={busy !== null || !hydrated}>
-          {t('toolbar.new')}
-        </button>
-        <button className="dify-btn is-danger" type="button" onClick={handleDeleteApp} disabled={busy !== null || !hydrated}>
-          {t('toolbar.delete')}
-        </button>
-        <button className="dify-btn" type="button" onClick={handleReload} disabled={busy !== null}>
-          {t('toolbar.reload')}
-        </button>
-        <button className="dify-btn" type="button" onClick={handleSave} disabled={busy !== null || !hydrated}>
-          {t('toolbar.save')}
-        </button>
-        <button className="dify-btn is-primary" type="button" onClick={handleRun} disabled={busy !== null || !hydrated}>
-          {busy === 'run' ? t('toolbar.runRunning') : t('toolbar.run')}
-        </button>
+        <div className="dify-history">
+          <button
+            className="dify-btn is-icon"
+            type="button"
+            onClick={undo}
+            disabled={busy !== null || !hydrated || historyRef.current.past.length === 0}
+            title={`${t('toolbar.undo')} (Ctrl+Z)`}
+            aria-label={t('toolbar.undo')}
+          >
+            <span aria-hidden="true">↶</span>
+          </button>
+          <button
+            className="dify-btn is-icon"
+            type="button"
+            onClick={redo}
+            disabled={busy !== null || !hydrated || historyRef.current.future.length === 0}
+            title={`${t('toolbar.redo')} (Ctrl+Shift+Z / Ctrl+Y)`}
+            aria-label={t('toolbar.redo')}
+          >
+            <span aria-hidden="true">↷</span>
+          </button>
+        </div>
+        <div className="dify-toolbar-actions">
+          <button className="dify-btn" type="button" onClick={() => fileInputRef.current?.click()} disabled={busy !== null || !hydrated}>
+            {t('toolbar.import')}
+          </button>
+          <button className="dify-btn" type="button" onClick={handleExportDsl} disabled={busy !== null || !hydrated}>
+            {t('toolbar.export')}
+          </button>
+          <button className="dify-btn" type="button" onClick={handleNewApp} disabled={busy !== null || !hydrated}>
+            {t('toolbar.new')}
+          </button>
+          <button className="dify-btn is-danger" type="button" onClick={handleDeleteApp} disabled={busy !== null || !hydrated}>
+            {t('toolbar.delete')}
+          </button>
+          <button className="dify-btn" type="button" onClick={handleReload} disabled={busy !== null}>
+            {t('toolbar.reload')}
+          </button>
+          <button className="dify-btn" type="button" onClick={handleSave} disabled={busy !== null || !hydrated}>
+            {t('toolbar.save')}
+          </button>
+          <button className="dify-btn is-primary" type="button" onClick={handleRun} disabled={busy !== null || !hydrated}>
+            {busy === 'run' ? t('toolbar.runRunning') : t('toolbar.run')}
+          </button>
+        </div>
       </header>
 
       {warning && <div className="dify-banner is-warning" role="status">{warning}</div>}
@@ -1224,7 +1403,7 @@ function StudioPage({ locale }: StudioPageProps) {
             }}
             fitView
             fitViewOptions={{ padding: 0.25 }}
-            minZoom={0.3}
+            minZoom={0.2}
             maxZoom={1.8}
             deleteKeyCode={['Backspace', 'Delete']}
             defaultEdgeOptions={{ type: 'default' }}
@@ -1232,7 +1411,6 @@ function StudioPage({ locale }: StudioPageProps) {
           >
             <Background color="var(--dsw-alias-border-l2)" gap={18} size={1} />
             <Controls showInteractive={false} />
-            <MiniMap pannable zoomable nodeColor="var(--dsw-alias-button-info-fill)" maskColor="rgba(0,0,0,0.08)" />
           </ReactFlow>
         </div>
 

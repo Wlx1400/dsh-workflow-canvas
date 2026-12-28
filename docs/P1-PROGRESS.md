@@ -1,6 +1,6 @@
 # P1 进度记录（2026-12-28）
 
-状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点已完成**（9 类节点 + 多工作流 + DSL）。Tool / Answer、撤销重做、流式输出仍在后续批次。
+状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点、撤销/重做已完成**（9 类节点 + 多工作流 + DSL + 画布历史）。Tool / Answer、流式输出仍在后续批次。
 
 ## 1. 本轮完成
 
@@ -130,6 +130,20 @@
 - 限制/未验证：真实审批挂起/批准、超时/取消、preset 错误路径未在 GUI 验证（fake-ctx 覆盖）；Agent 节点 UI 尚未暴露模型覆盖（Host 支持 provider/model 覆盖）；单轮任务；Dify DSL 中 Studio Agent 导出为占位 Dify agent，Dify agent 导入为简化映射（策略/工具丢弃 + warning）。
 - 截图：`docs/screenshot-agent.jpg`。
 
+### 1.11 撤销/重做与窄容器适配（2026-12-29 追加）
+
+- `src/client/index.tsx`：图快照 `GraphSnapshot { name, nodes[id/type/position/data 深拷贝], edges[id/source/target/sourceHandle/targetHandle] }`，排除选中/测量/样式等瞬态；历史栈 `{ past, future, current }` 最多 50 步。属性编辑/重命名后 350 ms 防抖提交一组历史；`applyWorkflow`（启动、重载、新建、切换、导入）重置历史。
+- 撤销/重做：工具栏 ↶/↷ 图标按钮（`aria-label`/`title` 含快捷键，空历史或 busy/未加载时禁用）；快捷键 `Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl/Cmd+Y`；忽略 INPUT/TEXTAREA/SELECT/contentEditable 聚焦，让原生文本撤销生效；应用快照后清空选择、标记「未保存」。
+- 真实 GUI 验证（default 工作流，未保存任何改动）：
+  - 选中 LLM → `Delete`：节点与两条边删除、撤销可用、重做禁用、状态「未保存」；
+  - 工具栏「撤销」：LLM 与两条边恢复、撤销禁用、重做可用；工具栏「重做」：再次删除；
+  - 快捷键 `Ctrl+Z`、`Ctrl+Shift+Z`、`Ctrl+Y` 均按预期切换（CUA 窗口定向键盘）；
+  - 名称输入框改为「撤销测试」，等待 >350 ms 后点空白失焦，`Ctrl+Z` → 名称恢复「新工作流」，确认防抖历史提交；撤销按钮禁用、重做可用；
+  - 最后「重新加载 → 确定」放弃修改；`workflows/default.json` 前后 SHA-256 一致（`B147…CB0FF`，1468 字节）。
+- 窄容器适配（验证中发现）：工具栏新增按钮后在窄面板横向溢出并挤压画布，改为紧凑按钮 + 图标按钮 + 按钮分组（容器 ≤1100px 时操作组独占第二行）；移除 MiniMap（在窄画布/高缩放下遮挡 LLM/结束节点）；`.dify-studio` 启用容器查询，≤940px 时收窄节点面板与属性栏；`minZoom` 0.3 → 0.2。真实环境界面缩放约 175%（主面板约 823 CSS px）下完成上述验证。
+- 测试：`tsc --noEmit`、构建、`host-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke` 全部通过（本轮仅 Client 改动）。
+- 未覆盖/限制：拖拽节点与连线、节点属性编辑后的撤销未逐一手工验证（与删除/重命名共用同一快照路径）；历史逻辑在组件内，暂无独立单元测试（GUI 实测 + tsc）；切换应用/重新加载会清空历史；撤销回已保存内容后仍标「未保存」（不做自动比对）；截图见 `docs/screenshot-undo.jpg`。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -138,11 +152,11 @@
 
 - P1 后续节点：`answer`、`tool`、`question-classifier` / `parameter-extractor`；
 - 变量选择器目前为「可用变量面板 + 点击复制」，尚未做成自动插入当前输入框的光标位置；单节点调试、边缘校验 UI 待做；
-- 撤销重做、流式输出、运行历史（多工作流与命名已具备；切换/删除/新建已实测）；
+- 流式输出、运行历史（多工作流与命名、撤销重做已具备并实测）；
 - Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
-- 视觉回归：浅色主题、窄窗口、拖拽新增节点/连线的自动 UI 测试（本轮真实 GUI 验证为手工点击 + 临时工作流文件）；
+- 视觉回归：浅色主题、拖拽新增节点/连线的自动 UI 测试（窄容器已在约 175% 界面缩放实测；本轮真实 GUI 验证为手工点击 + 临时工作流文件）；
 - Agent 节点的审批/取消/超时真实路径与 cwd 工具边界待补测。
 
 ## 4. 下一步
 
-按 [P1-PLAN.md](./P1-PLAN.md) 继续：撤销重做/流式输出/运行历史、answer/tool 节点、Agent 节点的模型覆盖 UI 与审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。
+按 [P1-PLAN.md](./P1-PLAN.md) 继续：流式输出/运行历史、answer/tool 节点、Agent 节点的模型覆盖 UI 与审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。

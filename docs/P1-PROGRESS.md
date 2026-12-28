@@ -1,6 +1,6 @@
 # P1 进度记录（2026-12-28）
 
-状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点、撤销/重做、流式运行、运行历史、单节点调试（运行到此节点）已完成**（9 类节点 + 多工作流 + DSL + 画布历史 + 流式事件 + 历史 + 预览）。Tool / Answer 与「仅运行单节点/取消运行」仍在后续。
+状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点（含模型覆盖 UI）、撤销/重做、流式运行、运行历史、单节点调试（运行到此节点）、画布运行态标记已完成**（9 类节点 + 多工作流 + DSL + 画布历史 + 流式事件 + 历史 + 预览 + 节点状态）。Tool / Answer 与「仅运行单节点/取消运行」仍在后续。
 
 ## 1. 本轮完成
 
@@ -127,7 +127,7 @@
 - 会话/工具证据：新会话 `a6164d85-f5f4-4d66-8235-a63b685c4ba2` 落盘（`_no-cwd`，41 KB）；解压 `session.v4.jsonl.zst` 确认 `tool/call=1`、`tool/result=1`、实际 `pwsh` + `Get-ChildItem`/`Select-Object`；`assistant/message=2`、`turn/end=1`。会话按设计保留。
 - 重要观察：未指定 cwd 时工具默认运行在 `C:\Users\wlx20\.dsh\profiles\desktop`（DSH 默认目录）；编程任务应填写 Agent 节点的 cwd 为目标仓库。
 - 测试：`tests/agent-node-smoke.mjs`（15 例 fake-ctx）通过；`host-smoke` 新增无 Agent 服务时 fail closed（503 `AGENT_SERVICE_UNAVAILABLE`）；`tsc`、构建、DSL 冒烟、client smoke 均通过。
-- 限制/未验证：真实审批挂起/批准、超时/取消、preset 错误路径未在 GUI 验证（fake-ctx 覆盖）；Agent 节点 UI 尚未暴露模型覆盖（Host 支持 provider/model 覆盖）；单轮任务；Dify DSL 中 Studio Agent 导出为占位 Dify agent，Dify agent 导入为简化映射（策略/工具丢弃 + warning）。
+- 限制/未验证：真实审批挂起/批准、超时/取消、preset 错误路径未在 GUI 验证（fake-ctx 覆盖）；Agent 节点 UI 尚未暴露模型覆盖（Host 支持 provider/model 覆盖；1.15 已补齐 UI）；单轮任务；Dify DSL 中 Studio Agent 导出为占位 Dify agent，Dify agent 导入为简化映射（策略/工具丢弃 + warning）。
 - 截图：`docs/screenshot-agent.jpg`。
 
 ### 1.11 撤销/重做与窄容器适配（2026-12-29 追加）
@@ -179,6 +179,15 @@
 - 测试：新增 `tests/node-debug-smoke.mjs`（目标 start/llm/end 停止语义、事件顺序、未知/未到达目标错误码、非法 stopAtNodeId、预览跳过历史而普通运行记录、旧签名兼容）通过；`host-smoke`、`stream-smoke`、`run-history-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke`、tsc、构建全部通过。
 - 限制/未覆盖：不是「仅运行单节点」，上游节点会真实执行并有开销；不支持手动覆盖输入/变量或取消；真实 GUI 未单独验证 `PREVIEW_TARGET_*` 错误展示与多节点（模板/条件分支）预览（Host 测试覆盖）；预览不记录历史，因此无法回放。
 
+### 1.15 画布运行态标记 + Agent 模型覆盖 UI（2026-12-29 追加）
+
+- 画布运行态：`StudioNodeView` 通过 `RunMarksContext` 读取节点状态；`executeRun` 收到 `node-start` 标 running、`node-end`/`run-end` 标 done、失败时把运行中的节点标 error；新运行/切换工作流/查看历史/清空结果清除标记。样式：运行中蓝色描边 + 旋转指示、完成绿色描边 + ✓、失败红色描边 + `!`；未执行节点不标记（含 if-else 未选分支）。
+- Agent 模型覆盖 UI：Inspector 的 Agent 节点新增与 LLM 相同的模型覆盖下拉（复用同一 `renderModelOverride`，按 provider 分组，留空跟随 DSH 默认）及「推理强度（可选）」输入，更新模型说明；Host 已有 `provider/model/reasoningEffort` 透传（`agent-node-smoke` 模型路由覆盖）。
+- 真实 GUI 验证（画布状态）：默认工作流选中 LLM 点击「运行到此节点」→ 运行中截图显示「开始」绿色描边+✓、「LLM」蓝色运行态描边；完成后两节点均绿色 ✓，未执行的「结束」无标记；截图 `docs/screenshot-node-status.jpg`。
+- 真实 GUI 验证（Agent 模型覆盖）：临时 `开始 → Agent → 结束`，选中 Agent 后 Inspector 显示模型下拉（当前「DSH 默认模型（跟随设置）」）、提示、推理强度输入与生效模型 `qwen-token-plan-cn / deepseek-v4.1-flash · high`；展开下拉，无障碍树列出 22 个模型项（DeepSeek-V4.1-Flash/Pro、GLM-5.1–5.4、Kimi K2.6/K2.7 Code/K3.1 Pro、Qwen3.6–3.8/4、qwen4-35b-a3b 等）；截图 `docs/screenshot-agent-model.jpg`；验证后恢复默认工作流并重新加载（无保存改动）。
+- 测试：`tsc`、构建、host/stream/run-history/node-debug/dify-dsl/agent/client 全部通过（本轮仅 Client 改动，无新增 Host 测试；Agent 模型路由由既有 agent-node-smoke 覆盖）。
+- 限制/未覆盖：真实 GUI 未以非默认模型运行 Agent（未创建新 Agent 会话；Host 路由/覆盖由 fake-ctx 覆盖）；节点失败红标在真实 GUI 未单独验证（选择错误路径会进入 catch 标红，Host 错误路径已由 fake 测试覆盖）；运行态标记不跨刷新/切换保留。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -187,11 +196,11 @@
 
 - P1 后续节点：`answer`、`tool`、`question-classifier` / `parameter-extractor`；
 - 变量选择器目前为「可用变量面板 + 点击复制」，尚未做成自动插入当前输入框的光标位置；单节点调试、边缘校验 UI 待做；
-- 「仅运行单节点/取消运行」、Answer/Tool 节点（多工作流、撤销重做、流式输出、运行历史、运行到此节点已具备并实测）；
+- 「仅运行单节点/取消运行」、Answer/Tool 节点（多工作流、撤销重做、流式输出、运行历史、运行到此节点、Agent 模型覆盖 UI 已具备并实测/验证）；
 - Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
 - 视觉回归：浅色主题、拖拽新增节点/连线的自动 UI 测试（窄容器已在约 175% 界面缩放实测；本轮真实 GUI 验证为手工点击 + 临时工作流文件）；
 - Agent 节点的审批/取消/超时真实路径与 cwd 工具边界待补测。
 
 ## 4. 下一步
 
-按 [P1-PLAN.md](./P1-PLAN.md) 继续：仅运行单节点/取消运行、answer/tool 节点、Agent 节点的模型覆盖 UI 与审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。
+按 [P1-PLAN.md](./P1-PLAN.md) 继续：仅运行单节点/取消运行、answer/tool 节点、Agent 节点的审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。

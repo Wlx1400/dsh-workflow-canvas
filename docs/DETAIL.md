@@ -6,7 +6,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 
 ## 当前能力（P0 + P1 首批节点，v0.2.0）
 
-- **画布**：拖拽添加节点、连线；节点属性面板；保存/加载；运行并查看输出、步骤与变量；**撤销/重做**（工具栏 ↶/↷ 与快捷键）。
+- **画布**：拖拽添加节点、连线；节点属性面板；保存/加载；运行并查看输出、步骤与变量；**撤销/重做**（工具栏 ↶/↷ 与快捷键）；运行态节点标记（执行中蓝色 / 完成绿色 ✓ / 失败红色 `!`）。
 - **节点**：
   - `开始`：用户输入；
   - `LLM`：System Prompt、Prompt 模板、模型覆盖下拉（留空跟随 DSH 默认模型）、温度、推理强度；显示生效模型；
@@ -15,7 +15,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
   - `变量赋值`（variable-assigner）：写入工作流变量，供下游引用；
   - `代码`（code）：运行 Python / JavaScript 片段（`main(inputs)`，`inputs = { input, vars, nodes }`）；通过 DSH 沙箱（只读）+ 子进程执行；
   - `HTTP`：GET/POST/PUT/PATCH/DELETE/HEAD；带 SSRF 防护（禁止本机/内网地址），不跟随重定向；
-  - `Agent`：通过 DSH 官方 Agent 运行时执行一次真实 Agent（工具循环、权限/审批/沙箱）；可配置任务 Prompt、System Prompt、preset、工作目录、超时与最大步数；返回最终回答以及 sessionId/steps/toolCalls 等字段，会话持久化；
+  - `Agent`：通过 DSH 官方 Agent 运行时执行一次真实 Agent（工具循环、权限/审批/沙箱）；可配置任务 Prompt、System Prompt、preset、工作目录、超时与最大步数，以及节点级模型覆盖（provider/model、推理强度；留空跟随 DSH 默认）；返回最终回答以及 sessionId/steps/toolCalls 等字段，会话持久化；
   - `结束`：汇总上游输出。
 - **变量写法**（LLM prompt / systemPrompt、模板、条件左右值、变量赋值值）：
   - `{{input}}`：上游输出文本；
@@ -62,7 +62,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 - 流式输出仅 LLM 节点逐 token；Agent/HTTP/Code 等节点只显示节点开始/结束进度；流断开或客户端取消不会中止 Host 侧已开始的运行；
 - 模型下拉选项来自 DSH 当前模型目录；推理强度为自由文本（off/low/high/max 以实际适配器为准）；节点级覆盖不校验目录成员资格；
 - Code 节点运行在 DSH 只读文件沙箱中（不能写文件；不阻断网络）；HTTP 节点不跟随重定向；SSRF 仍存在 DNS rebinding 残余风险；
-- Agent 节点是单轮任务；需要审批的工具调用会挂起等待，须在超时前到对应会话批准；未指定 cwd 时工具运行在 DSH 默认目录（编程任务请填目标仓库）；Agent 节点模型覆盖 UI 暂未暴露；
+- Agent 节点是单轮任务；需要审批的工具调用会挂起等待，须在超时前到对应会话批准；未指定 cwd 时工具运行在 DSH 默认目录（编程任务请填目标仓库）；模型覆盖为自由选择目录中的 provider/model，不校验组合可用性，实际路由错误由运行时报出；
 - 条件分支为单层 if/else（多条件 AND/OR），不是 Dify 的多 case + else 表单；
 - Dify DSL 仅支持 9 类节点的子集映射（Agent 为占位导出/简化导入），存在有损项（多 case、LLM 模型、Dify Code 契约、HTTP 重定向/私网限制等），详见 DIFY-DSL.md；
 - 已通过真实 DSH 0.4.0-rc.1 验证 P0、P1 分支流程与撤销/重做；窄面板（约 175% 界面缩放）已做响应式适配并实测，浅色主题仍需继续检查。

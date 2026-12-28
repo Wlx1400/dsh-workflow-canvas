@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { parse as parseYaml } from 'yaml'
 import {
   Background,
@@ -38,6 +38,9 @@ import type { RunHistoryPayload, StudioRunRecord } from '../shared/run-history'
 const NS = 'difyStudio'
 const PANEL_ID = 'dify-studio'
 const MIME_NODE = 'application/dify-studio-node'
+
+type RunMark = 'running' | 'done' | 'error'
+const RunMarksContext = createContext<Record<string, RunMark>>({})
 
 const zh = {
   panel: 'Dify Studio',
@@ -197,7 +200,7 @@ const zh = {
   'inspector.agentCwdHint': '留空使用 DSH 默认工作目录；Agent 的工具将在此目录执行。',
   'inspector.agentTimeout': '超时（毫秒）',
   'inspector.agentMaxSteps': '最大步数（可选，软上限）',
-  'inspector.agentModelNote': 'Agent 节点使用 DSH 默认模型；节点级模型覆盖暂未在本 UI 暴露。',
+  'inspector.agentModelNote': 'Agent 节点支持节点级模型与推理强度覆盖；未设置时跟随 DSH 默认模型。',
   'inspector.agentHint': '节点会创建一个真实 DSH Agent 会话（带工具循环）；需要审批的工具调用会挂起等待，在超时前到对应会话中批准。',
 }
 
@@ -359,7 +362,7 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.agentCwdHint': 'Empty uses the DSH default working directory; the agent runs tools there.',
   'inspector.agentTimeout': 'Timeout (ms)',
   'inspector.agentMaxSteps': 'Max steps (optional, soft cap)',
-  'inspector.agentModelNote': 'Agent nodes use the DSH default model; per-node model overrides are not exposed in this UI yet.',
+  'inspector.agentModelNote': 'Agent nodes support per-node model and reasoning-effort overrides; otherwise the DSH default model is used.',
   'inspector.agentHint': 'Creates a real DSH agent session with a tool loop. Tool calls that need approval stay paused until approved in that session or the timeout expires.',
 }
 
@@ -742,20 +745,27 @@ function snapshotKey(snapshot: GraphSnapshot): string {
   return JSON.stringify(snapshot)
 }
 
-function StudioNodeView({ data, selected }: NodeProps) {
+function StudioNodeView({ id, data, selected }: NodeProps) {
   const d = data as unknown as StudioNodeData
+  const runMarks = useContext(RunMarksContext)
+  const runMark = runMarks[id]
   const accent = NODE_ACCENTS[d.kind] ?? 'var(--dsw-alias-state-idle-primary, #8b93a7)'
   const tag = NODE_TAGS[d.kind] ?? 'NODE'
   const preview = nodePreview(d)
   return (
     <div
-      className={`dify-node dify-node-${d.kind}${selected ? ' is-selected' : ''}`}
+      className={`dify-node dify-node-${d.kind}${selected ? ' is-selected' : ''}${runMark ? ` is-${runMark}` : ''}`}
       style={{ ['--node-accent' as string]: accent } as React.CSSProperties}
     >
       {d.kind !== 'start' && <Handle type="target" position={Position.Left} id="in" className="dify-handle" />}
       <div className="dify-node-head">
         <span className="dify-node-badge">{tag}</span>
         <span className="dify-node-title">{d.title}</span>
+        {runMark && (
+          <span className={`dify-node-runmark is-${runMark}`} aria-hidden="true">
+            {runMark === 'done' ? '✓' : runMark === 'error' ? '!' : ''}
+          </span>
+        )}
       </div>
       <div className="dify-node-body">{preview}</div>
       {d.kind === 'if-else' && (
@@ -837,6 +847,7 @@ function StudioPage({ locale }: StudioPageProps) {
   const [historyBusy, setHistoryBusy] = useState(false)
   const [viewingHistoryId, setViewingHistoryId] = useState<string | null>(null)
   const [previewTarget, setPreviewTarget] = useState<{ nodeId: string; title: string } | null>(null)
+  const [runMarks, setRunMarks] = useState<Record<string, RunMark>>({})
   const [status, setStatus] = useState('')
   const { fitView, screenToFlowPosition } = useReactFlow()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -879,6 +890,7 @@ function StudioPage({ locale }: StudioPageProps) {
     setHistoryOpen(false)
     setViewingHistoryId(null)
     setPreviewTarget(null)
+    setRunMarks({})
     setError(null)
     window.setTimeout(() => {
       try { fitView({ padding: 0.25, duration: 200 }) } catch { /* node not mounted yet */ }
@@ -1027,6 +1039,52 @@ function StudioPage({ locale }: StudioPageProps) {
     ? liveRun.nodes.map((node) => liveRun.tokens[node.nodeId] ?? '').join('')
     : ''
 
+  const renderModelOverride = () => {
+    if (!selectedData) return null
+    const currentKey = selectedData.provider && selectedData.model
+      ? `${selectedData.provider}\u0000${selectedData.model}`
+      : ''
+    const groups = new Map<string, ModelOption[]>()
+    for (const option of modelOptions) {
+      const list = groups.get(option.provider) ?? []
+      list.push(option)
+      groups.set(option.provider, list)
+    }
+    const hasCurrent = modelOptions.some((option) => option.provider === selectedData.provider && option.model === selectedData.model)
+    return (
+      <label className="dify-field">
+        <span>{t('inspector.model')}</span>
+        <select
+          value={currentKey}
+          onChange={(event) => {
+            const value = event.target.value
+            if (value === '') {
+              updateSelectedData({ provider: undefined, model: undefined })
+              return
+            }
+            const [provider, ...rest] = value.split('\u0000')
+            updateSelectedData({ provider, model: rest.join('\u0000') })
+          }}
+        >
+          <option value="">{t('inspector.modelDefaultOption')}</option>
+          {selectedData.provider && selectedData.model && !hasCurrent && (
+            <option value={currentKey}>{selectedData.provider} / {selectedData.model}</option>
+          )}
+          {Array.from(groups.entries()).map(([provider, options]) => (
+            <optgroup key={provider} label={provider}>
+              {options.map((option) => (
+                <option key={`${option.provider}\u0000${option.model}`} value={`${option.provider}\u0000${option.model}`}>
+                  {option.name && option.name !== option.model ? `${option.name} (${option.model})` : option.model}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        <small>{t('inspector.modelOverrideHint')}</small>
+      </label>
+    )
+  }
+
   const updateSelectedData = useCallback((patch: Partial<StudioNodeData>) => {
     if (selectedId === null) return
     setNodes((nds) => nds.map((node) => node.id === selectedId ? { ...node, data: { ...node.data, ...patch } } : node))
@@ -1171,6 +1229,7 @@ function StudioPage({ locale }: StudioPageProps) {
     setHistoryOpen(false)
     setViewingHistoryId(null)
     setPreviewTarget(preview ?? null)
+    setRunMarks({})
     setStatus(preview ? `${t('status.runningTo')}「${preview.title}」` : t('status.running'))
     try {
       const workflow = toWorkflow()
@@ -1184,7 +1243,9 @@ function StudioPage({ locale }: StudioPageProps) {
       }, (event) => {
         if (event.type === 'run-start') {
           setLiveRun({ startedAt: event.at, nodes: [], tokens: {} })
+          setRunMarks({})
         } else if (event.type === 'node-start') {
+          setRunMarks((current) => ({ ...current, [event.nodeId]: 'running' }))
           setLiveRun((current) => {
             const base = current ?? { startedAt: Date.now(), nodes: [], tokens: {} }
             return {
@@ -1207,6 +1268,7 @@ function StudioPage({ locale }: StudioPageProps) {
             }
           })
         } else if (event.type === 'node-end') {
+          setRunMarks((current) => ({ ...current, [event.nodeId]: 'done' }))
           setLiveRun((current) => {
             if (!current) return current
             return {
@@ -1216,6 +1278,11 @@ function StudioPage({ locale }: StudioPageProps) {
           })
         } else if (event.type === 'run-end') {
           final.result = event.result
+          setRunMarks((current) => {
+            const next: Record<string, RunMark> = { ...current }
+            for (const key of Object.keys(next)) next[key] = 'done'
+            return next
+          })
           setRunResult(event.result)
         }
       }, 600_000)
@@ -1226,6 +1293,13 @@ function StudioPage({ locale }: StudioPageProps) {
       setError(errorText(reason))
       setStatus('')
       setLiveRun(null)
+      setRunMarks((current) => {
+        const next: Record<string, RunMark> = { ...current }
+        for (const key of Object.keys(next)) {
+          if (next[key] === 'running') next[key] = 'error'
+        }
+        return next
+      })
     } finally {
       setBusy(null)
       if (!preview) void refreshHistory()
@@ -1245,6 +1319,7 @@ function StudioPage({ locale }: StudioPageProps) {
     setHistoryOpen(false)
     setLiveRun(null)
     setPreviewTarget(null)
+    setRunMarks({})
     setViewingHistoryId(record.id)
     setStatus(`${t('run.historyView')} · ${formatRunTime(record.startedAt)}`)
     if (record.status === 'success' && record.result) {
@@ -1680,7 +1755,8 @@ function StudioPage({ locale }: StudioPageProps) {
           onDrop={onDrop}
           data-testid="dify-studio-canvas"
         >
-          <ReactFlow
+          <RunMarksContext.Provider value={runMarks}>
+            <ReactFlow
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
@@ -1702,7 +1778,8 @@ function StudioPage({ locale }: StudioPageProps) {
           >
             <Background color="var(--dsw-alias-border-l2)" gap={18} size={1} />
             <Controls showInteractive={false} />
-          </ReactFlow>
+            </ReactFlow>
+          </RunMarksContext.Provider>
         </div>
 
         <aside className="dify-inspector" aria-label={t('inspector.title')}>
@@ -1765,50 +1842,7 @@ function StudioPage({ locale }: StudioPageProps) {
                     />
                     <small>{t('inspector.promptHint')}</small>
                   </label>
-                  {(() => {
-                    const currentKey = selectedData.provider && selectedData.model
-                      ? `${selectedData.provider}\u0000${selectedData.model}`
-                      : ''
-                    const groups = new Map<string, ModelOption[]>()
-                    for (const option of modelOptions) {
-                      const list = groups.get(option.provider) ?? []
-                      list.push(option)
-                      groups.set(option.provider, list)
-                    }
-                    const hasCurrent = modelOptions.some((option) => option.provider === selectedData.provider && option.model === selectedData.model)
-                    return (
-                      <label className="dify-field">
-                        <span>{t('inspector.model')}</span>
-                        <select
-                          value={currentKey}
-                          onChange={(event) => {
-                            const value = event.target.value
-                            if (value === '') {
-                              updateSelectedData({ provider: undefined, model: undefined })
-                              return
-                            }
-                            const [provider, ...rest] = value.split('\u0000')
-                            updateSelectedData({ provider, model: rest.join('\u0000') })
-                          }}
-                        >
-                          <option value="">{t('inspector.modelDefaultOption')}</option>
-                          {selectedData.provider && selectedData.model && !hasCurrent && (
-                            <option value={currentKey}>{selectedData.provider} / {selectedData.model}</option>
-                          )}
-                          {Array.from(groups.entries()).map(([provider, options]) => (
-                            <optgroup key={provider} label={provider}>
-                              {options.map((option) => (
-                                <option key={`${option.provider}\u0000${option.model}`} value={`${option.provider}\u0000${option.model}`}>
-                                  {option.name && option.name !== option.model ? `${option.name} (${option.model})` : option.model}
-                                </option>
-                              ))}
-                            </optgroup>
-                          ))}
-                        </select>
-                        <small>{t('inspector.modelOverrideHint')}</small>
-                      </label>
-                    )
-                  })()}
+                  {renderModelOverride()}
                   <label className="dify-field">
                     <span>{t('inspector.temperature')}</span>
                     <input
@@ -2031,6 +2065,16 @@ function StudioPage({ locale }: StudioPageProps) {
                       placeholder="—"
                     />
                   </label>
+                  {renderModelOverride()}
+                  <label className="dify-field">
+                    <span>{t('inspector.reasoningEffort')}</span>
+                    <input
+                      value={selectedData.reasoningEffort ?? ''}
+                      onChange={(event) => updateSelectedData({ reasoningEffort: event.target.value === '' ? undefined : event.target.value })}
+                      placeholder="off / low / high / max"
+                      spellCheck={false}
+                    />
+                  </label>
                   <div className="dify-model-note">
                     <span>{t('inspector.model')}</span>
                     <strong>
@@ -2218,7 +2262,7 @@ function StudioPage({ locale }: StudioPageProps) {
               <button
                 className="dify-btn is-ghost"
                 type="button"
-                onClick={() => { setRunResult(null); setStatus(''); setViewingHistoryId(null); setPreviewTarget(null) }}
+                onClick={() => { setRunResult(null); setStatus(''); setViewingHistoryId(null); setPreviewTarget(null); setRunMarks({}) }}
               >
                 {t('run.clear')}
               </button>

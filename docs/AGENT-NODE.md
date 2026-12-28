@@ -196,3 +196,12 @@ export interface AgentNodeResult {
   - 默认 cwd 观察：未指定 cwd 时，Agent 的工具运行在 DSH 默认目录（本机为 `C:\Users\wlx20\.dsh\profiles\desktop`），而非某个代码仓库；用于编程任务时应在 Agent 节点填写目标仓库路径（`cwd`）。
   - 验证后恢复 default 已保存工作流；创建的 Agent 会话按设计保留（可在 DSH 会话列表中查看/删除）。
 - 仍未真实验证：工具审批挂起/批准（本机默认 `danger-full-access`，未触发审批）、超时/取消、preset 错误；这些由 fake-ctx 测试覆盖。
+
+## 10. Agent 模型覆盖 UI（2026-12-29 追加）
+
+- Client Inspector 的 Agent 节点新增与 LLM 相同的模型覆盖下拉（按 provider 分组，首项「DSH 默认模型（跟随设置）」）与「推理强度（可选）」输入；末尾模型卡片显示生效模型，说明文字改为「Agent 节点支持节点级模型与推理强度覆盖；未设置时跟随 DSH 默认模型」。Host 侧 `nodes.ts` 已把节点 `provider/model/reasoningEffort` 传入 `executeAgentNode`（`agent-node-smoke` 的模型路由用例覆盖）；`workflow.ts` 归一化保留这三项。
+- 真实 GUI 验证（临时 `开始 → Agent → 结束`，未运行）：
+  - 选中 Agent 节点，Inspector 出现「模型」下拉（当前值「DSH 默认模型（跟随设置）」）、提示文本、「推理强度（可选）」输入与生效模型 `qwen-token-plan-cn / deepseek-v4.1-flash · high`；
+  - 展开模型下拉，无障碍树列出 22 个模型项（如 `DeepSeek-V4.1-Flash (deepseek-flash)`、`DeepSeek-V4-Pro`、`DeepSeek V4 Pro 0813`、`GLM-5.1/5.2/5.3/5.4`、`Kimi K2.6/K2.7 Code/K3.1 Pro`、`Qwen3.6–3.8`、`Qwen4 Max`、`qwen4-35b-a3b` 等），说明选项来自 DSH 当前模型目录；
+  - 截图：`docs/screenshot-agent-model.jpg`；验证后恢复默认工作流（数据未保存任何 UI 修改）。
+- 未在 GUI 实际运行：选择非默认模型后运行 Agent（未额外创建 Agent 会话）；Host 模型路由与覆盖参数由 `tests/agent-node-smoke.mjs` 覆盖，默认模型 Agent 端到端已在 §9 验证。

@@ -59,6 +59,7 @@ run-end
 - 仅当流正常结束时才进入完成态；若流在 `run-end` 前结束，客户端报 `STREAM_INCOMPLETE`。
 - 未实现 `/run` 降级：Client 与服务端同版本发布；若旧 Host 不支持 `/run-stream`，会显示错误而非回退。
 - 画布运行态标记（2026-12-29 追加）：`StudioNodeView` 通过 `RunMarksContext` 订阅节点状态——`node-start` 时蓝色描边 + 旋转指示，`node-end`/`run-end` 时绿色描边 + ✓，失败时运行中节点红色描边 + `!`；未执行节点不标记；新运行、切换工作流、查看历史或清空结果时重置。
+- 取消运行（2026-12-29 追加）：流式运行中可点「停止 / 停止运行」；客户端 abort 连接，Host 通过 `res.on('close')` 触发 `AbortSignal` 中止当前节点并以 `RUN_CANCELLED` 记录历史；详见 [CANCEL.md](./CANCEL.md)。
 
 ## 限制（当前版本）
 

@@ -1,6 +1,6 @@
 # P1 进度记录（2026-12-28）
 
-状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点（含模型覆盖 UI）、撤销/重做、流式运行、运行历史、单节点调试（运行到此节点）、画布运行态标记已完成**（9 类节点 + 多工作流 + DSL + 画布历史 + 流式事件 + 历史 + 预览 + 节点状态）。Tool / Answer 与「仅运行单节点/取消运行」仍在后续。
+状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点（含模型覆盖 UI）、撤销/重做、流式运行、取消运行、运行历史、单节点调试（运行到此节点）、画布运行态标记已完成**（9 类节点 + 多工作流 + DSL + 画布历史 + 流式事件 + 历史 + 预览 + 节点状态 + 取消）。Tool / Answer 与「仅运行单节点」仍在后续。
 
 ## 1. 本轮完成
 
@@ -177,7 +177,7 @@
   - 随后工具栏「运行」完整运行（LLM 10775 ms）：步骤含「开始 / LLM / 结束」，「历史 (1)」出现；`runs/default.json` 仅 1 条成功记录（完整运行），证明预览未写入历史；
   - 验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）并移除测试历史文件/目录；截图 `docs/screenshot-node-debug.jpg`。
 - 测试：新增 `tests/node-debug-smoke.mjs`（目标 start/llm/end 停止语义、事件顺序、未知/未到达目标错误码、非法 stopAtNodeId、预览跳过历史而普通运行记录、旧签名兼容）通过；`host-smoke`、`stream-smoke`、`run-history-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke`、tsc、构建全部通过。
-- 限制/未覆盖：不是「仅运行单节点」，上游节点会真实执行并有开销；不支持手动覆盖输入/变量或取消；真实 GUI 未单独验证 `PREVIEW_TARGET_*` 错误展示与多节点（模板/条件分支）预览（Host 测试覆盖）；预览不记录历史，因此无法回放。
+- 限制/未覆盖：不是「仅运行单节点」，上游节点会真实执行并有开销；不支持手动覆盖输入/变量（取消运行已于 1.16 支持）；真实 GUI 未单独验证 `PREVIEW_TARGET_*` 错误展示与多节点（模板/条件分支）预览（Host 测试覆盖）；预览不记录历史，因此无法回放。
 
 ### 1.15 画布运行态标记 + Agent 模型覆盖 UI（2026-12-29 追加）
 
@@ -188,6 +188,22 @@
 - 测试：`tsc`、构建、host/stream/run-history/node-debug/dify-dsl/agent/client 全部通过（本轮仅 Client 改动，无新增 Host 测试；Agent 模型路由由既有 agent-node-smoke 覆盖）。
 - 限制/未覆盖：真实 GUI 未以非默认模型运行 Agent（未创建新 Agent 会话；Host 路由/覆盖由 fake-ctx 覆盖）；节点失败红标在真实 GUI 未单独验证（选择错误路径会进入 catch 标红，Host 错误路径已由 fake 测试覆盖）；运行态标记不跨刷新/切换保留。
 
+### 1.16 取消运行（停止按钮 + AbortSignal + 断连取消，2026-12-29 追加）
+
+- Host（子代理 `cancel-dev` 实现，lead 审阅）：`runWorkflow` 第 6 参新增 `signal?: AbortSignal`——入口已取消立即 `RUN_CANCELLED`(499)（不发 node 事件）；每个节点前/后及 `executeNode` 返回后检查；节点因取消抛错时归一化为 `RUN_CANCELLED`（不包装为节点失败）；`signal` 透传 `NodeExecutionInput.signal`。
+  - LLM：`callModel` 合并外部 signal 与超时 controller，外部取消 → `LLM_CANCELLED`(499)，超时仍 `LLM_TIMEOUT`；
+  - Agent：透传已有 `executeAgentNode({ signal })`（官方 cancel 语义）；
+  - HTTP：`executeHttp` 合并 signal，取消 → `HTTP_CANCELLED`，超时仍 `HTTP_TIMEOUT`；
+  - Code：`executeCode` 合并 signal 并 abort 子进程，取消 → `CODE_CANCELLED`，超时仍 `CODE_TIMEOUT`；
+  - `/run-stream`：监听 `res.on('close')`（`responseFinished`/`writableEnded` 防止正常结束后误取消），断连时 abort；`/run` 不接 signal、保持不可取消；取消的流式运行按 `status:'error', error.code='RUN_CANCELLED', source:'stream'` 记录历史（preview 仍不记录）；outer catch 仍尝试发 `run-error`（连接已断时写入失败被忽略）；详见 [CANCEL.md](./CANCEL.md)。
+- Client（lead）：`callStudioStream` 增加外部 `AbortSignal`（外部取消→`RUN_CANCELLED`，内部超时仍 `TIMEOUT`）；`executeRun` 每次创建 `AbortController`（`runAbortRef`），停止时 abort 并清理/卸载时 abort；工具栏运行中把「运行」替换为红色「停止」、运行面板标题侧增加「停止运行」；取消后错误 banner「运行已取消」、实时态清空、运行中节点标红、延迟 800 ms 刷新历史（等 Host 记录 `RUN_CANCELLED`）；顺带修复历史为空时仍停留在历史视图的边界问题（`refreshHistory` 空列表自动关闭历史视图）。
+- 真实 GUI 验证（临时约 1500 字 prompt 的 `开始 → LLM → 结束`）：
+  - 运行约 15.3 s 后点击运行面板「停止运行」：工具栏恢复「运行」、错误 banner「运行已取消」、「开始」绿色 ✓、「LLM」红色描边 + `!`、「结束」无标记；「历史 (1)」出现；
+  - `runs/default.json` 仅 1 条：`status=error, source=stream, ms=15346, error.code=RUN_CANCELLED, error.message=运行已取消`，无 `result`——证明运行在 Host 侧中止、未到结束节点；截图 `docs/screenshot-cancel.jpg`；
+  - 验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）并移除测试历史文件/目录。
+- 测试：新增 `tests/cancel-smoke.mjs`（预取消无节点事件/不调用 LLM、60 ms 中断开仅产出 2/10 token、无 run-end、run-error RUN_CANCELLED、历史 error/RUN_CANCELLED/stream、signal 透传、正常流结束后 close 不误取消、`/run` 兼容、preview 取消不写历史、旧签名兼容）通过；`host-smoke`、`stream-smoke`、`run-history-smoke`、`node-debug-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke`、tsc、构建全部通过。
+- 限制/未覆盖：`/run` 不可取消；同步节点只在节点边界响应；已发出的 token 不回滚，历史仅记为失败；真实 GUI 未逐一验证 Agent/HTTP/Code 运行中停止与 preview 取消（fake 测试覆盖 LLM 取消与 Agent signal 既有测试；HTTP/Code 取消分支在 fake 测试/代码中）；Agent 取消走官方语义，未在 GUI 实测。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -196,11 +212,11 @@
 
 - P1 后续节点：`answer`、`tool`、`question-classifier` / `parameter-extractor`；
 - 变量选择器目前为「可用变量面板 + 点击复制」，尚未做成自动插入当前输入框的光标位置；单节点调试、边缘校验 UI 待做；
-- 「仅运行单节点/取消运行」、Answer/Tool 节点（多工作流、撤销重做、流式输出、运行历史、运行到此节点、Agent 模型覆盖 UI 已具备并实测/验证）；
+- 「仅运行单节点」、Answer/Tool 节点（多工作流、撤销重做、流式输出、取消运行、运行历史、运行到此节点、Agent 模型覆盖 UI 已具备并实测/验证）；
 - Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
 - 视觉回归：浅色主题、拖拽新增节点/连线的自动 UI 测试（窄容器已在约 175% 界面缩放实测；本轮真实 GUI 验证为手工点击 + 临时工作流文件）；
 - Agent 节点的审批/取消/超时真实路径与 cwd 工具边界待补测。
 
 ## 4. 下一步
 
-按 [P1-PLAN.md](./P1-PLAN.md) 继续：仅运行单节点/取消运行、answer/tool 节点、Agent 节点的审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。
+按 [P1-PLAN.md](./P1-PLAN.md) 继续：仅运行单节点、answer/tool 节点、Agent 节点的审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。

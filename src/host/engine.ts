@@ -22,6 +22,10 @@ function invalid(message: string): StudioError {
   return new StudioError(message, 'INVALID_GRAPH', 400)
 }
 
+function cancelled(): StudioError {
+  return new StudioError('运行已取消', 'RUN_CANCELLED', 499)
+}
+
 function edgeHandle(edge: StudioEdge): string {
   return typeof edge.sourceHandle === 'string' && edge.sourceHandle !== '' ? edge.sourceHandle : 'out'
 }
@@ -132,6 +136,13 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
  * right after the target node completes (result carries `stoppedAt`) and the
  * remaining nodes are not executed. Calling with 4 or 5 arguments behaves
  * exactly as before.
+ *
+ * `options.signal` cancels the run: an already-aborted signal fails immediately
+ * (no node events, no node execution); otherwise the signal is re-checked at
+ * every node boundary (before each node, after it returns) and forwarded to
+ * each node executor. A cancellation throws RUN_CANCELLED (499) instead of
+ * run-end and is never wrapped as a node failure. Cancellation takes priority
+ * over preview semantics when both are present.
  */
 export async function runWorkflow(
   ctx: { get(name: string): unknown },
@@ -139,8 +150,10 @@ export async function runWorkflow(
   workflow: StudioWorkflow,
   requestedInput?: string,
   onEvent?: (event: StudioRunEvent) => void,
-  options?: { stopAtNodeId?: string },
+  options?: { stopAtNodeId?: string; signal?: AbortSignal },
 ): Promise<StudioRunResult> {
+  const signal = options?.signal
+  if (signal?.aborted) throw cancelled()
   const emit = (event: StudioRunEvent): void => {
     onEvent?.(event)
   }
@@ -172,6 +185,7 @@ export async function runWorkflow(
   let order = 0
 
   while (current) {
+    if (signal?.aborted) throw cancelled()
     if (visited.has(current.id)) throw invalid('工作流存在环')
     visited.add(current.id)
     const node = current
@@ -180,14 +194,18 @@ export async function runWorkflow(
     const startedAt = Date.now()
     let outcome: NodeExecutionOutcome
     try {
-      outcome = await executeNode(node.type, { node, input, variables, outputs, config, ctx, ...(onEvent ? { emit } : {}) })
+      outcome = await executeNode(node.type, { node, input, variables, outputs, config, ctx, ...(onEvent ? { emit } : {}), ...(signal ? { signal } : {}) })
     } catch (error) {
+      // A node that failed because the run was cancelled must surface as
+      // RUN_CANCELLED, never as a wrapped "node ... failed" error.
+      if (signal?.aborted) throw cancelled()
       if (error instanceof StudioError) {
         throw new StudioError(`节点「${node.data.title}」失败：${error.message}`, error.code, error.status)
       }
       const message = error instanceof Error ? error.message : String(error)
       throw new StudioError(`节点「${node.data.title}」失败：${message}`, 'NODE_ERROR', 500)
     }
+    if (signal?.aborted) throw cancelled()
     const ms = Date.now() - startedAt
     outputs[node.id] = { text: outcome.text, ...(outcome.fields ?? {}) }
     const step: StudioRunStep = {

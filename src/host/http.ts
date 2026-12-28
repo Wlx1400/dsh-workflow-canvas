@@ -34,6 +34,10 @@ interface StudioResponse {
   writeHead(status: number, headers: Record<string, string>): unknown
   write?(chunk: string): unknown
   end(body?: string): unknown
+  /** Present on real Node ServerResponse (EventEmitter); fakes may omit it. */
+  on?(event: string, listener: (...args: unknown[]) => void): unknown
+  off?(event: string, listener: (...args: unknown[]) => void): unknown
+  writableEnded?: boolean
 }
 
 interface WebServerLike {
@@ -218,6 +222,12 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  * a target never reached (e.g. on an unselected if-else branch) with
  * PREVIEW_TARGET_NOT_REACHED — both after run-start, so /run-stream reports
  * them as an in-band run-error event.
+ *
+ * /run-stream additionally supports client-disconnect cancellation: when the
+ * response connection closes before the handler finished it normally, the run
+ * is aborted through an AbortSignal and fails with RUN_CANCELLED (499). A
+ * cancelled stream run is recorded into history as status:'error' with
+ * code RUN_CANCELLED (previews stay unrecorded). /run has no cancellation.
  */
 export function registerStudioRoutes(
   ctx: { get(name: string): unknown; logger?: { warn?(message: string): void } },
@@ -236,6 +246,10 @@ export function registerStudioRoutes(
       const req = rawReq as StudioRequest
       const res = rawRes as StudioResponse
       let streamStarted = false
+      // Set right before res.end() so a later 'close' event (which Node also
+      // emits after a normal finish) never cancels a completed run.
+      let responseFinished = false
+      let detachStreamClose: (() => void) | undefined
       try {
         if (req.method !== 'POST') {
           sendJson(res, 405, { ok: false, error: { message: '仅支持 POST', code: 'METHOD_NOT_ALLOWED' } })
@@ -359,6 +373,13 @@ export function registerStudioRoutes(
           const history = await resolveHistoryTarget(store, args, loaded, workflow)
           const recordInput = effectiveInput(workflow, input)
           const startedAt = Date.now()
+          // Client disconnect cancels the run (only /run-stream supports this).
+          const cancelController = new AbortController()
+          const onClose = (): void => {
+            if (!responseFinished && res.writableEnded !== true) cancelController.abort()
+          }
+          res.on?.('close', onClose)
+          detachStreamClose = () => { res.off?.('close', onClose) }
           streamStarted = true
           res.writeHead(200, {
             'Content-Type': 'application/x-ndjson; charset=utf-8',
@@ -370,7 +391,7 @@ export function registerStudioRoutes(
           try {
             result = await runWorkflow(ctx, config, workflow, input, (event: StudioRunEvent) => {
               res.write?.(`${JSON.stringify(event)}\n`)
-            }, { stopAtNodeId })
+            }, { stopAtNodeId, signal: cancelController.signal })
           } catch (error) {
             if (!isPreview) {
               await recordRunQuietly(store, {
@@ -386,6 +407,8 @@ export function registerStudioRoutes(
               source: 'stream', startedAt, finishedAt: Date.now(), result,
             })
           }
+          responseFinished = true
+          detachStreamClose?.()
           res.end()
           return
         }
@@ -469,6 +492,8 @@ export function registerStudioRoutes(
         }
         if (streamStarted) {
           // The NDJSON headers are already on the wire: report in-band, never as JSON.
+          responseFinished = true
+          detachStreamClose?.()
           try {
             res.write?.(`${JSON.stringify({ type: 'run-error', at: Date.now(), error: { message, code } })}\n`)
             res.end()

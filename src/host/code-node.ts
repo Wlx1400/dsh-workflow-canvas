@@ -30,6 +30,8 @@ export interface CodeNodeOptions {
   input: string
   variables: Record<string, string>
   outputs: Record<string, Record<string, string>>
+  /** External cancellation (workflow/run cancel); aborts the confined subprocess. */
+  signal?: AbortSignal
 }
 
 export interface CodeNodeResult {
@@ -235,6 +237,7 @@ function normalizeResult(raw: unknown): CodeNodeResult {
 }
 
 export async function executeCode(options: CodeNodeOptions): Promise<CodeNodeResult> {
+  if (options.signal?.aborted) throw new StudioError('代码执行已取消', 'CODE_CANCELLED', 499)
   const sandbox = objectService<SandboxLike>(options.ctx.get('sandbox'))
   const subprocess = objectService<SubprocessLike>(options.ctx.get('subprocess'))
   if (!sandbox || typeof sandbox.confine !== 'function') {
@@ -253,6 +256,19 @@ export async function executeCode(options: CodeNodeOptions): Promise<CodeNodeRes
   const timeoutMs = clampTimeout(options.config.codeTimeoutMs, DEFAULT_CODE_TIMEOUT_MS)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  // Merge the external cancellation signal into the controller that drives
+  // sandbox.confine / subprocess spawn: an external abort terminates the
+  // child process and is reported as CODE_CANCELLED (499), while the timeout
+  // alone stays CODE_TIMEOUT (504).
+  const externalSignal = options.signal
+  const abortError = (): StudioError => externalSignal?.aborted
+    ? new StudioError('代码执行已取消', 'CODE_CANCELLED', 499)
+    : new StudioError('代码执行超时', 'CODE_TIMEOUT', 504)
+  const onExternalAbort = (): void => { controller.abort() }
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort()
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
   let handle: ReturnType<SubprocessLike['spawn']> | undefined
 
   try {
@@ -276,7 +292,7 @@ export async function executeCode(options: CodeNodeOptions): Promise<CodeNodeRes
       const confined = await sandbox.confine([runtime.executable, scriptPath], { mode: 'read-only', workspaceRoot }, controller.signal)
       confinedArgv = confined.argv
     } catch (error) {
-      if (controller.signal.aborted) throw new StudioError('代码执行超时', 'CODE_TIMEOUT', 504)
+      if (controller.signal.aborted) throw abortError()
       const message = error instanceof Error ? error.message : String(error)
       throw new StudioError(`代码沙箱不可用或拒绝执行：${message}`, 'CODE_SANDBOX_UNAVAILABLE', 503)
     }
@@ -295,7 +311,7 @@ export async function executeCode(options: CodeNodeOptions): Promise<CodeNodeRes
         env: childEnvironment(runtime.env),
       })
     } catch (error) {
-      if (controller.signal.aborted) throw new StudioError('代码执行超时', 'CODE_TIMEOUT', 504)
+      if (controller.signal.aborted) throw abortError()
       const message = error instanceof Error ? error.message : String(error)
       throw new StudioError(`代码进程启动失败：${message}`, 'CODE_SPAWN_FAILED', 503)
     }
@@ -304,11 +320,11 @@ export async function executeCode(options: CodeNodeOptions): Promise<CodeNodeRes
     try {
       outcome = await handle.done
     } catch (error) {
-      if (controller.signal.aborted) throw new StudioError('代码执行超时', 'CODE_TIMEOUT', 504)
+      if (controller.signal.aborted) throw abortError()
       const message = error instanceof Error ? error.message : String(error)
       throw new StudioError(`代码进程执行失败：${message}`, 'CODE_EXECUTION_FAILED', 502)
     }
-    if (controller.signal.aborted) throw new StudioError('代码执行超时', 'CODE_TIMEOUT', 504)
+    if (controller.signal.aborted) throw abortError()
 
     const stdout = handle.collected?.stdout?.readFrom(0)?.text ?? ''
     const stderr = handle.collected?.stderr?.readFrom(0)?.text ?? ''
@@ -331,6 +347,7 @@ export async function executeCode(options: CodeNodeOptions): Promise<CodeNodeRes
     return normalizeResult(parsed)
   } finally {
     clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
     if (handle && controller.signal.aborted) {
       try { handle.terminate?.() } catch { /* already gone */ }
     }

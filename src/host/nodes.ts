@@ -18,6 +18,8 @@ export interface NodeExecutionInput {
   ctx: { get(name: string): unknown }
   /** Optional event sink for streaming runs; only set when the caller passes one. */
   emit?: (event: StudioRunEvent) => void
+  /** External cancellation signal for this run; forwarded to cancelling executors. */
+  signal?: AbortSignal
 }
 
 export interface NodeExecutionOutcome {
@@ -62,6 +64,7 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       ...(data.model ? { model: data.model } : {}),
       ...(data.reasoningEffort ? { reasoningEffort: data.reasoningEffort } : {}),
       ...(typeof data.temperature === 'number' ? { temperature: data.temperature } : {}),
+      ...(exec.signal ? { signal: exec.signal } : {}),
       ...(exec.emit
         ? {
           onTextDelta: (delta: string) => {
@@ -118,6 +121,7 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       input: exec.input,
       variables: exec.variables,
       outputs: exec.outputs,
+      ...(exec.signal ? { signal: exec.signal } : {}),
     })
     return { text: result.text, fields: result.fields }
   },
@@ -134,6 +138,7 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       variables: exec.variables,
       outputs: exec.outputs,
       config: exec.config,
+      ...(exec.signal ? { signal: exec.signal } : {}),
     })
     return { text: result.text, fields: result.fields }
   },
@@ -158,6 +163,7 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       ...(data.cwd ? { cwd: data.cwd } : {}),
       ...(typeof data.timeoutMs === 'number' ? { timeoutMs: data.timeoutMs } : {}),
       ...(typeof data.maxSteps === 'number' ? { maxSteps: data.maxSteps } : {}),
+      ...(exec.signal ? { signal: exec.signal } : {}),
     })
     const fields: Record<string, string> = {
       sessionId: result.sessionId,

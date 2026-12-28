@@ -27,6 +27,8 @@ export interface HttpNodeOptions {
   variables: Record<string, string>
   outputs: Record<string, Record<string, string>>
   config: StudioHostConfig
+  /** External cancellation (workflow/run cancel); aborts the fetch immediately. */
+  signal?: AbortSignal
 }
 
 export interface HttpNodeResult {
@@ -156,6 +158,7 @@ function headerText(headers: VariableAssignment[], context: TemplateContext): Re
 }
 
 export async function executeHttp(options: HttpNodeOptions): Promise<HttpNodeResult> {
+  if (options.signal?.aborted) throw new StudioError('HTTP 请求已取消', 'HTTP_CANCELLED', 499)
   const context: TemplateContext = { input: options.input, variables: options.variables, outputs: options.outputs }
   const renderedUrl = resolveTemplate(options.url ?? '', context).trim()
   if (renderedUrl === '') throw new StudioError('HTTP 节点缺少 URL', 'HTTP_INVALID_URL', 400)
@@ -182,6 +185,15 @@ export async function executeHttp(options: HttpNodeOptions): Promise<HttpNodeRes
   const timeoutMs = clampHttpTimeout(options.timeoutMs, options.config.httpTimeoutMs)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  // Merge the external cancellation signal with the timeout controller: an
+  // external abort stops the request immediately and is reported as
+  // HTTP_CANCELLED (499), while the timeout alone stays HTTP_TIMEOUT (504).
+  const externalSignal = options.signal
+  const onExternalAbort = (): void => { controller.abort() }
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort()
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
   let response: Response
   try {
     response = await fetch(url, {
@@ -192,12 +204,14 @@ export async function executeHttp(options: HttpNodeOptions): Promise<HttpNodeRes
       signal: controller.signal,
     })
   } catch (error) {
+    if (externalSignal?.aborted) throw new StudioError('HTTP 请求已取消', 'HTTP_CANCELLED', 499)
     if (controller.signal.aborted) throw new StudioError('HTTP 请求超时', 'HTTP_TIMEOUT', 504)
     const cause = (error as { cause?: { message?: string } } | null)?.cause
     const message = cause?.message || (error instanceof Error ? error.message : String(error))
     throw new StudioError(`HTTP 请求失败：${message}`, 'HTTP_REQUEST_FAILED', 502)
   } finally {
     clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
   }
 
   let text = ''
@@ -207,6 +221,9 @@ export async function executeHttp(options: HttpNodeOptions): Promise<HttpNodeRes
     // A 204/304 or an empty body is fine; return what we have.
     text = ''
   }
+  // The body read shares the fetch signal: an external cancel during the read
+  // must surface as HTTP_CANCELLED even though the read error was swallowed.
+  if (externalSignal?.aborted) throw new StudioError('HTTP 请求已取消', 'HTTP_CANCELLED', 499)
   const truncated = text.length > MAX_RESPONSE_CHARS
   if (truncated) text = text.slice(0, MAX_RESPONSE_CHARS)
   const fields: Record<string, string> = {

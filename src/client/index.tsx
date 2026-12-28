@@ -48,7 +48,7 @@ const zh = {
   brandSub: 'Workflow',
   'toolbar.save': '保存',
   'toolbar.run': '运行',
-  'toolbar.runRunning': '运行中…',
+  'toolbar.stop': '停止',
   'toolbar.reload': '重新加载',
   'toolbar.untitled': '新工作流',
   'toolbar.dirty': '未保存',
@@ -106,6 +106,8 @@ const zh = {
   'run.backToResult': '返回运行结果',
   'run.previewOutput': '运行到此节点',
   'run.previewHint': '仅执行到该节点（未执行后续节点，不记录运行历史）',
+  'run.stop': '停止运行',
+  'run.cancelled': '运行已取消',
   'run.step': '节点',
   'run.output': '最终输出',
   'run.live': '实时输出',
@@ -210,7 +212,7 @@ const en: Record<keyof typeof zh, string> = {
   brandSub: 'Workflow',
   'toolbar.save': 'Save',
   'toolbar.run': 'Run',
-  'toolbar.runRunning': 'Running…',
+  'toolbar.stop': 'Stop',
   'toolbar.reload': 'Reload',
   'toolbar.untitled': 'New workflow',
   'toolbar.dirty': 'Unsaved',
@@ -268,6 +270,8 @@ const en: Record<keyof typeof zh, string> = {
   'run.backToResult': 'Back to result',
   'run.previewOutput': 'Stopped at node',
   'run.previewHint': 'Executed only up to this node (later nodes skipped; no run-history entry)',
+  'run.stop': 'Stop run',
+  'run.cancelled': 'Run cancelled',
   'run.step': 'Node',
   'run.output': 'Final output',
   'run.live': 'Streaming',
@@ -487,9 +491,15 @@ async function callStudioStream(
   args: Record<string, unknown>,
   onEvent: (event: StudioRunEvent) => void,
   timeoutMs = 600_000,
+  externalSignal?: AbortSignal,
 ): Promise<void> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const onExternalAbort = (): void => controller.abort()
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort()
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
   try {
     let response: Response
     try {
@@ -501,6 +511,7 @@ async function callStudioStream(
         credentials: 'same-origin',
       })
     } catch (error) {
+      if (externalSignal?.aborted) throw new StudioApiError('运行已取消', 'RUN_CANCELLED')
       if (controller.signal.aborted) throw new StudioApiError('请求超时', 'TIMEOUT')
       throw new StudioApiError(`无法连接插件后端：${error instanceof Error ? error.message : String(error)}`, 'CONNECTION')
     }
@@ -564,10 +575,12 @@ async function callStudioStream(
     buffer += decoder.decode()
     if (buffer.trim() !== '') handleLine(buffer)
   } catch (error) {
+    if (externalSignal?.aborted) throw new StudioApiError('运行已取消', 'RUN_CANCELLED')
     if (controller.signal.aborted) throw new StudioApiError('请求超时', 'TIMEOUT')
     throw error
   } finally {
     clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
   }
 }
 
@@ -851,6 +864,7 @@ function StudioPage({ locale }: StudioPageProps) {
   const [status, setStatus] = useState('')
   const { fitView, screenToFlowPosition } = useReactFlow()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const runAbortRef = useRef<AbortController | null>(null)
   const historyRef = useRef<{ past: GraphSnapshot[]; future: GraphSnapshot[]; current: GraphSnapshot | null }>({
     past: [],
     future: [],
@@ -1205,7 +1219,9 @@ function StudioPage({ locale }: StudioPageProps) {
   const refreshHistory = useCallback(async (): Promise<void> => {
     try {
       const payload = await callStudio<RunHistoryPayload>('run-history', { id: currentId, limit: 20 }, 30_000)
-      setHistory(payload.runs ?? [])
+      const runs = payload.runs ?? []
+      setHistory(runs)
+      if (runs.length === 0) setHistoryOpen(false)
     } catch {
       // History is auxiliary: a failed listing must not disturb the run panel.
     }
@@ -1215,13 +1231,24 @@ function StudioPage({ locale }: StudioPageProps) {
     if (!hydrated) return
     let alive = true
     callStudio<RunHistoryPayload>('run-history', { id: currentId, limit: 20 }, 30_000)
-      .then((payload) => { if (alive) setHistory(payload.runs ?? []) })
+      .then((payload) => {
+        if (!alive) return
+        const runs = payload.runs ?? []
+        setHistory(runs)
+        if (runs.length === 0) setHistoryOpen(false)
+      })
       .catch(() => { if (alive) setHistory([]) })
     return () => { alive = false }
   }, [currentId, hydrated])
 
+  useEffect(() => () => {
+    runAbortRef.current?.abort()
+  }, [])
+
   const executeRun = useCallback(async (preview?: { nodeId: string; title: string }) => {
     if (busy !== null) return
+    const controller = new AbortController()
+    runAbortRef.current = controller
     setBusy('run')
     setError(null)
     setRunResult(null)
@@ -1285,12 +1312,12 @@ function StudioPage({ locale }: StudioPageProps) {
           })
           setRunResult(event.result)
         }
-      }, 600_000)
+      }, 600_000, controller.signal)
       if (!final.result) throw new StudioApiError('运行流意外结束（未收到 run-end）', 'STREAM_INCOMPLETE')
       setStatus(preview ? `${t('status.ranTo')}「${preview.title}」` : t('status.done'))
       setLiveRun(null)
     } catch (reason) {
-      setError(errorText(reason))
+      setError(controller.signal.aborted ? t('run.cancelled') : errorText(reason))
       setStatus('')
       setLiveRun(null)
       setRunMarks((current) => {
@@ -1301,8 +1328,14 @@ function StudioPage({ locale }: StudioPageProps) {
         return next
       })
     } finally {
+      if (runAbortRef.current === controller) runAbortRef.current = null
       setBusy(null)
-      if (!preview) void refreshHistory()
+      if (!preview) {
+        // The Host records a cancelled streaming run while closing the
+        // connection; give it a moment before refreshing the history list.
+        if (controller.signal.aborted) window.setTimeout(() => { void refreshHistory() }, 800)
+        else void refreshHistory()
+      }
     }
   }, [busy, currentId, errorText, refreshHistory, t, toWorkflow])
 
@@ -1314,6 +1347,10 @@ function StudioPage({ locale }: StudioPageProps) {
     if (!selectedNode || !selectedData || busy !== null) return
     void executeRun({ nodeId: selectedNode.id, title: selectedData.title || selectedNode.id })
   }, [busy, executeRun, selectedData, selectedNode])
+
+  const handleCancelRun = useCallback(() => {
+    runAbortRef.current?.abort()
+  }, [])
 
   const viewHistoryRecord = useCallback((record: StudioRunRecord) => {
     setHistoryOpen(false)
@@ -1712,9 +1749,15 @@ function StudioPage({ locale }: StudioPageProps) {
           <button className="dify-btn" type="button" onClick={handleSave} disabled={busy !== null || !hydrated}>
             {t('toolbar.save')}
           </button>
-          <button className="dify-btn is-primary" type="button" onClick={handleRun} disabled={busy !== null || !hydrated}>
-            {busy === 'run' ? t('toolbar.runRunning') : t('toolbar.run')}
-          </button>
+          {busy === 'run' ? (
+            <button className="dify-btn is-danger" type="button" onClick={handleCancelRun}>
+              {t('toolbar.stop')}
+            </button>
+          ) : (
+            <button className="dify-btn is-primary" type="button" onClick={handleRun} disabled={busy !== null || !hydrated}>
+              {t('toolbar.run')}
+            </button>
+          )}
         </div>
       </header>
 
@@ -2235,6 +2278,11 @@ function StudioPage({ locale }: StudioPageProps) {
           <span>{historyOpen ? t('run.historyTitle') : t('run.title')}</span>
           <span className="dify-run-head-actions">
             {status && !historyOpen && <span className="dify-run-status">{status}</span>}
+            {busy === 'run' && !historyOpen && (
+              <button className="dify-btn is-danger" type="button" onClick={handleCancelRun}>
+                {t('run.stop')}
+              </button>
+            )}
             {history.length > 0 && (
               <button
                 className="dify-btn is-ghost"

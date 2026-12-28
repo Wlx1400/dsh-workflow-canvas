@@ -14,6 +14,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - **Agent 节点**：通过 DSH 官方 `agents.create` + `followup` 运行真实 Agent（带工具循环、权限/审批/沙箱），可使用 preset、工作目录（cwd）、超时与步数软上限；会话按 DSH 正常会话持久化。详见 [docs/AGENT-NODE.md](docs/AGENT-NODE.md)。
 - **撤销/重做**：工具栏 ↶ / ↷ 或 `Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl/Cmd+Y`；覆盖节点/连线增删、移动、属性编辑与重命名（350 ms 防抖、最多 50 步，输入框聚焦时保留原生文本撤销）；窄面板下工具栏自动分组换行。
 - **流式运行**：`POST /dify-studio/run-stream`（NDJSON）逐步推送 `node-start / node-token / node-end / run-end`；运行面板实时显示当前节点、节点进度与 LLM 逐 token 文本，完成后切换到最终输出与步骤明细；`/run` 一次性接口保持兼容。详见 [docs/STREAMING.md](docs/STREAMING.md)。
+- **取消运行**：流式运行中工具栏「运行」变为红色「停止」，运行面板也有「停止运行」；点击后断开 `/run-stream`，Host 通过 `AbortSignal` 中止当前节点（LLM/Agent/HTTP/Code 透传，同步节点在边界停止），取消的运行以 `RUN_CANCELLED` 失败记录进入历史；`/run` 不支持取消。详见 [docs/CANCEL.md](docs/CANCEL.md)。
 - **运行历史**：每次运行（含失败）按工作流持久化到 `runs/<appId>.json`，保留最近 20 次；运行面板「历史 (N)」可查看成功/失败列表并回放结果或错误，支持清空（确认）；每条记录含输入、结果/错误、耗时、来源（run/stream）与时间。详见 [docs/RUN-HISTORY.md](docs/RUN-HISTORY.md)。
 - **单节点调试（运行到此节点）**：选中节点后点击 Inspector 的「▶ 运行到此节点」，从「开始」沿真实路径执行到该节点即停止；不执行后续节点、不写入运行历史；运行面板显示「运行到此节点 · 节点名」与当前输出、已执行步骤。详见 [docs/NODE-DEBUG.md](docs/NODE-DEBUG.md)。
 - **画布运行态标记**：运行时节点实时高亮——执行中为蓝色描边 + 旋转指示，完成为绿色描边 + ✓，失败为红色描边 + `!`；未执行的节点保持不变；与运行面板/流式事件同步，新运行、切换工作流、查看历史或清空结果时重置。
@@ -29,6 +30,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - 真实 GUI 验证：默认工作流运行后出现「历史 (1)」，列表显示成功 + 耗时 + 流式标记；点击回放显示「历史记录 · 时间」与完整输出/步骤；临时无效引用运行失败后「历史 (2)」按新→旧显示失败/成功，失败记录可回放错误；「清空历史」确认后列表清空；验证后恢复默认工作流。
 - 真实 GUI 验证：选中 LLM 点击「运行到此节点」→ 仅执行「开始」「LLM」（无「结束」），状态「已运行到节点「LLM」」，无历史按钮；随后完整运行 → 步骤含「结束」且出现「历史 (1)」；`runs/default.json` 只记录完整运行，证明预览不写历史。
 - 真实 GUI 验证：预览运行期间「开始」节点显示绿色 ✓ 与绿色描边、「LLM」显示蓝色运行态描边；完成后「开始」「LLM」均显示绿色 ✓，未执行的「结束」不标记；截图 `docs/screenshot-node-status.jpg`。
+- 真实 GUI 验证：临时约 1500 字 prompt 的 `开始 → LLM → 结束` 运行约 15.3 s 后点击「停止运行」→ 工具栏恢复「运行」、错误 banner「运行已取消」、「开始」绿色 ✓、「LLM」红色 `!`、「结束」无标记、「历史 (1)」出现；`runs/default.json` 记录 `status=error, source=stream, ms=15346, error.code=RUN_CANCELLED, 无 result`，证明 Host 侧已中止；随后恢复默认工作流并移除测试历史。
 - 真实 GUI 验证：临时 `开始 → Agent → 结束` 中 Agent Inspector 显示模型下拉（默认「DSH 默认模型（跟随设置）」）、推理强度输入与生效模型；展开下拉列出 22 个模型项；未实际以非默认模型运行 Agent（Host 路由测试覆盖）。
 - 测试：Host 冒烟覆盖模板/分支/变量/缺失变量/无效图/旧版迁移/BOM 容忍；tsc、构建、client smoke 通过。
 
@@ -53,6 +55,8 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ![Dify Studio 画布运行态](docs/screenshot-node-status.jpg)
 
 ![Dify Studio Agent 模型覆盖](docs/screenshot-agent-model.jpg)
+
+![Dify Studio 取消运行](docs/screenshot-cancel.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

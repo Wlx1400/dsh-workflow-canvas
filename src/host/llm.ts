@@ -53,6 +53,8 @@ export interface ModelCallRequest {
   temperature?: number
   /** Optional sink for visible text deltas, invoked synchronously per `text-delta` chunk. */
   onTextDelta?: (delta: string) => void
+  /** External cancellation (workflow/run cancel); aborts the underlying stream immediately. */
+  signal?: AbortSignal
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -180,6 +182,10 @@ function timeoutError(): StudioError {
   return new StudioError('LLM 调用超时', 'LLM_TIMEOUT', 504)
 }
 
+function cancelledError(): StudioError {
+  return new StudioError('LLM 调用已取消', 'LLM_CANCELLED', 499)
+}
+
 /**
  * Stream one model call through the DSH LLM service and return the assembled
  * visible text. The DSH LLM contract guarantees one terminal `finish` chunk;
@@ -215,6 +221,15 @@ export async function callModel(
     : 180_000
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  // Merge the external cancellation signal with the timeout controller: an
+  // external abort stops the stream immediately and is reported as
+  // LLM_CANCELLED (499), while the timeout alone stays LLM_TIMEOUT (504).
+  const externalSignal = request.signal
+  const onExternalAbort = (): void => { controller.abort() }
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort()
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
   options.signal = controller.signal
 
   let text = ''
@@ -263,15 +278,16 @@ export async function callModel(
       }
     }
   } catch (error) {
-    if (controller.signal.aborted) throw timeoutError()
+    if (controller.signal.aborted) throw externalSignal?.aborted ? cancelledError() : timeoutError()
     const message = error instanceof Error ? error.message : String(error)
     const code = (error as { code?: unknown } | null)?.code
     throw new StudioError(`LLM 调用失败：${message}`, typeof code === 'string' ? code : 'LLM_FAILED', 502)
   } finally {
     clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
   }
 
-  if (controller.signal.aborted) throw timeoutError()
+  if (controller.signal.aborted) throw externalSignal?.aborted ? cancelledError() : timeoutError()
   if (finishFailure) {
     throw new StudioError(`LLM 调用失败：${finishFailure.message ?? finishFailure.code ?? '未知错误'}`, finishFailure.code ?? 'LLM_FAILED', 502)
   }

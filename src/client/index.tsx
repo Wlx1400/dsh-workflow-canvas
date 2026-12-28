@@ -60,6 +60,8 @@ const zh = {
   'toolbar.default': '默认模板',
   'toolbar.apps': '工作流',
   'toolbar.new': '新建',
+  'toolbar.duplicate': '复制',
+  'toolbar.duplicateConfirm': '有未保存的修改，将复制已保存版本，确定继续？',
   'toolbar.delete': '删除',
   'toolbar.undo': '撤销',
   'toolbar.redo': '重做',
@@ -322,6 +324,8 @@ const en: Record<keyof typeof zh, string> = {
   'toolbar.default': 'Default template',
   'toolbar.apps': 'Workflows',
   'toolbar.new': 'New',
+  'toolbar.duplicate': 'Duplicate',
+  'toolbar.duplicateConfirm': 'There are unsaved changes; the saved version will be duplicated. Continue?',
   'toolbar.delete': 'Delete',
   'toolbar.undo': 'Undo',
   'toolbar.redo': 'Redo',
@@ -1987,6 +1991,31 @@ function StudioPage({ locale }: StudioPageProps) {
     }
   }, [applyWorkflow, busy, dirty, errorText, t])
 
+  const handleDuplicateApp = useCallback(async () => {
+    if (busy !== null) return
+    if (dirty && !window.confirm(t('toolbar.duplicateConfirm'))) return
+    setBusy('load')
+    setError(null)
+    try {
+      const created = await callStudio<{ id: string; workflow: StudioWorkflow; savedAt: string; apps: AppSummary[] }>(
+        'duplicate',
+        { id: currentId },
+        60_000,
+      )
+      applyWorkflow(created.workflow)
+      setApps(created.apps)
+      setCurrentId(created.id)
+      setSavedAt(created.savedAt)
+      setWarning(null)
+      setDirty(false)
+      setStatus('')
+    } catch (reason) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(null)
+    }
+  }, [applyWorkflow, busy, currentId, dirty, errorText, t])
+
   const handleDeleteApp = useCallback(async () => {
     if (busy !== null) return
     if (!window.confirm(t('toolbar.deleteConfirm'))) return
@@ -2298,6 +2327,9 @@ function StudioPage({ locale }: StudioPageProps) {
           </button>
           <button className="dify-btn" type="button" onClick={handleNewApp} disabled={busy !== null || !hydrated}>
             {t('toolbar.new')}
+          </button>
+          <button className="dify-btn" type="button" onClick={handleDuplicateApp} disabled={busy !== null || !hydrated}>
+            {t('toolbar.duplicate')}
           </button>
           <button className="dify-btn is-danger" type="button" onClick={handleDeleteApp} disabled={busy !== null || !hydrated}>
             {t('toolbar.delete')}

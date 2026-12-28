@@ -233,6 +233,10 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  *   POST /dify-studio/run-history -> RunHistoryPayload    body { args: { id?, limit?, clear? } }
  *   POST /dify-studio/monitor   -> MonitorStats             body { args: { limit? } }
  *   POST /dify-studio/create    -> { id, workflow, savedAt, apps }   args: { name? }
+ *   POST /dify-studio/duplicate -> { id, workflow, savedAt, apps }   args: { id }
+ *        Copy an existing app into a new one named "<source> 副本"; the copy
+ *        becomes active. Run history is not copied; the source app and its
+ *        history are never modified.
  *   POST /dify-studio/delete    -> { activeId, apps, workflow, savedAt, isDefault }  args: { id }
  *   POST /dify-studio/import-dsl -> { workflow, warnings, skippedNodes? }  args: { dsl }
  *   POST /dify-studio/export-dsl -> { dsl, warnings, path? }  args: { workflow?, id?, saveToFile? }
@@ -346,6 +350,12 @@ export function registerStudioRoutes(
           const name = typeof args.name === 'string' ? args.name : undefined
           const created = await store.createApp(name)
           sendJson(res, 200, { ok: true, value: created })
+          return
+        }
+        if (endpoint === 'duplicate') {
+          const id = requiredStringArg(args, 'id')
+          const duplicated = await store.duplicateApp(id)
+          sendJson(res, 200, { ok: true, value: duplicated })
           return
         }
         if (endpoint === 'delete') {

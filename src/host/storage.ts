@@ -103,6 +103,17 @@ export interface StudioStore {
   loadApp(id?: string): Promise<WorkflowLoadResult>
   saveApp(rawWorkflow: unknown, id?: string): Promise<SaveResult>
   createApp(name?: string): Promise<CreateResult>
+  /**
+   * Copy an existing app into a new one (id, name "<source> 副本", fresh
+   * timestamps, activeId = the copy). The source workflow file, its index
+   * entry and its run history are never modified; run history and knowledge
+   * bases are NOT copied (history files are keyed per app id). A missing or
+   * corrupt source file throws (the HTTP layer maps it) without quarantining
+   * or rewriting anything. When nothing is saved yet (virtual default app),
+   * duplicating 'default' materializes a copy of the built-in default
+   * workflow; any other id then reports APP_NOT_FOUND.
+   */
+  duplicateApp(id: string): Promise<CreateResult>
   deleteApp(id: string): Promise<DeleteResult>
   recordRun(input: RunRecordInput): Promise<StudioRunRecord>
   listRuns(appId: string, limit?: number): Promise<RunHistoryList>
@@ -133,6 +144,8 @@ interface AppIndex {
 const APP_ID = /^[A-Za-z0-9_-]{1,80}$/
 const DEFAULT_APP_ID = 'default'
 const DEFAULT_NEW_APP_NAME = '未命名工作流'
+const DUPLICATE_NAME_SUFFIX = ' 副本'
+const APP_NAME_MAX = 120
 
 /** Per-app history caps: newest-first retention, truncation limits. */
 export const MAX_RUN_HISTORY = 20
@@ -413,6 +426,44 @@ export function createStore(dataDir: string): StudioStore {
     const apps = [...index.apps, { id, name: workflow.app.name, createdAt: savedAt, updatedAt: savedAt }]
     await writeIndex({ version: 1, activeId: id, apps })
     return { id, workflow, savedAt, apps }
+  }
+
+  async function duplicateApp(id: string): Promise<CreateResult> {
+    if (!isValidAppId(id)) throw new StudioError('工作流 id 不合法', 'INVALID_APP_ID', 400)
+    const index = await ensureIndex()
+    let source: StudioWorkflow
+    if (index.apps.length === 0) {
+      // Nothing saved yet: the only app is the virtual default; materialize a
+      // real copy of the built-in default workflow (legacy files untouched).
+      if (id !== DEFAULT_APP_ID) throw new StudioError(`工作流不存在：${id}`, 'APP_NOT_FOUND', 404)
+      source = defaultWorkflow()
+    } else {
+      if (!index.apps.some((app) => app.id === id)) {
+        throw new StudioError(`工作流不存在：${id}`, 'APP_NOT_FOUND', 404)
+      }
+      // Read the source file; a missing/corrupt source throws here (mapped by
+      // the HTTP layer) and neither the source file nor the index is touched.
+      source = (await readAppFile(id)).workflow
+    }
+    // Deep copy so later edits to either app never share structure.
+    const copy: StudioWorkflow = JSON.parse(JSON.stringify(source))
+    // "<source name> 副本", capped at 120 chars; a source name that is already
+    // 120 chars keeps a prefix plus the suffix. Names need not be unique.
+    const baseName = copy.app.name.length + DUPLICATE_NAME_SUFFIX.length > APP_NAME_MAX
+      ? copy.app.name.slice(0, APP_NAME_MAX - DUPLICATE_NAME_SUFFIX.length)
+      : copy.app.name
+    copy.app.name = cleanName(`${baseName}${DUPLICATE_NAME_SUFFIX}`, DEFAULT_NEW_APP_NAME)
+    let newId: string
+    do {
+      newId = `wf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    } while (index.apps.some((app) => app.id === newId))
+    const savedAt = appTimestamp()
+    await writeAtomic(appPath(newId), JSON.stringify(copy, null, 2))
+    // Run history is intentionally not copied: runs/<id>.json is per app id and
+    // the new id starts with an empty history.
+    const apps = [...index.apps, { id: newId, name: copy.app.name, createdAt: savedAt, updatedAt: savedAt }]
+    await writeIndex({ version: 1, activeId: newId, apps })
+    return { id: newId, workflow: copy, savedAt, apps }
   }
 
   async function deleteApp(id: string): Promise<DeleteResult> {
@@ -727,7 +778,7 @@ export function createStore(dataDir: string): StudioStore {
     return resolveOne(app)
   }
 
-  return { dataDir, legacyWorkflowPath, workflowsDir, loadApp, saveApp, createApp, deleteApp, recordRun, listRuns, clearRuns, monitorStats, resolveSavedApp }
+  return { dataDir, legacyWorkflowPath, workflowsDir, loadApp, saveApp, createApp, duplicateApp, deleteApp, recordRun, listRuns, clearRuns, monitorStats, resolveSavedApp }
 }
 
 /** Clamp a requested history limit into 1..50; anything non-finite falls back to 20. */

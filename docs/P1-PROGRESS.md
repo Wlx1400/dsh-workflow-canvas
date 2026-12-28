@@ -236,6 +236,14 @@
   - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致）、移除 `runs/` 与临时脚本；该 Agent 会话按设计保留。
 - 未真实验证：Agent 工具审批挂起/批准（本机 danger-full-access 未触发）、Agent `timeoutMs` 超时真实路径、preset 错误（fake 测试覆盖）；真实 GUI 未验证点击「开始/结束/知识检索」等其它面板项（通用逻辑相同）。
 
+### 1.20 复制工作流（Duplicate app，2026-12-29 追加）
+
+- Host（子代理 `duplicate-dev` 实现，lead 审阅）：`StudioStore.duplicateApp(id)` —— 校验 id、ensureIndex、`readAppFile` 源文件（深拷贝）、生成新 id `wf-…`、名称 `<源名> 副本`（≤120）、原子写入新文件、index 追加并把 `activeId` 设为副本；不复制 runs/知识库；源文件/历史不被修改；虚拟 default（空 index）可从 `defaultWorkflow()` 物化；损坏源文件报错且不新增 app。`POST /dify-studio/duplicate {id}` → `{ id, workflow, savedAt, apps }`；头部注释更新；详见代码/测试。
+- Client（lead）：工具栏「新建」旁新增「复制」；若 dirty 则确认「将复制已保存版本」；调用 duplicate → `applyWorkflow`、更新 apps/currentId/savedAt、清 dirty；应用下拉立即显示副本。
+- 真实 GUI 验证：默认工作流「新工作流」→ 点击「复制」→ 应用下拉/名称/标题变为「新工作流 副本」，画布内容一致，状态已保存；文件检查：`workflows/wf-my7nhsji-udij.json`（1475 字节）新增，`default.json` 仍 1468 字节且 SHA-256 `B147…CB0FF` 未变，index apps 2 项、activeId=副本；随后点击「删除」→ 原生确认「确定删除当前工作流？此操作不可撤销。」→ 确定后回到「新工作流」、index 仅 default、副本文件移除；再恢复备份确认数据干净。截图 `docs/screenshot-duplicate.jpg`。
+- 测试：新增 `tests/duplicate-smoke.mjs`（副本名称/内容深比较、源不可变、相互独立、运行历史隔离、错误信封、损坏源、虚拟默认、create/save/delete/bootstrap 回归）通过；`host`、`run-history`、`monitor`、`tool`、`single-node`、`client` 冒烟、tsc、构建全部通过。
+- 限制/未覆盖：不复制运行历史/知识库/发布状态（当前发布为全局工具无每应用状态）；副本名称不要求唯一；真实 GUI 未验证 dirty 确认路径与虚拟默认复制（Host 测试覆盖虚拟默认）。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。

@@ -10,7 +10,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - **Answer（回答）节点**：Chatflow 风格终端输出节点，用自己的回答模板渲染结果（默认 `{{input}}`）；可替代 End、允许多个 Answer 分支；图校验由「恰好一个 End」改为「至少一个终端（End/Answer）」。Dify DSL 已双向映射 `answer` 节点。详见 [docs/ANSWER-NODE.md](docs/ANSWER-NODE.md)。
 - 新增 **Code**（Python / JavaScript，`main(inputs)`；DSH 只读沙箱 + 子进程，fail closed）与 **HTTP**（SSRF 防护、禁止私网/回环、不跟随重定向）节点。
 - **LLM 模型覆盖与变量辅助**：Inspector 可选 provider/model、温度、推理强度；LLM/模板/条件/变量赋值/HTTP 节点提供「可用变量」面板，点击复制引用。
-- **多工作流**：应用下拉切换、新建、删除、可编辑名称；数据存 `index.json` + `workflows/<id>.json`，旧 `workflow.json` 自动迁移；`exports/` 保存导出的 Dify DSL。
+- **多工作流**：应用下拉切换、新建、**复制**、删除、可编辑名称；复制会生成「X 副本」并自动切换到副本（不含运行历史），原应用不变；数据存 `index.json` + `workflows/<id>.json`，旧 `workflow.json` 自动迁移；`exports/` 保存导出的 Dify DSL。
 - **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 11 类节点映射（含 Answer、知识检索；Agent 为占位导出/简化导入，知识检索为占位导出/需重绑数据集；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/dify-studio/exports/*.dify.yml`。
 - **Agent 节点**：通过 DSH 官方 `agents.create` + `followup` 运行真实 Agent（带工具循环、权限/审批/沙箱），可使用 preset、工作目录（cwd）、超时与步数软上限；会话按 DSH 正常会话持久化。详见 [docs/AGENT-NODE.md](docs/AGENT-NODE.md)。
 - **撤销/重做**：工具栏 ↶ / ↷ 或 `Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl/Cmd+Y`；覆盖节点/连线增删、移动、属性编辑与重命名（350 ms 防抖、最多 50 步，输入框聚焦时保留原生文本撤销）；窄面板下工具栏自动分组换行。
@@ -26,6 +26,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - 真实运行验证：开始 → 条件分支 → 真/假模板 → 结束，输出 `TRUE:ok`，步骤显示 `true 分支`；验证后已恢复原 P0 工作流。
 - 真实运行验证：Python → JS 代码节点输出 `js(py:hello)`；HTTP GET `https://example.com` 成功返回页面；验证后均已恢复 P0 工作流。
 - 真实 GUI 验证：多工作流「新建 → 删除」；导出默认工作流到 `exports/…dify.yml`；导入 `docs/examples/sample.dify.yml` 后运行输出 `Imported: hello from dify`。
+- 真实 GUI 验证：默认工作流点击「复制」→ 应用下拉/名称变为「新工作流 副本」、画布内容一致、index 变 2 项且 active 指向副本；原 `default.json` SHA-256 未变；随后「删除 → 确定」回到「新工作流」、index 仅剩 default；截图 `docs/screenshot-duplicate.jpg`。
 - 真实 GUI 验证：`开始 → Agent → 结束` 任务“列当前目录 3 项并总结”，Agent 用 `pwsh` 工具完成（3269 ms，会话日志含 tool/call + tool/result）；默认 cwd 为 DSH profile 目录，编程任务请填写 cwd。
 - 真实 GUI 验证：删除 LLM 节点后工具栏/快捷键撤销、重做恢复（撤销后 LLM 与两条边复原）；重命名防抖后撤销恢复原名；全程未保存，`workflows/default.json` 前后 SHA-256 一致。
 - 真实 GUI 验证：临时 `开始 → LLM → 结束`（约 1500 字文章 prompt）运行时，界面先显示「实时输出 · LLM / 等待模型输出… / 开始 完成 / LLM 执行中…」，运行中已渲染部分文本且按钮仍为「运行中…」；完成后显示最终输出，LLM 步骤 **25915 ms**；随后恢复默认工作流。
@@ -91,6 +92,8 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ![Dify Studio 仅运行节点](docs/screenshot-single-node.jpg)
 
 ![Dify Studio Agent 取消验证](docs/screenshot-agent-cancel.jpg)
+
+![Dify Studio 复制工作流](docs/screenshot-duplicate.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

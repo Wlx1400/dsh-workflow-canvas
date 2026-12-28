@@ -5,8 +5,15 @@ import { stringify as stringifyYaml } from 'yaml'
 import { StudioError } from './errors'
 import { runWorkflow } from './engine'
 import { modelSummary } from './llm'
-import { resolveDataDir, type StudioHostConfig, type StudioStore } from './storage'
-import { normalizeWorkflow, StudioValidationError } from '../shared/workflow'
+import {
+  clampRunHistoryLimit,
+  resolveDataDir,
+  type RunRecordInput,
+  type StudioHostConfig,
+  type StudioStore,
+  type WorkflowLoadResult,
+} from './storage'
+import { normalizeWorkflow, StudioValidationError, type StudioRunResult, type StudioWorkflow } from '../shared/workflow'
 import { DifyDslError, exportDifyDsl, importDifyDsl } from '../shared/dify-dsl'
 import type { StudioRunEvent } from '../shared/run-events'
 
@@ -127,6 +134,53 @@ function optionalAppId(args: Record<string, unknown>): string | undefined {
   return args.id
 }
 
+/** Stable { message, code } pair for a thrown run error (recording only). */
+function errorInfoOf(error: unknown): { message: string; code: string } {
+  const message = error instanceof Error ? error.message : String(error)
+  const code = typeof (error as { code?: unknown } | null)?.code === 'string'
+    ? (error as { code: string }).code
+    : 'RUN_FAILED'
+  return { message, code }
+}
+
+/** The input the engine actually used: requested input, else the start node default. */
+function effectiveInput(workflow: StudioWorkflow, requested: string | undefined): string {
+  if (typeof requested === 'string') return requested
+  const start = workflow.workflow.graph.nodes.find((node) => node.type === 'start')
+  return typeof start?.data.input === 'string' ? start.data.input : ''
+}
+
+/**
+ * Resolve { appId, appName } for run-history recording. Explicit args.id wins;
+ * otherwise the already-loaded app is used, else the active app, else 'default'.
+ * Never throws: recording is best-effort and must not affect the run.
+ */
+async function resolveHistoryTarget(
+  store: StudioStore,
+  args: Record<string, unknown>,
+  loaded: WorkflowLoadResult | undefined,
+  workflow: StudioWorkflow,
+): Promise<{ appId: string; appName: string }> {
+  const appName = workflow.app.name
+  if (typeof args.id === 'string' && args.id !== '') return { appId: args.id, appName }
+  if (loaded !== undefined) return { appId: loaded.appId, appName }
+  try {
+    const active = await store.loadApp()
+    return { appId: active.appId, appName }
+  } catch {
+    return { appId: 'default', appName }
+  }
+}
+
+/** Record a run; any storage failure is silently ignored (history is advisory). */
+async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Promise<void> {
+  try {
+    await store.recordRun(input)
+  } catch {
+    // Disk issues must never change run results or stream events.
+  }
+}
+
 /**
  * Register the plugin's local HTTP endpoints under /dify-studio:
  *   POST /dify-studio/bootstrap -> { appId, workflow, savedAt, isDefault, warning?, apps, activeId, model, models }
@@ -134,10 +188,14 @@ function optionalAppId(args: Record<string, unknown>): string | undefined {
  *   POST /dify-studio/save      -> { id, savedAt, apps }   body { args: { workflow, id? } }
  *   POST /dify-studio/run       -> StudioRunResult        body { args: { workflow?, id?, input? } }
  *   POST /dify-studio/run-stream -> NDJSON StudioRunEvent stream; same body as /run
+ *   POST /dify-studio/run-history -> RunHistoryPayload    body { args: { id?, limit?, clear? } }
  *   POST /dify-studio/create    -> { id, workflow, savedAt, apps }   args: { name? }
  *   POST /dify-studio/delete    -> { activeId, apps, workflow, savedAt, isDefault }  args: { id }
  *   POST /dify-studio/import-dsl -> { workflow, warnings, skippedNodes? }  args: { dsl }
  *   POST /dify-studio/export-dsl -> { dsl, warnings, path? }  args: { workflow?, id?, saveToFile? }
+ *
+ * /run and /run-stream record each completed or failed run into the per-app
+ * history (best effort; pre-flight errors are not recorded).
  */
 export function registerStudioRoutes(
   ctx: { get(name: string): unknown; logger?: { warn?(message: string): void } },
@@ -212,6 +270,7 @@ export function registerStudioRoutes(
         }
         if (endpoint === 'run') {
           let workflow
+          let loaded: WorkflowLoadResult | undefined
           if (args.workflow !== undefined) {
             try {
               workflow = normalizeWorkflow(args.workflow)
@@ -220,16 +279,33 @@ export function registerStudioRoutes(
               throw error
             }
           } else {
-            const loaded = await store.loadApp(optionalAppId(args))
+            loaded = await store.loadApp(optionalAppId(args))
             workflow = loaded.workflow
           }
           const input = typeof args.input === 'string' ? args.input : undefined
-          const result = await runWorkflow(ctx, config, workflow, input)
+          const history = await resolveHistoryTarget(store, args, loaded, workflow)
+          const recordInput = effectiveInput(workflow, input)
+          const startedAt = Date.now()
+          let result: StudioRunResult | undefined
+          try {
+            result = await runWorkflow(ctx, config, workflow, input)
+          } catch (error) {
+            await recordRunQuietly(store, {
+              appId: history.appId, appName: history.appName, input: recordInput,
+              source: 'run', startedAt, finishedAt: Date.now(), error: errorInfoOf(error),
+            })
+            throw error
+          }
+          await recordRunQuietly(store, {
+            appId: history.appId, appName: history.appName, input: recordInput,
+            source: 'run', startedAt, finishedAt: Date.now(), result,
+          })
           sendJson(res, 200, { ok: true, value: result })
           return
         }
         if (endpoint === 'run-stream') {
           let workflow
+          let loaded: WorkflowLoadResult | undefined
           if (args.workflow !== undefined) {
             try {
               workflow = normalizeWorkflow(args.workflow)
@@ -238,7 +314,7 @@ export function registerStudioRoutes(
               throw error
             }
           } else {
-            const loaded = await store.loadApp(optionalAppId(args))
+            loaded = await store.loadApp(optionalAppId(args))
             workflow = loaded.workflow
           }
           const input = typeof args.input === 'string' ? args.input : undefined
@@ -246,6 +322,9 @@ export function registerStudioRoutes(
             sendJson(res, 500, { ok: false, error: { message: '流式响应不可用（res.write 缺失）', code: 'STREAM_UNAVAILABLE' } })
             return
           }
+          const history = await resolveHistoryTarget(store, args, loaded, workflow)
+          const recordInput = effectiveInput(workflow, input)
+          const startedAt = Date.now()
           streamStarted = true
           res.writeHead(200, {
             'Content-Type': 'application/x-ndjson; charset=utf-8',
@@ -253,10 +332,43 @@ export function registerStudioRoutes(
           })
           // Invoke res.write as a method (never extract-and-call unbound):
           // Node's ServerResponse.write requires its receiver.
-          await runWorkflow(ctx, config, workflow, input, (event: StudioRunEvent) => {
-            res.write?.(`${JSON.stringify(event)}\n`)
+          let result: StudioRunResult | undefined
+          try {
+            result = await runWorkflow(ctx, config, workflow, input, (event: StudioRunEvent) => {
+              res.write?.(`${JSON.stringify(event)}\n`)
+            })
+          } catch (error) {
+            await recordRunQuietly(store, {
+              appId: history.appId, appName: history.appName, input: recordInput,
+              source: 'stream', startedAt, finishedAt: Date.now(), error: errorInfoOf(error),
+            })
+            throw error
+          }
+          await recordRunQuietly(store, {
+            appId: history.appId, appName: history.appName, input: recordInput,
+            source: 'stream', startedAt, finishedAt: Date.now(), result,
           })
           res.end()
+          return
+        }
+        if (endpoint === 'run-history') {
+          const requestedId = optionalAppId(args)
+          let appId = requestedId
+          if (appId === undefined) {
+            try {
+              appId = (await store.loadApp()).appId
+            } catch {
+              appId = 'default'
+            }
+          }
+          const limit = clampRunHistoryLimit(args.limit)
+          if (args.clear === true) {
+            await store.clearRuns(appId)
+            sendJson(res, 200, { ok: true, value: { appId, runs: [], total: 0, limit } })
+            return
+          }
+          const payload = await store.listRuns(appId, limit)
+          sendJson(res, 200, { ok: true, value: { appId, runs: payload.runs, total: payload.total, limit: payload.limit } })
           return
         }
         if (endpoint === 'import-dsl') {

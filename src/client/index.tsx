@@ -33,6 +33,7 @@ import {
   type VariableAssignment,
 } from '../shared/workflow'
 import type { StudioRunEvent } from '../shared/run-events'
+import type { RunHistoryPayload, StudioRunRecord } from '../shared/run-history'
 
 const NS = 'difyStudio'
 const PANEL_ID = 'dify-studio'
@@ -88,6 +89,16 @@ const zh = {
   'run.hint': '点击「运行」执行工作流。',
   'run.empty': '（模型返回为空）',
   'run.clear': '清空',
+  'run.history': '历史',
+  'run.historyTitle': '运行历史',
+  'run.historyView': '历史记录',
+  'run.historySuccess': '成功',
+  'run.historyFailed': '失败',
+  'run.historyEmpty': '暂无运行历史',
+  'run.historyStream': '流式',
+  'run.clearHistory': '清空历史',
+  'run.clearHistoryConfirm': '确定清空当前工作流的全部运行历史？此操作不可撤销。',
+  'run.backToResult': '返回运行结果',
   'run.step': '节点',
   'run.output': '最终输出',
   'run.live': '实时输出',
@@ -234,6 +245,16 @@ const en: Record<keyof typeof zh, string> = {
   'run.hint': 'Click Run to execute the workflow.',
   'run.empty': '(empty model response)',
   'run.clear': 'Clear',
+  'run.history': 'History',
+  'run.historyTitle': 'Run history',
+  'run.historyView': 'History',
+  'run.historySuccess': 'success',
+  'run.historyFailed': 'failed',
+  'run.historyEmpty': 'No runs recorded yet',
+  'run.historyStream': 'stream',
+  'run.clearHistory': 'Clear history',
+  'run.clearHistoryConfirm': 'Clear all run history for this workflow? This cannot be undone.',
+  'run.backToResult': 'Back to result',
   'run.step': 'Node',
   'run.output': 'Final output',
   'run.live': 'Streaming',
@@ -535,6 +556,25 @@ async function callStudioStream(
   }
 }
 
+function formatRunTime(value: string): string {
+  try {
+    const date = new Date(value)
+    if (Number.isNaN(date.getTime())) return value
+    const sameDay = date.toDateString() === new Date().toDateString()
+    return sameDay ? date.toLocaleTimeString() : date.toLocaleString()
+  } catch {
+    return value
+  }
+}
+
+function runPreview(run: StudioRunRecord): string {
+  const raw = run.status === 'success'
+    ? (run.result?.output || run.input || '')
+    : (run.error?.message ?? '')
+  const text = raw.replace(/\s+/g, ' ').trim()
+  return text.length > 140 ? `${text.slice(0, 140)}…` : text
+}
+
 interface NodeLabels {
   start: string
   llm: string
@@ -780,6 +820,10 @@ function StudioPage({ locale }: StudioPageProps) {
   const [error, setError] = useState<string | null>(null)
   const [runResult, setRunResult] = useState<StudioRunResult | null>(null)
   const [liveRun, setLiveRun] = useState<LiveRunState | null>(null)
+  const [history, setHistory] = useState<StudioRunRecord[]>([])
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyBusy, setHistoryBusy] = useState(false)
+  const [viewingHistoryId, setViewingHistoryId] = useState<string | null>(null)
   const [status, setStatus] = useState('')
   const { fitView, screenToFlowPosition } = useReactFlow()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -819,6 +863,8 @@ function StudioPage({ locale }: StudioPageProps) {
     setSelectedId(null)
     setRunResult(null)
     setLiveRun(null)
+    setHistoryOpen(false)
+    setViewingHistoryId(null)
     setError(null)
     window.setTimeout(() => {
       try { fitView({ padding: 0.25, duration: 200 }) } catch { /* node not mounted yet */ }
@@ -1084,12 +1130,32 @@ function StudioPage({ locale }: StudioPageProps) {
     }
   }, [applyWorkflow, busy, dirty, errorText, t])
 
+  const refreshHistory = useCallback(async (): Promise<void> => {
+    try {
+      const payload = await callStudio<RunHistoryPayload>('run-history', { id: currentId, limit: 20 }, 30_000)
+      setHistory(payload.runs ?? [])
+    } catch {
+      // History is auxiliary: a failed listing must not disturb the run panel.
+    }
+  }, [currentId])
+
+  useEffect(() => {
+    if (!hydrated) return
+    let alive = true
+    callStudio<RunHistoryPayload>('run-history', { id: currentId, limit: 20 }, 30_000)
+      .then((payload) => { if (alive) setHistory(payload.runs ?? []) })
+      .catch(() => { if (alive) setHistory([]) })
+    return () => { alive = false }
+  }, [currentId, hydrated])
+
   const handleRun = useCallback(async () => {
     if (busy !== null) return
     setBusy('run')
     setError(null)
     setRunResult(null)
     setLiveRun(null)
+    setHistoryOpen(false)
+    setViewingHistoryId(null)
     setStatus(t('status.running'))
     try {
       const workflow = toWorkflow()
@@ -1097,6 +1163,7 @@ function StudioPage({ locale }: StudioPageProps) {
       const final: { result: StudioRunResult | null } = { result: null }
       await callStudioStream('run-stream', {
         workflow,
+        id: currentId,
         input: startNode?.data.input ?? '',
       }, (event) => {
         if (event.type === 'run-start') {
@@ -1145,8 +1212,40 @@ function StudioPage({ locale }: StudioPageProps) {
       setLiveRun(null)
     } finally {
       setBusy(null)
+      void refreshHistory()
     }
-  }, [busy, errorText, t, toWorkflow])
+  }, [busy, currentId, errorText, refreshHistory, t, toWorkflow])
+
+  const viewHistoryRecord = useCallback((record: StudioRunRecord) => {
+    setHistoryOpen(false)
+    setLiveRun(null)
+    setViewingHistoryId(record.id)
+    setStatus(`${t('run.historyView')} · ${formatRunTime(record.startedAt)}`)
+    if (record.status === 'success' && record.result) {
+      setRunResult(record.result)
+      setError(null)
+    } else {
+      setRunResult(null)
+      const message = record.error?.message ?? t('run.historyFailed')
+      setError(record.error?.code ? `${message}（${record.error.code}）` : message)
+    }
+  }, [t])
+
+  const handleClearHistory = useCallback(async () => {
+    if (historyBusy) return
+    if (!window.confirm(t('run.clearHistoryConfirm'))) return
+    setHistoryBusy(true)
+    try {
+      const payload = await callStudio<RunHistoryPayload>('run-history', { id: currentId, limit: 20, clear: true }, 30_000)
+      setHistory(payload.runs ?? [])
+      setHistoryOpen(false)
+      setViewingHistoryId(null)
+    } catch (reason) {
+      setError(errorText(reason))
+    } finally {
+      setHistoryBusy(false)
+    }
+  }, [currentId, errorText, historyBusy, t])
 
   const handleSwitchApp = useCallback(async (event: React.ChangeEvent<HTMLSelectElement>) => {
     const nextId = event.target.value
@@ -2052,19 +2151,71 @@ function StudioPage({ locale }: StudioPageProps) {
 
       <footer className="dify-run">
         <div className="dify-run-head">
-          <span>{t('run.title')}</span>
+          <span>{historyOpen ? t('run.historyTitle') : t('run.title')}</span>
           <span className="dify-run-head-actions">
-            {status && <span className="dify-run-status">{status}</span>}
-            {runResult && (
-              <button className="dify-btn is-ghost" type="button" onClick={() => { setRunResult(null); setStatus('') }}>
+            {status && !historyOpen && <span className="dify-run-status">{status}</span>}
+            {history.length > 0 && (
+              <button
+                className="dify-btn is-ghost"
+                type="button"
+                onClick={() => {
+                  if (!historyOpen) void refreshHistory()
+                  setHistoryOpen((value) => !value)
+                }}
+                disabled={busy !== null}
+              >
+                {historyOpen ? t('run.backToResult') : `${t('run.history')} (${history.length})`}
+              </button>
+            )}
+            {historyOpen && history.length > 0 && (
+              <button
+                className="dify-btn is-ghost"
+                type="button"
+                onClick={() => { void handleClearHistory() }}
+                disabled={historyBusy}
+              >
+                {t('run.clearHistory')}
+              </button>
+            )}
+            {!historyOpen && runResult && (
+              <button
+                className="dify-btn is-ghost"
+                type="button"
+                onClick={() => { setRunResult(null); setStatus(''); setViewingHistoryId(null) }}
+              >
                 {t('run.clear')}
               </button>
             )}
           </span>
         </div>
         <div className="dify-run-scroll">
-          {error && <div className="dify-banner is-error" role="alert">{error}</div>}
-          {runResult ? (
+          {error && !historyOpen && <div className="dify-banner is-error" role="alert">{error}</div>}
+          {historyOpen ? (
+            history.length > 0 ? (
+              <div className="dify-history-list">
+                {history.map((run) => (
+                  <button
+                    key={run.id}
+                    type="button"
+                    className={`dify-history-item${viewingHistoryId === run.id ? ' is-active' : ''}`}
+                    onClick={() => viewHistoryRecord(run)}
+                    title={runPreview(run)}
+                  >
+                    <span className={`dify-history-status is-${run.status}`}>
+                      {run.status === 'success' ? t('run.historySuccess') : t('run.historyFailed')}
+                    </span>
+                    <span className="dify-history-time">{formatRunTime(run.startedAt)}</span>
+                    <span className="dify-history-ms">
+                      {run.ms} ms{run.source === 'stream' ? ` · ${t('run.historyStream')}` : ''}
+                    </span>
+                    <span className="dify-history-preview">{runPreview(run) || t('run.empty')}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="dify-run-empty">{t('run.historyEmpty')}</div>
+            )
+          ) : runResult ? (
             <>
               <div className="dify-run-output-label">{t('run.output')}</div>
               <div className="dify-run-output">{runResult.output || t('run.empty')}</div>

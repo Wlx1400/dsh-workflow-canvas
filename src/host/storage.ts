@@ -8,6 +8,8 @@ import {
   normalizeWorkflow,
   type StudioWorkflow,
 } from '../shared/workflow'
+import type { StudioRunRecord, StudioRunSource } from '../shared/run-history'
+import type { StudioRunResult, StudioRunStep } from '../shared/workflow'
 
 export interface StudioHostConfig {
   /** Data directory configured through cordis.patch.yml (`dshHomePath('dify-studio')`). */
@@ -66,6 +68,26 @@ export interface DeleteResult {
   warning?: string
 }
 
+/** Input for recording one run into the per-app run history. */
+export interface RunRecordInput {
+  appId: string
+  appName: string
+  input: string
+  source: StudioRunSource
+  startedAt: number
+  finishedAt: number
+  /** Present for successful runs; stored (truncated) on the record. */
+  result?: StudioRunResult
+  /** Present for failed runs; message is truncated before storage. */
+  error?: { message: string; code: string }
+}
+
+export interface RunHistoryList {
+  runs: StudioRunRecord[]
+  total: number
+  limit: number
+}
+
 export interface StudioStore {
   readonly dataDir: string
   readonly legacyWorkflowPath: string
@@ -74,6 +96,9 @@ export interface StudioStore {
   saveApp(rawWorkflow: unknown, id?: string): Promise<SaveResult>
   createApp(name?: string): Promise<CreateResult>
   deleteApp(id: string): Promise<DeleteResult>
+  recordRun(input: RunRecordInput): Promise<StudioRunRecord>
+  listRuns(appId: string, limit?: number): Promise<RunHistoryList>
+  clearRuns(appId: string): Promise<void>
 }
 
 interface AppIndex {
@@ -85,6 +110,17 @@ interface AppIndex {
 const APP_ID = /^[A-Za-z0-9_-]{1,80}$/
 const DEFAULT_APP_ID = 'default'
 const DEFAULT_NEW_APP_NAME = '未命名工作流'
+
+/** Per-app history caps: newest-first retention, truncation limits. */
+export const MAX_RUN_HISTORY = 20
+const DEFAULT_RUN_HISTORY_LIMIT = 20
+const MAX_RUN_HISTORY_LIMIT = 50
+const TRUNCATE_INPUT = 4000
+const TRUNCATE_RESULT_TEXT = 32_000
+const TRUNCATE_ERROR_MESSAGE = 2000
+const TRUNCATE_VARIABLE = 4000
+const TRUNCATION_SUFFIX = '\n…（已截断）'
+const ERROR_TRUNCATION_SUFFIX = '…（已截断）'
 
 export function isValidAppId(value: unknown): value is string {
   return typeof value === 'string' && APP_ID.test(value)
@@ -129,8 +165,10 @@ async function writeAtomic(file: string, text: string): Promise<void> {
 export function createStore(dataDir: string): StudioStore {
   const legacyWorkflowPath = path.join(dataDir, 'workflow.json')
   const workflowsDir = path.join(dataDir, 'workflows')
+  const runsDir = path.join(dataDir, 'runs')
   const indexPath = path.join(dataDir, 'index.json')
   const appPath = (id: string): string => path.join(workflowsDir, `${id}.json`)
+  const runsPath = (id: string): string => path.join(runsDir, `${id}.json`)
 
   async function readIndex(): Promise<AppIndex | null> {
     try {
@@ -155,6 +193,33 @@ export function createStore(dataDir: string): StudioStore {
 
   async function writeIndex(index: AppIndex): Promise<void> {
     await writeAtomic(indexPath, JSON.stringify(index, null, 2))
+  }
+
+  /**
+   * Read one app's history file. Missing file -> []; corrupt/invalid content is
+   * quarantined best-effort and reported as [] so the history API never fails.
+   * Records stay newest-first (the order they were written in).
+   */
+  async function readRunsRaw(appId: string): Promise<StudioRunRecord[]> {
+    const file = runsPath(appId)
+    let text: string
+    try {
+      text = (await fs.readFile(file, 'utf8')).replace(/^\uFEFF/, '')
+    } catch {
+      return []
+    }
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (!isRecord(parsed) || !Array.isArray(parsed.runs)) throw new Error('bad history shape')
+      return parsed.runs.filter(isValidRunRecord)
+    } catch {
+      // Corrupt history file: quarantine it so the next record starts fresh.
+      try {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+        await fs.rename(file, path.join(runsDir, `${appId}.invalid-${stamp}.json`))
+      } catch { /* best effort */ }
+      return []
+    }
   }
 
   async function readAppFile(id: string): Promise<{ workflow: StudioWorkflow; savedAt: string }> {
@@ -336,6 +401,8 @@ export function createStore(dataDir: string): StudioStore {
     try { await fs.unlink(appPath(id)) } catch (error) {
       if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') throw error
     }
+    // Remove the app's run history too (best effort; ENOENT and friends ignored).
+    try { await fs.unlink(runsPath(id)) } catch { /* best effort */ }
     const apps = index.apps.filter((app) => app.id !== id)
     const activeId = index.activeId === id
       ? (apps[0]?.id ?? null)
@@ -352,5 +419,103 @@ export function createStore(dataDir: string): StudioStore {
     }
   }
 
-  return { dataDir, legacyWorkflowPath, workflowsDir, loadApp, saveApp, createApp, deleteApp }
+  async function recordRun(input: RunRecordInput): Promise<StudioRunRecord> {
+    if (!isValidAppId(input.appId)) throw new StudioError('工作流 id 不合法', 'INVALID_APP_ID', 400)
+    const startedAt = Number.isFinite(input.startedAt) ? input.startedAt : Date.now()
+    const finishedAt = Number.isFinite(input.finishedAt) ? input.finishedAt : startedAt
+    const record: StudioRunRecord = {
+      id: `run-${startedAt.toString(36)}-${randomSuffix(6)}`,
+      appId: input.appId,
+      appName: cleanName(input.appName, DEFAULT_NEW_APP_NAME),
+      input: truncateText(typeof input.input === 'string' ? input.input : '', TRUNCATE_INPUT),
+      status: input.result !== undefined ? 'success' : 'error',
+      source: input.source === 'stream' ? 'stream' : 'run',
+      startedAt: new Date(startedAt).toISOString(),
+      finishedAt: new Date(finishedAt).toISOString(),
+      ms: finishedAt - startedAt,
+    }
+    if (input.result !== undefined) record.result = truncateRunResult(input.result)
+    if (input.error !== undefined) {
+      record.error = {
+        message: truncateText(typeof input.error.message === 'string' ? input.error.message : '', TRUNCATE_ERROR_MESSAGE, ERROR_TRUNCATION_SUFFIX),
+        code: typeof input.error.code === 'string' && input.error.code !== '' ? input.error.code : 'RUN_FAILED',
+      }
+    }
+    const existing = await readRunsRaw(input.appId)
+    const runs = [record, ...existing].slice(0, MAX_RUN_HISTORY)
+    await writeAtomic(runsPath(input.appId), JSON.stringify({ version: 1, runs }, null, 2))
+    return record
+  }
+
+  async function listRuns(appId: string, limit?: number): Promise<RunHistoryList> {
+    if (!isValidAppId(appId)) throw new StudioError('工作流 id 不合法', 'INVALID_APP_ID', 400)
+    const effective = clampRunHistoryLimit(limit)
+    const all = (await readRunsRaw(appId)).slice(0, MAX_RUN_HISTORY)
+    return { runs: all.slice(0, effective), total: all.length, limit: effective }
+  }
+
+  async function clearRuns(appId: string): Promise<void> {
+    if (!isValidAppId(appId)) throw new StudioError('工作流 id 不合法', 'INVALID_APP_ID', 400)
+    await writeAtomic(runsPath(appId), JSON.stringify({ version: 1, runs: [] }, null, 2))
+  }
+
+  return { dataDir, legacyWorkflowPath, workflowsDir, loadApp, saveApp, createApp, deleteApp, recordRun, listRuns, clearRuns }
+}
+
+/** Clamp a requested history limit into 1..50; anything non-finite falls back to 20. */
+export function clampRunHistoryLimit(limit: unknown): number {
+  if (typeof limit !== 'number' || !Number.isFinite(limit)) return DEFAULT_RUN_HISTORY_LIMIT
+  return Math.min(MAX_RUN_HISTORY_LIMIT, Math.max(1, Math.floor(limit)))
+}
+
+function randomSuffix(length: number): string {
+  let out = ''
+  while (out.length < length) out += Math.random().toString(36).slice(2)
+  return out.slice(0, length)
+}
+
+function truncateText(value: string, max: number, suffix: string = TRUNCATION_SUFFIX): string {
+  return value.length > max ? value.slice(0, max) + suffix : value
+}
+
+function truncateRunResult(result: StudioRunResult): StudioRunResult {
+  const out: StudioRunResult = { ...result }
+  if (typeof out.output === 'string') out.output = truncateText(out.output, TRUNCATE_RESULT_TEXT)
+  if (Array.isArray(out.steps)) {
+    out.steps = out.steps.map((step) => {
+      const copy: StudioRunStep = { ...step }
+      if (typeof copy.input === 'string') copy.input = truncateText(copy.input, TRUNCATE_RESULT_TEXT)
+      if (typeof copy.output === 'string') copy.output = truncateText(copy.output, TRUNCATE_RESULT_TEXT)
+      if (isRecord(copy.fields)) {
+        const fields: Record<string, string> = {}
+        for (const [key, value] of Object.entries(copy.fields)) {
+          fields[key] = typeof value === 'string' ? truncateText(value, TRUNCATE_RESULT_TEXT) : value
+        }
+        copy.fields = fields
+      }
+      return copy
+    })
+  }
+  if (isRecord(out.variables)) {
+    const variables: Record<string, string> = {}
+    for (const [key, value] of Object.entries(out.variables)) {
+      variables[key] = typeof value === 'string' ? truncateText(value, TRUNCATE_VARIABLE) : value
+    }
+    out.variables = variables
+  }
+  return out
+}
+
+/** Defensive shape check for records read back from disk; obviously bad ones are dropped. */
+function isValidRunRecord(value: unknown): value is StudioRunRecord {
+  if (!isRecord(value)) return false
+  if (typeof value.id !== 'string' || value.id === '') return false
+  if (!isValidAppId(value.appId)) return false
+  if (typeof value.appName !== 'string') return false
+  if (typeof value.input !== 'string') return false
+  if (value.status !== 'success' && value.status !== 'error') return false
+  if (value.source !== 'run' && value.source !== 'stream') return false
+  if (typeof value.startedAt !== 'string' || typeof value.finishedAt !== 'string') return false
+  if (typeof value.ms !== 'number' || !Number.isFinite(value.ms)) return false
+  return true
 }

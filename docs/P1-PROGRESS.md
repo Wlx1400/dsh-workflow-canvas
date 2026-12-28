@@ -1,6 +1,6 @@
 # P1 进度记录（2026-12-28）
 
-状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点、撤销/重做、流式运行已完成**（9 类节点 + 多工作流 + DSL + 画布历史 + 流式事件）。Tool / Answer、运行历史仍在后续批次。
+状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点、撤销/重做、流式运行、运行历史已完成**（9 类节点 + 多工作流 + DSL + 画布历史 + 流式事件 + 历史）。Tool / Answer、单节点调试仍在后续批次。
 
 ## 1. 本轮完成
 
@@ -156,6 +156,18 @@
 - 测试：`tests/stream-smoke.mjs`（fake LLM）覆盖事件顺序、token 拼接=最终文本、node-end.step 与 result.steps 一致、流中 run-error（含无效图）、前置 JSON 错误、`STREAM_UNAVAILABLE`、`/run` 兼容；`host-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke`、tsc、构建全部通过。
 - 限制/未覆盖：无取消（客户端断开不会中止 Host 运行）；仅 LLM 发 token，Agent/HTTP/Code 只显示节点进度；无事件重放；真实 GUI 未单独验证流中错误/超时（fake 测试与错误事件契约覆盖）；长输出时实时节点列表位于滚动区下方（短输出时可同时看到）；Client 不降级到 `/run`。
 
+### 1.13 运行历史（持久化 + 历史列表/回放，2026-12-29 追加）
+
+- Host（子代理 `history-dev` 实现，lead 审阅）：`src/shared/run-history.ts` 共享类型；`storage.ts` 新增 `recordRun/listRuns/clearRuns`（每应用 `runs/<appId>.json`，新→旧最多 20 条，原子写，损坏隔离，字段截断 input 4000 / 输出与步骤 32000 / 变量 4000 / 错误 2000；删除 app 连带删除历史）；`http.ts` 新增 `POST /dify-studio/run-history`（id 缺省取 active app、limit clamp 1–50、`clear:true`），并在 `/run` 与 `/run-stream` 成功/失败时 best-effort 记录（source 区分 run/stream；前置错误不记录；记录失败不影响运行响应/事件流）。
+- Client（lead）：`currentId`/`hydrated` 变化时加载历史，运行结束与打开列表时刷新；运行面板新增「历史 (N)」开关 → 列表（状态、时间、耗时、`流式` 标记、输出/错误预览），点击成功记录回放 `result` 到原运行面板（「历史记录 · 时间」），点击失败记录回放错误 + code；「清空历史」走原生确认；busy 期间禁用历史切换。
+- 真实 GUI 验证（默认工作流 `开始 → LLM → 结束`）：
+  - 运行成功（流式，LLM **2119 ms**）后出现「历史 (1)」；列表项「成功 01:06:19 2119 ms · 流式 DSH（Dify Self-Hosted）…」；点击回放显示「历史记录 · 01:06:19」+ 最终输出 + 步骤明细；
+  - 临时把 prompt 改为 `{{#nodes.missing.text#}}` 后重载运行：错误 banner「节点「LLM」失败：…（VARIABLE_NOT_FOUND）」，「历史 (2)」按新→旧显示失败（1 ms）/成功；点击失败项可回放错误；
+  - 「清空历史」→ 确认 → 历史按钮消失、回到空闲提示；`runs/default.json` 中 0 条（随后移除测试用空文件/目录）；恢复默认工作流（1468 字节，SHA-256 `B147…CB0FF` 一致）；
+  - 截图 `docs/screenshot-history.jpg`（失败+成功两条）。
+- 测试：新增 `tests/run-history-smoke.mjs`（空历史、run/stream 成功失败、排序/limit/20 上限、clear、多应用隔离、删除清理、截断、损坏文件容忍）通过；`host-smoke`、`stream-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke`、tsc、构建全部通过。
+- 限制/未覆盖：历史无单条删除/搜索/跨应用查询；真实 GUI 未验证多应用切换隔离（Host 测试覆盖）、20 条滚动与取消清空；历史文件截断后回放为截断文本；记录 best-effort；无 `runs/` 目录时初始为空，不自动创建直到首次运行；文档见 [RUN-HISTORY.md](./RUN-HISTORY.md)。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -164,11 +176,11 @@
 
 - P1 后续节点：`answer`、`tool`、`question-classifier` / `parameter-extractor`；
 - 变量选择器目前为「可用变量面板 + 点击复制」，尚未做成自动插入当前输入框的光标位置；单节点调试、边缘校验 UI 待做；
-- 运行历史（多工作流与命名、撤销重做、流式输出已具备并实测）；
+- 单节点调试、Answer/Tool 节点（多工作流、撤销重做、流式输出、运行历史已具备并实测）；
 - Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
 - 视觉回归：浅色主题、拖拽新增节点/连线的自动 UI 测试（窄容器已在约 175% 界面缩放实测；本轮真实 GUI 验证为手工点击 + 临时工作流文件）；
 - Agent 节点的审批/取消/超时真实路径与 cwd 工具边界待补测。
 
 ## 4. 下一步
 
-按 [P1-PLAN.md](./P1-PLAN.md) 继续：运行历史/单节点调试、answer/tool 节点、Agent 节点的模型覆盖 UI 与审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。
+按 [P1-PLAN.md](./P1-PLAN.md) 继续：单节点调试、answer/tool 节点、Agent 节点的模型覆盖 UI 与审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。

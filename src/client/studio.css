@@ -859,6 +859,69 @@
   padding: 8px 2px;
 }
 
+.dify-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dify-history-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--dify-border);
+  border-radius: 6px;
+  background: var(--dify-surface-2);
+  color: var(--dify-text);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dify-history-item:hover {
+  border-color: var(--dify-border-strong);
+}
+
+.dify-history-item.is-active {
+  border-color: var(--dify-accent);
+}
+
+.dify-history-status {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.dify-history-status.is-success {
+  color: var(--dify-success);
+  background: rgba(58, 166, 117, 0.12);
+}
+
+.dify-history-status.is-error {
+  color: var(--dify-danger);
+  background: rgba(229, 96, 77, 0.12);
+}
+
+.dify-history-time,
+.dify-history-ms {
+  flex: none;
+  color: var(--dify-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dify-history-preview {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .dify-run-output-label {
   margin-bottom: 4px;
   color: var(--dify-muted);

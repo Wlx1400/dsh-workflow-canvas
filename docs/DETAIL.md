@@ -27,6 +27,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 - **持久化**：启动时读取 `index.json` 与 `workflows/<id>.json`（原子写；兼容 P0 v0.1.0 工作流并迁移为 v0.2.0；容忍 UTF-8 BOM；损坏文件隔离回退；旧单文件 `workflow.json` 首次迁移后保留为备份）。
 - **运行**：使用 DSH 默认模型（LLM 节点）；`{{#nodes.<id>.text#}}` 与 `{{#vars.<name>#}}` 可用于 LLM 提示词；步骤明细显示分支、耗时、模型与 token 用量（如有）。
 - **流式运行**：运行面板实时显示当前节点与节点进度（执行中/完成）；LLM 节点逐 token 显示输出（带光标），等待首 token 时显示「等待模型输出…」；完成后展示最终输出与步骤明细。Host 事件契约见 [STREAMING.md](./STREAMING.md)。
+- **运行历史**：每次运行（成功/失败、`/run` 或 `/run-stream`）按工作流记录到 `runs/<appId>.json`，保留最近 20 次；运行面板「历史 (N)」展示成功/失败、开始时间、耗时、流式标记与结果预览，点击可回放完整输出/步骤或错误信息；支持确认后清空。详见 [RUN-HISTORY.md](./RUN-HISTORY.md)。
 - **多工作流**：顶部应用下拉切换、可编辑名称、新建、删除（确认后）；
   存储为 `$DSH_HOME/dify-studio/index.json`（activeId + apps）与 `workflows/<id>.json`；旧的单文件 `workflow.json` 首次打开时自动迁移为 `workflows/default.json`（旧文件保留备份）。
 - **Dify DSL 导入/导出**：顶部「导入 DSL」选择 `.yml/.yaml/.json`（YAML 解析后经 Host 适配为当前画布，未保存状态）；「导出 DSL」由 Host 生成 Dify 0.7.0 子集 YAML 并写入 `$DSH_HOME/dify-studio/exports/<name>-<timestamp>.dify.yml`，底部状态显示路径；有损项在顶部 banner 提示。支持范围与限制见 [DIFY-DSL.md](./DIFY-DSL.md)。
@@ -49,11 +50,13 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 5. 点击 **重新加载** 可恢复已保存版本。
 6. 顶部应用下拉切换工作流；**新建** / **删除** 管理应用；改名称后 **保存** 即重命名；**导入 DSL** / **导出 DSL** 处理 Dify 0.7.0 子集。
 7. 工具栏 **↶ / ↷** 或 `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y` 撤销与重做；在输入框内时快捷键用于文本编辑。
+8. 运行完成后点击运行面板右上角 **历史 (N)** 查看/回放最近运行；**清空历史** 需确认，仅影响当前工作流。
 
 ## 当前限制（后续阶段补充）
 
 - 仅支持上述 9 种节点；Tool、知识库、Human-Input、Trigger 等尚未实现；
-- 尚无运行历史/单节点调试/取消运行；撤销历史仅在当前页面内存中（不跨重载/切换工作流），且撤销回已保存状态后仍显示「未保存」；
+- 尚无单节点调试/取消运行；撤销历史仅在当前页面内存中（不跨重载/切换工作流），且撤销回已保存状态后仍显示「未保存」；
+- 运行历史只保留最近 20 条；超长字段会被截断（input 4000 / 输出与步骤文本 32000 / 错误 2000 字符）；无单条删除/搜索/跨工作流查询，清空需确认；历史记录 best-effort，磁盘故障时可能缺失；
 - 流式输出仅 LLM 节点逐 token；Agent/HTTP/Code 等节点只显示节点开始/结束进度；流断开或客户端取消不会中止 Host 侧已开始的运行；
 - 模型下拉选项来自 DSH 当前模型目录；推理强度为自由文本（off/low/high/max 以实际适配器为准）；节点级覆盖不校验目录成员资格；
 - Code 节点运行在 DSH 只读文件沙箱中（不能写文件；不阻断网络）；HTTP 节点不跟随重定向；SSRF 仍存在 DNS rebinding 残余风险；
@@ -66,7 +69,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 
 - Host：Node/TypeScript，在 DSH 进程内运行；`webServer` 注册 `/dify-studio` 本地 API；`ctx.get('llm')` 调用 DSH LLM 流式接口；图模型与变量解析在 `src/shared/workflow.ts`、`src/host/template.ts`、`src/host/nodes.ts`、`src/host/engine.ts`。
 - Client：React 19 + `@xyflow/react`（React Flow 12）；CSS 使用 DSH 主题 token（`--dsw-alias-*`）；文案走 Client locale 服务。
-- 数据：`$DSH_HOME/dify-studio/`（`index.json`、`workflows/`、`exports/`、迁移前遗留的 `workflow.json`）；不写 DSH session log。
+- 数据：`$DSH_HOME/dify-studio/`（`index.json`、`workflows/`、`runs/`、`exports/`、迁移前遗留的 `workflow.json`）；不写 DSH session log。
 - 本插件当前使用 `ctx.get(...)` 运行时解析服务，不引入 `@deepseek-ai/*` 编译期依赖。
 
 ## 免责声明

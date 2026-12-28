@@ -1,43 +1,57 @@
-# Dify Studio（P0）
+# Dify Studio
 
-Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供一块 Dify 风格的工作流画布，并直接使用 DSH 的模型服务运行，不需要 Docker、PostgreSQL、Redis 或额外的 Python 服务。
+Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工作流画布，并直接使用 DSH 的模型服务运行，不需要 Docker、PostgreSQL、Redis 或额外的 Python 服务。
 
 本插件与 `dsh-visual-workflow` 完全独立：不共享代码、服务、数据目录或界面入口。
 
-## P0 能做什么
+## 当前能力（P0 + P1 首批节点，v0.2.0）
 
-- 拖拽添加 `开始` / `LLM` / `结束` 节点，拖拽节点端点连线；
-- 选中节点后在右侧编辑：
-  - 开始：用户输入；
-  - LLM：System Prompt、Prompt 模板（`{{input}}` 引用上游输出）；
-  - 结束：汇总上游输出。
-- 通过 DSH 当前默认模型执行（若未检测到默认模型，会显示提示）；
-- 保存/加载工作流到 `$DSH_HOME/dify-studio/workflow.json`；
-- 查看运行结果、每个节点的输入/输出与耗时。
+- **画布**：拖拽添加节点、连线；节点属性面板；保存/加载；运行并查看输出、步骤与变量。
+- **节点**：
+  - `开始`：用户输入；
+  - `LLM`：System Prompt、Prompt 模板、默认使用 DSH 默认模型（Host 支持节点级 provider/model/reasoningEffort/temperature 覆盖，UI 暂只读显示默认模型）；
+  - `模板`（template-transform）：用模板拼装文本与变量；
+  - `条件分支`（if-else）：AND/OR 条件（12 种比较运算符），true / false 两个出口；
+  - `变量赋值`（variable-assigner）：写入工作流变量，供下游引用；
+  - `结束`：汇总上游输出。
+- **变量写法**（LLM prompt / systemPrompt、模板、条件左右值、变量赋值值）：
+  - `{{input}}`：上游输出文本；
+  - `{{#nodes.<节点ID>.text#}}`：引用某节点输出（`{{#<节点ID>.text#}}` 为简写）；
+  - `{{#vars.<变量名>#}}`：引用变量赋值节点写入的变量。
+  - 节点属性面板会显示当前节点的 ID；未解析的 `{{#...#}}` 会报错（`VARIABLE_NOT_FOUND`）。
+- **分支**：条件成立走绿色 `true` 边，不成立走红色 `false` 边；未选中的分支不执行。
+- **持久化**：`$DSH_HOME/dify-studio/workflow.json`（原子写；兼容 P0 v0.1.0 工作流并迁移为 v0.2.0；容忍 UTF-8 BOM；损坏文件隔离回退）。
+- **运行**：使用 DSH 默认模型（LLM 节点）；`{{#nodes.<id>.text#}}` 与 `{{#vars.<name>#}}` 可用于 LLM 提示词；步骤明细显示分支、耗时、模型与 token 用量（如有）。
 
 ## 怎么打开
 
-安装并启用后，点击左侧栏的 **Dify Studio** 图标（工作流节点图标），主区域会打开工作台。
+安装并启用后，点击左侧栏的 **Dify Studio** 图标，主区域会打开工作台。
 
 ## 操作
 
-1. 从左侧节点面板把 `开始`、`LLM`、`结束` 拖到画布；
-2. 从节点右侧圆点拖到下一个节点左侧圆点连线（P0 只支持单链路）；
-3. 选中节点，在右侧编辑 Prompt；`{{input}}` 会被替换为上游输出；
-4. 点击 **保存** 持久化；点击 **运行** 调用 DSH 默认模型；
-5. 底部显示最终输出与步骤明细；点击 **重新加载** 可恢复已保存版本。
+1. 从左侧面板拖拽节点到画布（基础：开始/结束；模型：LLM；逻辑与数据：模板/条件分支/变量赋值）；
+2. 普通节点从其右侧圆点拖到下一个节点左侧圆点；条件分支从 `true` / `false` 出口分别连线；
+3. 选中节点，在右侧编辑：
+   - LLM：System Prompt、Prompt 模板；
+   - 模板：模板内容；
+   - 条件分支：AND/OR、条件列表（左值、运算符、右值）；
+   - 变量赋值：变量名与值。
+4. 点击 **保存** 持久化；点击 **运行** 执行；底部显示最终输出、每个执行步骤、分支、变量与 token 用量；
+5. 点击 **重新加载** 可恢复已保存版本。
 
-## P0 限制（后续阶段补充）
+## 当前限制（后续阶段补充）
 
-- 仅支持 `start` / `llm` / `end` 三种节点、单链路；不支持分支、循环、变量面板、知识库、工具节点、Agent 节点；
-- 只使用 DSH 默认模型；节点级 provider/model 暂不在 UI 暴露；
-- 运行结果一次性返回，流式输出、单节点调试在 P1 补充；
-- 暂不支持 Dify DSL 导入导出、多工作流、版本历史。
+- 仅支持上述 6 种节点；Code、HTTP、Tool、Agent、知识库、Human-Input、Trigger 等尚未实现；
+- 只支持单工作流（一个 `workflow.json`），尚无应用列表/撤销重做/流式输出/单节点调试；
+- 只使用 DSH 默认模型；节点级模型覆盖仅 Host 支持，UI 尚未暴露；
+- 条件分支为单层 if/else（多条件 AND/OR），不是 Dify 的多 case + else 表单；
+- 暂不支持 Dify DSL 导入导出；
+- 已通过真实 DSH 0.4.0-rc.1 验证 P0 与 P1 分支流程；浅色主题/窄窗口需继续检查。
 
 ## 设计说明
 
-- Host：Node/TypeScript，在 DSH 进程内运行；通过 `webServer` 注册 `/dify-studio` 本地 API；通过 `ctx.get('llm')` 调用 DSH LLM 流式接口。
-- Client：React 19 + `@xyflow/react`（React Flow 12）；CSS 通过 DSH 主题 token（`--dsw-alias-*`）适配明暗主题；文案走 Client locale 服务。
+- Host：Node/TypeScript，在 DSH 进程内运行；`webServer` 注册 `/dify-studio` 本地 API；`ctx.get('llm')` 调用 DSH LLM 流式接口；图模型与变量解析在 `src/shared/workflow.ts`、`src/host/template.ts`、`src/host/nodes.ts`、`src/host/engine.ts`。
+- Client：React 19 + `@xyflow/react`（React Flow 12）；CSS 使用 DSH 主题 token（`--dsw-alias-*`）；文案走 Client locale 服务。
 - 数据：`$DSH_HOME/dify-studio/`；不写 DSH session log。
 - 本插件当前使用 `ctx.get(...)` 运行时解析服务，不引入 `@deepseek-ai/*` 编译期依赖。
 

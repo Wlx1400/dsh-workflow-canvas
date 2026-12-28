@@ -1,19 +1,130 @@
 import { StudioError } from './errors'
-import { callModel } from './llm'
+import { executeNode, type NodeExecutionOutcome } from './nodes'
 import type { StudioHostConfig } from './storage'
-import {
-  StudioValidationError,
-  linearOrder,
-  renderPrompt,
-  type StudioRunResult,
-  type StudioRunStep,
-  type StudioWorkflow,
+import type {
+  StudioEdge,
+  StudioNode,
+  StudioRunResult,
+  StudioRunStep,
+  StudioWorkflow,
 } from '../shared/workflow'
 
+interface GraphIndex {
+  byId: Map<string, StudioNode>
+  outgoing: Map<string, StudioEdge[]>
+  incoming: Map<string, StudioEdge[]>
+  start: StudioNode
+  end: StudioNode
+}
+
+function invalid(message: string): StudioError {
+  return new StudioError(message, 'INVALID_GRAPH', 400)
+}
+
+function edgeHandle(edge: StudioEdge): string {
+  return typeof edge.sourceHandle === 'string' && edge.sourceHandle !== '' ? edge.sourceHandle : 'out'
+}
+
+function requireOutgoing(index: GraphIndex, node: StudioNode, handle: string): StudioEdge {
+  const edges = (index.outgoing.get(node.id) ?? []).filter((edge) => edgeHandle(edge) === handle)
+  if (edges.length !== 1) {
+    throw invalid(`节点「${node.data.title}」需要恰好一条「${handle}」出线，当前 ${edges.length} 条`)
+  }
+  return edges[0]
+}
+
 /**
- * P0 executor: run the single linear DAG Start -> LLM* -> End.
- * Each LLM node receives the upstream text; `{{input}}` in its prompt is
- * replaced with that text. The End node emits the final text.
+ * Validate the P1 deterministic-path graph and return its adjacency index.
+ * The executor follows one active branch (if-else true/false); inactive branches
+ * are validated structurally but not executed.
+ */
+function buildIndex(workflow: StudioWorkflow): GraphIndex {
+  const nodes = workflow.workflow.graph.nodes
+  const edges = workflow.workflow.graph.edges
+  const byId = new Map<string, StudioNode>()
+  for (const node of nodes) {
+    if (byId.has(node.id)) throw invalid(`节点 id 重复：${node.id}`)
+    byId.set(node.id, node)
+  }
+  const starts = nodes.filter((node) => node.type === 'start')
+  const ends = nodes.filter((node) => node.type === 'end')
+  if (starts.length !== 1) throw invalid('工作流必须恰好有一个「开始」节点')
+  if (ends.length !== 1) throw invalid('工作流必须恰好有一个「结束」节点')
+  const start = starts[0]
+  const end = ends[0]
+
+  const outgoing = new Map<string, StudioEdge[]>()
+  const incoming = new Map<string, StudioEdge[]>()
+  for (const edge of edges) {
+    const source = byId.get(edge.source)
+    const target = byId.get(edge.target)
+    if (!source || !target) throw invalid(`连线引用了不存在的节点：${edge.source} → ${edge.target}`)
+    if (edge.source === edge.target) throw invalid('不允许自环连线')
+    if (source.type === 'end') throw invalid('「结束」节点不能有出线')
+    const validTargetHandle = edge.targetHandle === null || edge.targetHandle === undefined || edge.targetHandle === '' || edge.targetHandle === 'in'
+    if (!validTargetHandle) throw invalid(`不支持的入线句柄：${String(edge.targetHandle)}`)
+    if (source.type === 'if-else') {
+      if (edge.sourceHandle !== 'true' && edge.sourceHandle !== 'false') {
+        throw invalid(`条件分支「${source.data.title}」的出线必须来自 true 或 false 出口`)
+      }
+    } else {
+      const handle = edgeHandle(edge)
+      if (handle !== 'out') throw invalid(`节点「${source.data.title}」不支持名为「${handle}」的出线`)
+    }
+    outgoing.set(edge.source, [...(outgoing.get(edge.source) ?? []), edge])
+    incoming.set(edge.target, [...(incoming.get(edge.target) ?? []), edge])
+  }
+
+  for (const node of nodes) {
+    const inEdges = incoming.get(node.id) ?? []
+    if (node.type === 'start') {
+      if (inEdges.length !== 0) throw invalid('「开始」节点不能有入线')
+      requireOutgoing({ byId, outgoing, incoming, start, end }, node, 'out')
+    } else if (node.type === 'end') {
+      if (inEdges.length === 0) throw invalid('「结束」节点至少需要一条入线')
+    } else if (node.type === 'if-else') {
+      if (inEdges.length === 0) throw invalid(`节点「${node.data.title}」缺少入线`)
+      requireOutgoing({ byId, outgoing, incoming, start, end }, node, 'true')
+      requireOutgoing({ byId, outgoing, incoming, start, end }, node, 'false')
+    } else {
+      if (inEdges.length === 0) throw invalid(`节点「${node.data.title}」缺少入线`)
+      requireOutgoing({ byId, outgoing, incoming, start, end }, node, 'out')
+    }
+  }
+
+  // Every node must be reachable from start.
+  const reachable = new Set<string>()
+  const queue = [start.id]
+  while (queue.length > 0) {
+    const id = queue.shift() as string
+    if (reachable.has(id)) continue
+    reachable.add(id)
+    for (const edge of outgoing.get(id) ?? []) queue.push(edge.target)
+  }
+  for (const node of nodes) {
+    if (!reachable.has(node.id)) throw invalid(`节点「${node.data.title}」从「开始」不可达`)
+  }
+
+  // The whole graph must be acyclic (including inactive branches).
+  const color = new Map<string, 0 | 1 | 2>()
+  const visit = (id: string): void => {
+    color.set(id, 1)
+    for (const edge of outgoing.get(id) ?? []) {
+      const state = color.get(edge.target) ?? 0
+      if (state === 1) throw invalid('工作流存在环')
+      if (state === 0) visit(edge.target)
+    }
+    color.set(id, 2)
+  }
+  visit(start.id)
+
+  return { byId, outgoing, incoming, start, end }
+}
+
+/**
+ * Execute the deterministic path from Start to End. Each node's primary text
+ * output becomes the next node's upstream input; if-else picks true or false.
+ * Variables assigned by variable-assigner nodes live for the whole run.
  */
 export async function runWorkflow(
   ctx: { get(name: string): unknown },
@@ -21,84 +132,82 @@ export async function runWorkflow(
   workflow: StudioWorkflow,
   requestedInput?: string,
 ): Promise<StudioRunResult> {
-  let order
+  let index: GraphIndex
   try {
-    order = linearOrder(workflow)
+    index = buildIndex(workflow)
   } catch (error) {
-    if (error instanceof StudioValidationError) throw new StudioError(error.message, error.code, 400)
-    throw error
+    if (error instanceof StudioError) throw error
+    throw invalid(error instanceof Error ? error.message : String(error))
   }
-  const start = order[0]
-  if (!start || start.type !== 'start') throw new StudioError('工作流必须以「开始」节点开头', 'INVALID_WORKFLOW', 400)
 
-  let currentInput = typeof requestedInput === 'string' ? requestedInput : (start.data.input ?? '')
+  let current: StudioNode | undefined = index.start
+  let input = typeof requestedInput === 'string' ? requestedInput : (index.start.data.input ?? '')
+  const outputs: Record<string, Record<string, string>> = {}
+  const variables: Record<string, string> = {}
   const steps: StudioRunStep[] = []
+  const visited = new Set<string>()
   let inputTokens = 0
   let outputTokens = 0
   let totalTokens = 0
   let hasUsage = false
 
-  for (const node of order) {
+  while (current) {
+    if (visited.has(current.id)) throw invalid('工作流存在环')
+    visited.add(current.id)
+    const node = current
     const startedAt = Date.now()
-    if (node.type === 'start') {
-      steps.push({
-        nodeId: node.id,
-        nodeType: 'start',
-        title: node.data.title,
-        input: currentInput,
-        output: currentInput,
-        ms: Date.now() - startedAt,
-      })
-      continue
+    let outcome: NodeExecutionOutcome
+    try {
+      outcome = await executeNode(node.type, { node, input, variables, outputs, config, ctx })
+    } catch (error) {
+      if (error instanceof StudioError) {
+        throw new StudioError(`节点「${node.data.title}」失败：${error.message}`, error.code, error.status)
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      throw new StudioError(`节点「${node.data.title}」失败：${message}`, 'NODE_ERROR', 500)
     }
-    if (node.type === 'end') {
-      steps.push({
-        nodeId: node.id,
-        nodeType: 'end',
-        title: node.data.title,
-        input: currentInput,
-        output: currentInput,
-        ms: Date.now() - startedAt,
-      })
-      continue
-    }
-    if (node.type !== 'llm') {
-      throw new StudioError(`P0 不支持节点类型：${String(node.type)}`, 'UNSUPPORTED_NODE', 400)
-    }
-    const template = typeof node.data.prompt === 'string' && node.data.prompt.trim() !== ''
-      ? node.data.prompt
-      : '{{input}}'
-    const promptText = renderPrompt(template, currentInput)
-    const result = await callModel(ctx, config, {
-      ...(node.data.systemPrompt ? { systemPrompt: node.data.systemPrompt } : {}),
-      userText: promptText,
-      ...(node.data.provider ? { provider: node.data.provider } : {}),
-      ...(node.data.model ? { model: node.data.model } : {}),
-      ...(node.data.reasoningEffort ? { reasoningEffort: node.data.reasoningEffort } : {}),
-      ...(typeof node.data.temperature === 'number' ? { temperature: node.data.temperature } : {}),
-    })
-    if (result.usage) {
-      hasUsage = true
-      inputTokens += result.usage.inputTokens ?? 0
-      outputTokens += result.usage.outputTokens ?? 0
-      totalTokens += result.usage.totalTokens ?? (result.usage.inputTokens ?? 0) + (result.usage.outputTokens ?? 0)
-    }
-    steps.push({
+    const ms = Date.now() - startedAt
+    outputs[node.id] = { text: outcome.text, ...(outcome.fields ?? {}) }
+    const step: StudioRunStep = {
       nodeId: node.id,
-      nodeType: 'llm',
+      nodeType: node.type,
       title: node.data.title,
-      input: promptText,
-      output: result.text,
-      ms: Date.now() - startedAt,
-      provider: result.provider,
-      model: result.model,
-    })
-    currentInput = result.text
+      input,
+      output: outcome.text,
+      ms,
+    }
+    if (typeof outcome.branch === 'boolean') step.branch = outcome.branch ? 'true' : 'false'
+    if (outcome.provider) step.provider = outcome.provider
+    if (outcome.model) step.model = outcome.model
+    steps.push(step)
+
+    if (outcome.usage) {
+      hasUsage = true
+      inputTokens += outcome.usage.inputTokens ?? 0
+      outputTokens += outcome.usage.outputTokens ?? 0
+      totalTokens += outcome.usage.totalTokens ?? (outcome.usage.inputTokens ?? 0) + (outcome.usage.outputTokens ?? 0)
+    }
+
+    if (node.type === 'end') {
+      return {
+        output: outcome.text,
+        steps,
+        variables,
+        ...(hasUsage ? { usage: { inputTokens, outputTokens, totalTokens } } : {}),
+      }
+    }
+
+    const handle = node.type === 'if-else'
+      ? (typeof outcome.branch === 'boolean' ? (outcome.branch ? 'true' : 'false') : undefined)
+      : 'out'
+    if (!handle) throw invalid(`条件分支「${node.data.title}」没有返回分支结果`)
+    const edges = (index.outgoing.get(node.id) ?? []).filter((edge) => edgeHandle(edge) === handle)
+    if (edges.length !== 1) throw invalid(`节点「${node.data.title}」没有可用的「${handle}」出线`)
+    const nextNode = index.byId.get(edges[0].target)
+    if (!nextNode) throw invalid(`连线指向不存在的节点：${edges[0].target}`)
+    input = outcome.text
+    current = nextNode
   }
 
-  return {
-    output: currentInput,
-    steps,
-    ...(hasUsage ? { usage: { inputTokens, outputTokens, totalTokens } } : {}),
-  }
+  throw invalid('工作流未能到达「结束」节点')
 }

@@ -209,8 +209,29 @@
   background: var(--dify-accent);
 }
 
+.dify-palette-template-transform .dify-palette-glyph {
+  background: var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff);
+  font-size: 8px;
+}
+
+.dify-palette-if-else .dify-palette-glyph {
+  background: var(--dify-warn);
+  font-size: 9px;
+}
+
+.dify-palette-variable-assigner .dify-palette-glyph {
+  background: var(--dify-success);
+  font-size: 8px;
+}
+
 .dify-palette-end .dify-palette-glyph {
   background: var(--dsw-alias-state-idle-primary, #8b93a7);
+}
+
+.dify-palette-section-title {
+  margin-top: 12px;
+  font-size: 10px;
+  opacity: 0.85;
 }
 
 .dify-palette-text {
@@ -367,6 +388,29 @@
   min-height: 16px;
 }
 
+.dify-branch-labels {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.dify-branch-label {
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+}
+
+.dify-branch-label.is-true {
+  color: var(--dify-success);
+}
+
+.dify-branch-label.is-false {
+  color: var(--dify-danger);
+}
+
 .dify-studio .react-flow__handle.dify-handle {
   width: 11px;
   height: 11px;
@@ -377,6 +421,14 @@
 
 .dify-studio .react-flow__handle.dify-handle:hover {
   background: var(--node-accent, var(--dify-accent));
+}
+
+.dify-studio .react-flow__handle.dify-handle-true {
+  top: calc(100% - 34px);
+}
+
+.dify-studio .react-flow__handle.dify-handle-false {
+  top: calc(100% - 16px);
 }
 
 .dify-inspector {
@@ -454,7 +506,8 @@
 }
 
 .dify-field input,
-.dify-field textarea {
+.dify-field textarea,
+.dify-field select {
   width: 100%;
   border: 1px solid var(--dify-border);
   border-radius: 7px;
@@ -468,13 +521,53 @@
   resize: vertical;
 }
 
+.dify-field select {
+  resize: none;
+  padding-right: 4px;
+}
+
 .dify-field textarea {
   min-height: 68px;
 }
 
 .dify-field input:focus,
-.dify-field textarea:focus {
+.dify-field textarea:focus,
+.dify-field select:focus {
   border-color: var(--dify-accent);
+}
+
+.dify-node-id {
+  color: var(--dify-muted);
+  font-size: 10px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.dify-node-id code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  color: var(--dify-text);
+}
+
+.dify-condition {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--dify-border);
+  border-radius: 8px;
+  background: var(--dify-surface-2);
+  margin-bottom: 8px;
+}
+
+.dify-condition-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--dify-muted);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .dify-model-note {
@@ -657,6 +750,26 @@
   color: var(--dify-muted);
   font-size: 10px;
   white-space: nowrap;
+}
+
+.dify-branch-chip {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.4;
+  vertical-align: 1px;
+}
+
+.dify-branch-chip.is-true {
+  color: var(--dify-success);
+}
+
+.dify-branch-chip.is-false {
+  color: var(--dify-danger);
 }
 
 .dify-step-body {

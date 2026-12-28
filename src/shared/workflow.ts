@@ -1,28 +1,92 @@
 /**
  * Dify-compatible workflow vocabulary for dsh-dify-studio.
  *
- * P0 scope: Start -> LLM -> End. The field names follow Dify's workflow DSL
- * where practical (`app.mode`, `workflow.graph.nodes/edges`, node `data`) so
- * later phases can add Dify node types and DSL import/export without changing
- * the editor's storage model.
+ * v0.2 adds graph-branching nodes (if-else), templates and variable assignment
+ * on top of P0's Start -> LLM -> End. The field names follow Dify's workflow
+ * DSL where practical (`app.mode`, `workflow.graph.nodes/edges`, node `data`)
+ * so later phases can add more nodes and a DSL adapter without changing the
+ * editor's storage model. P0's version 0.1.0 files load unchanged.
  */
 
-export type StudioNodeKind = 'start' | 'llm' | 'end'
+export type StudioNodeKind =
+  | 'start'
+  | 'end'
+  | 'llm'
+  | 'template-transform'
+  | 'if-else'
+  | 'variable-assigner'
+
+export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
+  'start',
+  'end',
+  'llm',
+  'template-transform',
+  'if-else',
+  'variable-assigner',
+]
+
+export type ComparisonOperator =
+  | 'equals'
+  | 'notEquals'
+  | 'contains'
+  | 'notContains'
+  | 'startsWith'
+  | 'endsWith'
+  | 'isEmpty'
+  | 'isNotEmpty'
+  | 'gt'
+  | 'lt'
+  | 'gte'
+  | 'lte'
+
+export const COMPARISON_OPERATORS: readonly ComparisonOperator[] = [
+  'equals',
+  'notEquals',
+  'contains',
+  'notContains',
+  'startsWith',
+  'endsWith',
+  'isEmpty',
+  'isNotEmpty',
+  'gt',
+  'lt',
+  'gte',
+  'lte',
+]
+
+export interface IfElseCondition {
+  left: string
+  operator: ComparisonOperator
+  right: string
+}
+
+export interface VariableAssignment {
+  name: string
+  value: string
+}
 
 export interface StudioNodeData {
   kind: StudioNodeKind
   title: string
   /** Start node: default user input when the run request omits one. */
   input?: string
-  /** LLM node: optional system prompt. */
+  /** LLM node: optional system prompt template. */
   systemPrompt?: string
-  /** LLM node: user prompt template. `{{input}}` receives the upstream text. */
+  /** LLM node: prompt template; `{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}`. */
   prompt?: string
   /** LLM node: optional explicit route override; otherwise the DSH default model is used. */
   provider?: string
   model?: string
   reasoningEffort?: string
   temperature?: number
+  /** template-transform node: output template. */
+  template?: string
+  /** if-else node: combine conditions with and/or. */
+  logic?: 'and' | 'or'
+  /** if-else node: ordered conditions. */
+  conditions?: IfElseCondition[]
+  /** variable-assigner node: ordered workflow variable writes. */
+  assignments?: VariableAssignment[]
 }
 
 export interface StudioNode {
@@ -36,6 +100,7 @@ export interface StudioEdge {
   id: string
   source: string
   target: string
+  /** `out` for ordinary nodes; `true` / `false` for if-else branches. */
   sourceHandle?: string | null
   targetHandle?: string | null
 }
@@ -46,7 +111,7 @@ export interface StudioGraph {
 }
 
 export interface StudioWorkflow {
-  version: '0.1.0'
+  version: '0.2.0'
   kind: 'app'
   app: {
     mode: 'workflow'
@@ -64,6 +129,8 @@ export interface StudioRunStep {
   input: string
   output: string
   ms: number
+  /** if-else only: which branch was taken. */
+  branch?: 'true' | 'false'
   provider?: string
   model?: string
 }
@@ -71,6 +138,7 @@ export interface StudioRunStep {
 export interface StudioRunResult {
   output: string
   steps: StudioRunStep[]
+  variables?: Record<string, string>
   usage?: {
     inputTokens?: number
     outputTokens?: number
@@ -78,10 +146,18 @@ export interface StudioRunResult {
   }
 }
 
-export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = ['start', 'llm', 'end']
-export const STUDIO_WORKFLOW_VERSION = '0.1.0'
+export const STUDIO_WORKFLOW_VERSION = '0.2.0'
 
-/** A small, editable P0 workflow used on first load. */
+const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
+  start: '开始',
+  end: '结束',
+  llm: 'LLM',
+  'template-transform': '模板',
+  'if-else': '条件分支',
+  'variable-assigner': '变量赋值',
+}
+
+/** A small, editable workflow used on first load (unchanged from P0). */
 export function defaultWorkflow(): StudioWorkflow {
   return {
     version: STUDIO_WORKFLOW_VERSION,
@@ -154,14 +230,54 @@ function safePosition(value: unknown): { x: number; y: number } {
   return { x: finiteNumber(value.x) ?? 0, y: finiteNumber(value.y) ?? 0 }
 }
 
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+function normalizeConditions(value: unknown): IfElseCondition[] {
+  if (!Array.isArray(value)) return []
+  const out: IfElseCondition[] = []
+  for (const raw of value.slice(0, 20)) {
+    if (!isRecord(raw)) continue
+    const operatorRaw = raw.operator
+    const operator = typeof operatorRaw === 'string' && (COMPARISON_OPERATORS as readonly string[]).includes(operatorRaw)
+      ? (operatorRaw as ComparisonOperator)
+      : 'equals'
+    out.push({
+      left: boundedString(raw.left, 4000) ?? '',
+      operator,
+      right: boundedString(raw.right, 4000) ?? '',
+    })
+  }
+  return out
+}
+
+function normalizeAssignments(value: unknown): VariableAssignment[] {
+  if (!Array.isArray(value)) return []
+  const out: VariableAssignment[] = []
+  const names = new Set<string>()
+  for (const raw of value.slice(0, 20)) {
+    if (!isRecord(raw)) continue
+    const name = (boundedString(raw.name, 80) ?? '').trim()
+    if (!VARIABLE_NAME.test(name)) {
+      throw new StudioValidationError(`变量名不合法：${name || '（空）'}（需以字母/下划线开头，仅含字母、数字、下划线）`)
+    }
+    if (names.has(name)) throw new StudioValidationError(`变量名重复：${name}`)
+    names.add(name)
+    out.push({ name, value: boundedString(raw.value, 20_000) ?? '' })
+  }
+  return out
+}
+
 /**
  * Validate and copy an untrusted workflow object into a bounded StudioWorkflow.
- * Unknown node types are rejected rather than silently dropped: this keeps the
- * editor's save/load contract honest until later phases register more nodes.
+ * `version` 0.1.0 (P0) and 0.2.0 are accepted; output is always 0.2.0.
+ * Unknown node types are rejected rather than silently dropped.
  */
 export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'): StudioWorkflow {
   if (!isRecord(raw)) throw new StudioValidationError('工作流必须是一个 JSON 对象')
   if (raw.kind !== undefined && raw.kind !== 'app') throw new StudioValidationError('工作流 kind 必须为 app')
+  if (raw.version !== undefined && raw.version !== '0.1.0' && raw.version !== '0.2.0') {
+    throw new StudioValidationError(`不支持的工作流版本：${String(raw.version)}`)
+  }
   const workflow = isRecord(raw.workflow) ? raw.workflow : undefined
   const graph = workflow && isRecord(workflow.graph) ? workflow.graph : isRecord(raw.graph) ? raw.graph : undefined
   if (!graph) throw new StudioValidationError('工作流缺少 workflow.graph')
@@ -183,17 +299,18 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
     if (ids.has(id)) throw new StudioValidationError(`节点 id 重复：${id}`)
     ids.add(id)
     const kind = rawNode.type
-    if (kind !== 'start' && kind !== 'llm' && kind !== 'end') {
-      throw new StudioValidationError(`P0 不支持节点类型：${String(kind)}`)
+    if (typeof kind !== 'string' || !(STUDIO_NODE_KINDS as readonly string[]).includes(kind)) {
+      throw new StudioValidationError(`不支持的节点类型：${String(kind)}`)
     }
+    const nodeKind = kind as StudioNodeKind
     const data = isRecord(rawNode.data) ? rawNode.data : {}
-    const title = boundedString(data.title, 200) || (kind === 'start' ? '开始' : kind === 'end' ? '结束' : 'LLM')
-    const nodeData: StudioNodeData = { kind, title }
-    if (kind === 'start') {
+    const title = boundedString(data.title, 200) || NODE_TITLE_FALLBACK[nodeKind]
+    const nodeData: StudioNodeData = { kind: nodeKind, title }
+    if (nodeKind === 'start') {
       const input = boundedString(data.input, 20_000)
       if (input !== undefined) nodeData.input = input
     }
-    if (kind === 'llm') {
+    if (nodeKind === 'llm') {
       const systemPrompt = boundedString(data.systemPrompt, 20_000)
       const prompt = boundedString(data.prompt, 32_000)
       if (systemPrompt !== undefined) nodeData.systemPrompt = systemPrompt
@@ -207,7 +324,18 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       const temperature = finiteNumber(data.temperature)
       if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
     }
-    nodes.push({ id, type: kind, position: safePosition(rawNode.position), data: nodeData })
+    if (nodeKind === 'template-transform') {
+      const template = boundedString(data.template, 32_000)
+      if (template !== undefined) nodeData.template = template
+    }
+    if (nodeKind === 'if-else') {
+      nodeData.logic = data.logic === 'or' ? 'or' : 'and'
+      nodeData.conditions = normalizeConditions(data.conditions)
+    }
+    if (nodeKind === 'variable-assigner') {
+      nodeData.assignments = normalizeAssignments(data.assignments)
+    }
+    nodes.push({ id, type: nodeKind, position: safePosition(rawNode.position), data: nodeData })
   }
 
   const edges: StudioEdge[] = []
@@ -239,54 +367,4 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
     app: { mode: 'workflow', name },
     workflow: { graph: { nodes, edges } },
   }
-}
-
-/** Return the single linear execution order (start ... end) or throw. */
-export function linearOrder(workflow: StudioWorkflow): StudioNode[] {
-  const { nodes, edges } = workflow.workflow.graph
-  const byId = new Map(nodes.map((node) => [node.id, node]))
-  const starts = nodes.filter((node) => node.type === 'start')
-  const ends = nodes.filter((node) => node.type === 'end')
-  if (starts.length !== 1) throw new StudioValidationError('P0 要求恰好一个「开始」节点')
-  if (ends.length !== 1) throw new StudioValidationError('P0 要求恰好一个「结束」节点')
-  const incoming = new Map<string, StudioEdge[]>()
-  const outgoing = new Map<string, StudioEdge[]>()
-  for (const edge of edges) {
-    incoming.set(edge.target, [...(incoming.get(edge.target) ?? []), edge])
-    outgoing.set(edge.source, [...(outgoing.get(edge.source) ?? []), edge])
-  }
-  for (const node of nodes) {
-    const inCount = incoming.get(node.id)?.length ?? 0
-    const outCount = outgoing.get(node.id)?.length ?? 0
-    if (node.type === 'start' && inCount !== 0) throw new StudioValidationError('「开始」节点不能有入线')
-    if (node.type === 'end' && outCount !== 0) throw new StudioValidationError('「结束」节点不能有出线')
-    if (node.type !== 'start' && inCount !== 1) {
-      throw new StudioValidationError(`P0 仅支持单链路：节点 ${node.data.title} 需要恰好一条入线`)
-    }
-    if (node.type !== 'end' && outCount !== 1) {
-      throw new StudioValidationError(`P0 仅支持单链路：节点 ${node.data.title} 需要恰好一条出线`)
-    }
-  }
-  const order: StudioNode[] = []
-  const seen = new Set<string>()
-  let current: StudioNode | undefined = starts[0]
-  while (current) {
-    if (seen.has(current.id)) throw new StudioValidationError('工作流存在环')
-    seen.add(current.id)
-    order.push(current)
-    if (current.type === 'end') break
-    const nextEdge = outgoing.get(current.id)?.[0]
-    if (!nextEdge) throw new StudioValidationError('工作流没有连到「结束」节点')
-    const nextNode = byId.get(nextEdge.target)
-    if (!nextNode) throw new StudioValidationError('连线指向不存在的节点')
-    current = nextNode
-  }
-  if (order[order.length - 1]?.type !== 'end') throw new StudioValidationError('工作流没有到达「结束」节点')
-  if (seen.size !== nodes.length) throw new StudioValidationError('工作流包含未连接到主链路的节点')
-  return order
-}
-
-/** `{{input}}` and `{{ input }}` are both accepted. */
-export function renderPrompt(template: string, input: string): string {
-  return template.replace(/\{\{\s*input\s*\}\}/g, () => input)
 }

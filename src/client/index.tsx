@@ -20,12 +20,16 @@ import flowCss from '@xyflow/react/dist/style.css'
 
 import studioCss from './studio.css'
 import {
+  COMPARISON_OPERATORS,
   STUDIO_NODE_KINDS,
   defaultWorkflow,
+  type ComparisonOperator,
+  type IfElseCondition,
   type StudioNodeData,
   type StudioNodeKind,
   type StudioRunResult,
   type StudioWorkflow,
+  type VariableAssignment,
 } from '../shared/workflow'
 
 const NS = 'difyStudio'
@@ -78,6 +82,49 @@ const zh = {
   'status.running': '正在运行…',
   'status.done': '运行完成',
   'status.dirty': '有未保存的修改',
+  'palette.section.basic': '基础',
+  'palette.section.model': '模型',
+  'palette.section.logic': '逻辑与数据',
+  'palette.template': '模板',
+  'palette.templateDesc': '拼装文本与变量',
+  'palette.ifElse': '条件分支',
+  'palette.ifElseDesc': '按条件走 true / false 分支',
+  'palette.assigner': '变量赋值',
+  'palette.assignerDesc': '写入工作流变量供下游引用',
+  'inspector.nodeId': '节点 ID',
+  'inspector.template': '模板',
+  'inspector.templateHint': '支持 {{input}}、{{#nodes.<id>.text#}}、{{#vars.<name>#}}。',
+  'inspector.varHint': '变量写法：{{input}} 为上游输出；{{#nodes.<id>.text#}} 引用节点输出；{{#vars.<name>#}} 引用变量。',
+  'inspector.ifElseHint': '条件成立走 true 出口，否则走 false 出口。',
+  'inspector.logic': '条件组合',
+  'inspector.logicAnd': '全部满足（AND）',
+  'inspector.logicOr': '任一满足（OR）',
+  'inspector.condition': '条件',
+  'inspector.conditionLeft': '左值',
+  'inspector.conditionOperator': '比较',
+  'inspector.conditionRight': '右值',
+  'inspector.addCondition': '+ 添加条件',
+  'inspector.remove': '删除',
+  'inspector.assignments': '变量赋值',
+  'inspector.assignmentName': '变量名',
+  'inspector.assignmentValue': '值',
+  'inspector.addAssignment': '+ 添加变量',
+  'inspector.assignerHint': '按顺序赋值，下游可用 {{#vars.<name>#}} 读取。',
+  'operator.equals': '等于',
+  'operator.notEquals': '不等于',
+  'operator.contains': '包含',
+  'operator.notContains': '不包含',
+  'operator.startsWith': '开头是',
+  'operator.endsWith': '结尾是',
+  'operator.isEmpty': '为空',
+  'operator.isNotEmpty': '不为空',
+  'operator.gt': '大于（数字）',
+  'operator.lt': '小于（数字）',
+  'operator.gte': '大于等于',
+  'operator.lte': '小于等于',
+  'run.variables': '变量',
+  'run.branchTrue': 'true 分支',
+  'run.branchFalse': 'false 分支',
 }
 
 const en: Record<keyof typeof zh, string> = {
@@ -126,6 +173,49 @@ const en: Record<keyof typeof zh, string> = {
   'status.running': 'Running…',
   'status.done': 'Run finished',
   'status.dirty': 'Unsaved changes',
+  'palette.section.basic': 'Basic',
+  'palette.section.model': 'Model',
+  'palette.section.logic': 'Logic & data',
+  'palette.template': 'Template',
+  'palette.templateDesc': 'Compose text and variables',
+  'palette.ifElse': 'If / else',
+  'palette.ifElseDesc': 'Route to true / false branches',
+  'palette.assigner': 'Variable assigner',
+  'palette.assignerDesc': 'Write workflow variables for downstream nodes',
+  'inspector.nodeId': 'Node ID',
+  'inspector.template': 'Template',
+  'inspector.templateHint': 'Supports {{input}}, {{#nodes.<id>.text#}}, {{#vars.<name>#}}.',
+  'inspector.varHint': 'Variables: {{input}} is the upstream text; {{#nodes.<id>.text#}} reads a node output; {{#vars.<name>#}} reads a variable.',
+  'inspector.ifElseHint': 'When the condition passes, the true outlet is used; otherwise the false outlet.',
+  'inspector.logic': 'Combine conditions',
+  'inspector.logicAnd': 'All must match (AND)',
+  'inspector.logicOr': 'Any may match (OR)',
+  'inspector.condition': 'Condition',
+  'inspector.conditionLeft': 'Left value',
+  'inspector.conditionOperator': 'Operator',
+  'inspector.conditionRight': 'Right value',
+  'inspector.addCondition': '+ Add condition',
+  'inspector.remove': 'Remove',
+  'inspector.assignments': 'Variable assignments',
+  'inspector.assignmentName': 'Variable name',
+  'inspector.assignmentValue': 'Value',
+  'inspector.addAssignment': '+ Add variable',
+  'inspector.assignerHint': 'Assignments run in order; downstream nodes read them with {{#vars.<name>#}}.',
+  'operator.equals': 'equals',
+  'operator.notEquals': 'does not equal',
+  'operator.contains': 'contains',
+  'operator.notContains': 'does not contain',
+  'operator.startsWith': 'starts with',
+  'operator.endsWith': 'ends with',
+  'operator.isEmpty': 'is empty',
+  'operator.isNotEmpty': 'is not empty',
+  'operator.gt': 'greater than (number)',
+  'operator.lt': 'less than (number)',
+  'operator.gte': 'greater than or equal',
+  'operator.lte': 'less than or equal',
+  'run.variables': 'Variables',
+  'run.branchTrue': 'true branch',
+  'run.branchFalse': 'false branch',
 }
 
 interface ModelSelection {
@@ -210,31 +300,89 @@ async function callStudio<T>(endpoint: string, args: Record<string, unknown> = {
   }
 }
 
-function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labels: { start: string; llm: string; end: string; input: string }): Node {
+interface NodeLabels {
+  start: string
+  llm: string
+  end: string
+  template: string
+  ifElse: string
+  assigner: string
+  input: string
+}
+
+const NODE_ACCENTS: Record<StudioNodeKind, string> = {
+  start: 'var(--dsw-alias-state-success-primary, #3aa675)',
+  end: 'var(--dsw-alias-state-idle-primary, #8b93a7)',
+  llm: 'var(--dsw-alias-button-info-fill, #4d7cff)',
+  'template-transform': 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
+  'if-else': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
+  'variable-assigner': 'var(--dsw-alias-state-success-primary, #3aa675)',
+}
+
+const NODE_TAGS: Record<StudioNodeKind, string> = {
+  start: 'START',
+  end: 'END',
+  llm: 'LLM',
+  'template-transform': 'TPL',
+  'if-else': 'IF',
+  'variable-assigner': 'VAR',
+}
+
+function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labels: NodeLabels): Node {
   const id = `node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
   let data: StudioNodeData
   if (kind === 'start') data = { kind, title: labels.start, input: labels.input }
   else if (kind === 'llm') data = { kind, title: labels.llm, systemPrompt: '', prompt: '{{input}}' }
-  else data = { kind, title: labels.end }
+  else if (kind === 'template-transform') data = { kind, title: labels.template, template: '{{input}}' }
+  else if (kind === 'if-else') {
+    data = {
+      kind,
+      title: labels.ifElse,
+      logic: 'and',
+      conditions: [{ left: '{{input}}', operator: 'contains', right: '' }],
+    }
+  } else if (kind === 'variable-assigner') {
+    data = {
+      kind,
+      title: labels.assigner,
+      assignments: [{ name: 'var1', value: '{{input}}' }],
+    }
+  } else {
+    data = { kind, title: labels.end }
+  }
   return { id, type: kind, position, data } as unknown as Node
 }
 
 function nodePreview(data: StudioNodeData): string {
   if (data.kind === 'start') return data.input?.trim() || '—'
   if (data.kind === 'end') return '—'
+  if (data.kind === 'template-transform') return data.template?.trim() || '{{input}}'
+  if (data.kind === 'if-else') {
+    const conditions = data.conditions ?? []
+    const first = conditions[0]
+    const summary = first ? `${first.left} ${first.operator} ${first.right}`.trim() : ''
+    return `IF / ELSE · ${data.logic === 'or' ? 'OR' : 'AND'}${conditions.length > 1 ? ` × ${conditions.length}` : ''}${summary ? `\n${summary}` : ''}`
+  }
+  if (data.kind === 'variable-assigner') {
+    const assignments = data.assignments ?? []
+    return assignments.length > 0 ? assignments.map((item) => `${item.name} = ${item.value}`).join('\n') : '—'
+  }
   const model = data.provider && data.model ? `${data.provider} / ${data.model}` : ''
   const prompt = data.prompt?.trim() || '{{input}}'
   return model ? `${model}\n${prompt}` : prompt
 }
 
+/** Branch edges get semantic colors; ordinary 'out' edges keep the stylesheet color. */
+function edgeStyleFor(sourceHandle?: string | null): React.CSSProperties | undefined {
+  if (sourceHandle === 'true') return { stroke: 'var(--dsw-alias-state-success-primary, #3aa675)' }
+  if (sourceHandle === 'false') return { stroke: 'var(--dsw-alias-state-error-primary, #e5604d)' }
+  return undefined
+}
+
 function StudioNodeView({ data, selected }: NodeProps) {
   const d = data as unknown as StudioNodeData
-  const accent = d.kind === 'start'
-    ? 'var(--dsw-alias-state-success-primary, #3aa675)'
-    : d.kind === 'llm'
-      ? 'var(--dsw-alias-button-info-fill, #4d7cff)'
-      : 'var(--dsw-alias-state-idle-primary, #8b93a7)'
-  const tag = d.kind === 'start' ? 'START' : d.kind === 'llm' ? 'LLM' : 'END'
+  const accent = NODE_ACCENTS[d.kind] ?? 'var(--dsw-alias-state-idle-primary, #8b93a7)'
+  const tag = NODE_TAGS[d.kind] ?? 'NODE'
   const preview = nodePreview(d)
   return (
     <div
@@ -247,12 +395,32 @@ function StudioNodeView({ data, selected }: NodeProps) {
         <span className="dify-node-title">{d.title}</span>
       </div>
       <div className="dify-node-body">{preview}</div>
-      {d.kind !== 'end' && <Handle type="source" position={Position.Right} id="out" className="dify-handle" />}
+      {d.kind === 'if-else' && (
+        <div className="dify-branch-labels" aria-hidden="true">
+          <span className="dify-branch-label is-true">true</span>
+          <span className="dify-branch-label is-false">false</span>
+        </div>
+      )}
+      {d.kind === 'if-else' ? (
+        <>
+          <Handle type="source" position={Position.Right} id="true" className="dify-handle dify-handle-true" />
+          <Handle type="source" position={Position.Right} id="false" className="dify-handle dify-handle-false" />
+        </>
+      ) : d.kind !== 'end' ? (
+        <Handle type="source" position={Position.Right} id="out" className="dify-handle" />
+      ) : null}
     </div>
   )
 }
 
-const nodeTypes = { start: StudioNodeView, llm: StudioNodeView, end: StudioNodeView }
+const nodeTypes = {
+  start: StudioNodeView,
+  llm: StudioNodeView,
+  end: StudioNodeView,
+  'template-transform': StudioNodeView,
+  'if-else': StudioNodeView,
+  'variable-assigner': StudioNodeView,
+}
 
 function useLocaleTick(locale: { subscribe?: (listener: () => void) => () => void } | undefined): number {
   const [tick, setTick] = useState(0)
@@ -311,6 +479,7 @@ function StudioPage({ locale }: StudioPageProps) {
       target: edge.target,
       sourceHandle: edge.sourceHandle ?? 'out',
       targetHandle: edge.targetHandle ?? 'in',
+      ...(edgeStyleFor(edge.sourceHandle) ? { style: edgeStyleFor(edge.sourceHandle) } : {}),
     }))
     setNodes(nextNodes)
     setEdges(nextEdges)
@@ -369,11 +538,13 @@ function StudioPage({ locale }: StudioPageProps) {
   }, [markDirty, onEdgesChange])
 
   const onConnect = useCallback((connection: Connection) => {
+    const style = edgeStyleFor(connection.sourceHandle)
     setEdges((eds) => addEdge({
       ...connection,
       id: `edge_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       sourceHandle: connection.sourceHandle ?? 'out',
       targetHandle: connection.targetHandle ?? 'in',
+      ...(style ? { style } : {}),
     }, eds))
     markDirty()
   }, [markDirty, setEdges])
@@ -384,7 +555,13 @@ function StudioPage({ locale }: StudioPageProps) {
     if (!STUDIO_NODE_KINDS.includes(kind)) return
     const position = screenToFlowPosition({ x: event.clientX, y: event.clientY })
     const node = makeNode(kind, { x: position.x - 100, y: position.y - 36 }, {
-      start: t('palette.start'), llm: t('palette.llm'), end: t('palette.end'), input: t('run.defaultInput'),
+      start: t('palette.start'),
+      llm: t('palette.llm'),
+      end: t('palette.end'),
+      template: t('palette.template'),
+      ifElse: t('palette.ifElse'),
+      assigner: t('palette.assigner'),
+      input: t('run.defaultInput'),
     })
     setNodes((nds) => [...nds, node])
     setSelectedId(node.id)
@@ -408,6 +585,26 @@ function StudioPage({ locale }: StudioPageProps) {
     markDirty()
   }, [markDirty, selectedId, setNodes])
 
+  const updateConditions = useCallback((updater: (current: IfElseCondition[]) => IfElseCondition[]) => {
+    if (selectedId === null) return
+    setNodes((nds) => nds.map((node) => {
+      if (node.id !== selectedId) return node
+      const data = node.data as unknown as StudioNodeData
+      return { ...node, data: { ...node.data, conditions: updater([...(data.conditions ?? [])]) } }
+    }))
+    markDirty()
+  }, [markDirty, selectedId, setNodes])
+
+  const updateAssignments = useCallback((updater: (current: VariableAssignment[]) => VariableAssignment[]) => {
+    if (selectedId === null) return
+    setNodes((nds) => nds.map((node) => {
+      if (node.id !== selectedId) return node
+      const data = node.data as unknown as StudioNodeData
+      return { ...node, data: { ...node.data, assignments: updater([...(data.assignments ?? [])]) } }
+    }))
+    markDirty()
+  }, [markDirty, selectedId, setNodes])
+
   const deleteSelected = useCallback(() => {
     if (selectedId === null) return
     setNodes((nds) => nds.filter((node) => node.id !== selectedId))
@@ -417,7 +614,7 @@ function StudioPage({ locale }: StudioPageProps) {
   }, [markDirty, selectedId, setEdges, setNodes])
 
   const toWorkflow = useCallback((): StudioWorkflow => ({
-    version: '0.1.0',
+    version: '0.2.0',
     kind: 'app',
     app: { mode: 'workflow', name: name.trim() || '新工作流' },
     workflow: {
@@ -513,10 +710,31 @@ function StudioPage({ locale }: StudioPageProps) {
     })()}`
     : ''
 
-  const palette = [
-    { kind: 'start' as const, label: t('palette.start'), desc: t('palette.startDesc'), glyph: '▶' },
-    { kind: 'llm' as const, label: t('palette.llm'), desc: t('palette.llmDesc'), glyph: 'AI' },
-    { kind: 'end' as const, label: t('palette.end'), desc: t('palette.endDesc'), glyph: '■' },
+  const paletteSections = [
+    {
+      key: 'basic',
+      title: t('palette.section.basic'),
+      items: [
+        { kind: 'start' as const, label: t('palette.start'), desc: t('palette.startDesc'), glyph: '▶' },
+        { kind: 'end' as const, label: t('palette.end'), desc: t('palette.endDesc'), glyph: '■' },
+      ],
+    },
+    {
+      key: 'model',
+      title: t('palette.section.model'),
+      items: [
+        { kind: 'llm' as const, label: t('palette.llm'), desc: t('palette.llmDesc'), glyph: 'AI' },
+      ],
+    },
+    {
+      key: 'logic',
+      title: t('palette.section.logic'),
+      items: [
+        { kind: 'template-transform' as const, label: t('palette.template'), desc: t('palette.templateDesc'), glyph: '{ }' },
+        { kind: 'if-else' as const, label: t('palette.ifElse'), desc: t('palette.ifElseDesc'), glyph: 'IF' },
+        { kind: 'variable-assigner' as const, label: t('palette.assigner'), desc: t('palette.assignerDesc'), glyph: 'VAR' },
+      ],
+    },
   ]
 
   return (
@@ -555,23 +773,28 @@ function StudioPage({ locale }: StudioPageProps) {
       <div className="dify-main">
         <aside className="dify-palette" aria-label={t('palette.title')}>
           <div className="dify-section-title">{t('palette.title')}</div>
-          {palette.map((item) => (
-            <div
-              key={item.kind}
-              className={`dify-palette-item dify-palette-${item.kind}`}
-              draggable
-              onDragStart={(event) => {
-                event.dataTransfer.setData(MIME_NODE, item.kind)
-                event.dataTransfer.effectAllowed = 'move'
-              }}
-              title={item.desc}
-            >
-              <span className="dify-palette-glyph" aria-hidden="true">{item.glyph}</span>
-              <span className="dify-palette-text">
-                <strong>{item.label}</strong>
-                <small>{item.desc}</small>
-              </span>
-            </div>
+          {paletteSections.map((section) => (
+            <React.Fragment key={section.key}>
+              <div className="dify-section-title dify-palette-section-title">{section.title}</div>
+              {section.items.map((item) => (
+                <div
+                  key={item.kind}
+                  className={`dify-palette-item dify-palette-${item.kind}`}
+                  draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData(MIME_NODE, item.kind)
+                    event.dataTransfer.effectAllowed = 'move'
+                  }}
+                  title={item.desc}
+                >
+                  <span className="dify-palette-glyph" aria-hidden="true">{item.glyph}</span>
+                  <span className="dify-palette-text">
+                    <strong>{item.label}</strong>
+                    <small>{item.desc}</small>
+                  </span>
+                </div>
+              ))}
+            </React.Fragment>
           ))}
           <p className="dify-palette-hint">{t('palette.hint')}</p>
         </aside>
@@ -624,6 +847,7 @@ function StudioPage({ locale }: StudioPageProps) {
                   maxLength={200}
                 />
               </label>
+              <div className="dify-node-id">{t('inspector.nodeId')}: <code>{selectedNode.id}</code></div>
               {selectedData.kind === 'start' && (
                 <label className="dify-field">
                   <span>{t('inspector.input')}</span>
@@ -667,6 +891,128 @@ function StudioPage({ locale }: StudioPageProps) {
                     </strong>
                     {!selectedData.provider && model && <small>{t('inspector.modelDefault')}</small>}
                   </div>
+                  <p className="dify-inspector-hint">{t('inspector.varHint')}</p>
+                </>
+              )}
+              {selectedData.kind === 'template-transform' && (
+                <label className="dify-field">
+                  <span>{t('inspector.template')}</span>
+                  <textarea
+                    value={selectedData.template ?? ''}
+                    onChange={(event) => updateSelectedData({ template: event.target.value })}
+                    rows={8}
+                    placeholder="{{input}}"
+                  />
+                  <small>{t('inspector.templateHint')}</small>
+                </label>
+              )}
+              {selectedData.kind === 'if-else' && (
+                <>
+                  <p className="dify-inspector-hint">{t('inspector.ifElseHint')}</p>
+                  <label className="dify-field">
+                    <span>{t('inspector.logic')}</span>
+                    <select
+                      value={selectedData.logic ?? 'and'}
+                      onChange={(event) => updateSelectedData({ logic: event.target.value === 'or' ? 'or' : 'and' })}
+                    >
+                      <option value="and">{t('inspector.logicAnd')}</option>
+                      <option value="or">{t('inspector.logicOr')}</option>
+                    </select>
+                  </label>
+                  {(selectedData.conditions ?? []).map((condition, index) => (
+                    <div className="dify-condition" key={index}>
+                      <div className="dify-condition-head">
+                        <span>{t('inspector.condition')} {index + 1}</span>
+                        <button
+                          className="dify-link-danger"
+                          type="button"
+                          onClick={() => updateConditions((list) => list.filter((_, itemIndex) => itemIndex !== index))}
+                        >
+                          {t('inspector.remove')}
+                        </button>
+                      </div>
+                      <label className="dify-field">
+                        <span>{t('inspector.conditionLeft')}</span>
+                        <input
+                          value={condition.left}
+                          onChange={(event) => updateConditions((list) => list.map((item, itemIndex) => itemIndex === index ? { ...item, left: event.target.value } : item))}
+                          placeholder="{{input}}"
+                        />
+                      </label>
+                      <label className="dify-field">
+                        <span>{t('inspector.conditionOperator')}</span>
+                        <select
+                          value={condition.operator}
+                          onChange={(event) => updateConditions((list) => list.map((item, itemIndex) => itemIndex === index ? { ...item, operator: event.target.value as ComparisonOperator } : item))}
+                        >
+                          {COMPARISON_OPERATORS.map((operator) => (
+                            <option key={operator} value={operator}>{t(`operator.${operator}` as keyof typeof zh)}</option>
+                          ))}
+                        </select>
+                      </label>
+                      {condition.operator !== 'isEmpty' && condition.operator !== 'isNotEmpty' && (
+                        <label className="dify-field">
+                          <span>{t('inspector.conditionRight')}</span>
+                          <input
+                            value={condition.right}
+                            onChange={(event) => updateConditions((list) => list.map((item, itemIndex) => itemIndex === index ? { ...item, right: event.target.value } : item))}
+                            placeholder="value"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  ))}
+                  <button
+                    className="dify-btn"
+                    type="button"
+                    onClick={() => updateConditions((list) => [...list, { left: '{{input}}', operator: 'contains', right: '' }])}
+                  >
+                    {t('inspector.addCondition')}
+                  </button>
+                  <p className="dify-inspector-hint">{t('inspector.varHint')}</p>
+                </>
+              )}
+              {selectedData.kind === 'variable-assigner' && (
+                <>
+                  <p className="dify-inspector-hint">{t('inspector.assignerHint')}</p>
+                  {(selectedData.assignments ?? []).map((assignment, index) => (
+                    <div className="dify-condition" key={index}>
+                      <div className="dify-condition-head">
+                        <span>{t('inspector.assignments')} {index + 1}</span>
+                        <button
+                          className="dify-link-danger"
+                          type="button"
+                          onClick={() => updateAssignments((list) => list.filter((_, itemIndex) => itemIndex !== index))}
+                        >
+                          {t('inspector.remove')}
+                        </button>
+                      </div>
+                      <label className="dify-field">
+                        <span>{t('inspector.assignmentName')}</span>
+                        <input
+                          value={assignment.name}
+                          onChange={(event) => updateAssignments((list) => list.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))}
+                          spellCheck={false}
+                        />
+                      </label>
+                      <label className="dify-field">
+                        <span>{t('inspector.assignmentValue')}</span>
+                        <input
+                          value={assignment.value}
+                          onChange={(event) => updateAssignments((list) => list.map((item, itemIndex) => itemIndex === index ? { ...item, value: event.target.value } : item))}
+                          placeholder="{{input}}"
+                        />
+                      </label>
+                    </div>
+                  ))}
+                  <button
+                    className="dify-btn"
+                    type="button"
+                    onClick={() => updateAssignments((list) => [...list, { name: `var${list.length + 1}`, value: '{{input}}' }])}
+                  >
+                    {t('inspector.addAssignment')}
+                  </button>
+                  <p className="dify-inspector-hint">{t('inspector.varHint')}</p>
                 </>
               )}
               {selectedData.kind === 'end' && <p className="dify-inspector-hint">{t('inspector.endHint')}</p>}
@@ -702,6 +1048,11 @@ function StudioPage({ locale }: StudioPageProps) {
                       <span className={`dify-step-dot dify-step-${step.nodeType}`} />
                       <span>{step.title}</span>
                       <span className="dify-step-meta">
+                        {step.branch && (
+                          <span className={`dify-branch-chip is-${step.branch}`}>
+                            {step.branch === 'true' ? t('run.branchTrue') : t('run.branchFalse')}
+                          </span>
+                        )}
                         {step.provider && step.model ? `${step.provider}/${step.model} · ` : ''}
                         {step.ms} ms
                       </span>
@@ -713,6 +1064,11 @@ function StudioPage({ locale }: StudioPageProps) {
                   </details>
                 ))}
               </div>
+              {runResult.variables && Object.keys(runResult.variables).length > 0 && (
+                <div className="dify-usage">
+                  {t('run.variables')}: {Object.entries(runResult.variables).map(([key, value]) => `${key}=${value}`).join(' · ')}
+                </div>
+              )}
               {runResult.usage && (
                 <div className="dify-usage">
                   tokens: {runResult.usage.inputTokens ?? 0} in / {runResult.usage.outputTokens ?? 0} out

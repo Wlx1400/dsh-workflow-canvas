@@ -1,7 +1,7 @@
 // Host smoke test: drive the built plugin's local API with a fake DSH context.
 // Verifies persistence, the Start -> LLM -> End engine, model routing, and error handling.
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -73,6 +73,16 @@ async function call(endpoint, args = {}, headers = { 'sec-fetch-site': 'same-ori
   return res
 }
 
+function wf(name, nodes, edges) {
+  return { version: '0.2.0', kind: 'app', app: { mode: 'workflow', name }, workflow: { graph: { nodes, edges } } }
+}
+function node(id, type, title, extra = {}, x = 0, y = 0) {
+  return { id, type, position: { x, y }, data: { kind: type, title, ...extra } }
+}
+function edge(source, target, sourceHandle = 'out') {
+  return { id: `e-${source}-${sourceHandle}-${target}`, source, target, sourceHandle, targetHandle: 'in' }
+}
+
 // 1. bootstrap returns default workflow + default model
 let res = await call('bootstrap')
 assert.equal(res.status, 200)
@@ -132,7 +142,7 @@ noEnd.workflow.graph.nodes = noEnd.workflow.graph.nodes.filter((node) => node.ty
 noEnd.workflow.graph.edges = noEnd.workflow.graph.edges.filter((edge) => edge.target !== 'end_1')
 res = await call('run', { workflow: noEnd })
 assert.equal(res.status, 400)
-assert.equal(res.payload.error.code, 'INVALID_WORKFLOW')
+assert.equal(res.payload.error.code, 'INVALID_GRAPH')
 
 // 6. method + cross-site + unknown endpoint errors
 res = await call('bootstrap', {}, { 'sec-fetch-site': 'cross-site' })
@@ -149,8 +159,145 @@ assert.equal(res.payload.ok, false)
 assert.equal(res.payload.error.code, 'FAKE_ERROR')
 llmShouldFail = false
 
-// 8. cleanup disposer removes the route and data directory can be removed
+// 8. P1 nodes: variable-assigner -> template-transform -> end, plus node/vars refs
+const varsWorkflow = wf('vars', [
+  node('s', 'start', '开始', { input: '' }),
+  node('a', 'variable-assigner', '赋值', { assignments: [{ name: 'label', value: '{{input}}' }] }),
+  node('t1', 'template-transform', 'T1', { template: 'A:{{input}}' }),
+  node('t2', 'template-transform', 'T2', { template: 'B:{{#nodes.t1.text#}}|{{#vars.label#}}|{{#t1.text#}}', }),
+  node('e', 'end', '结束'),
+], [edge('s', 'a'), edge('a', 't1'), edge('t1', 't2'), edge('t2', 'e')])
+res = await call('run', { workflow: varsWorkflow, input: 'world' })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+assert.equal(res.payload.value.output, 'B:A:world|world|A:world')
+assert.equal(res.payload.value.steps.length, 5)
+assert.equal(res.payload.value.variables.label, 'world')
+
+// LLM prompt can read variables and the start input field.
+const llmVarWorkflow = wf('llmvar', [
+  node('s', 'start', '开始', { input: '' }),
+  node('a', 'variable-assigner', '赋值', { assignments: [{ name: 'label', value: '{{input}}' }] }),
+  node('l', 'llm', 'LLM', { prompt: 'Echo {{#vars.label#}} | {{#nodes.s.input#}}' }),
+  node('e', 'end', '结束'),
+], [edge('s', 'a'), edge('a', 'l'), edge('l', 'e')])
+res = await call('run', { workflow: llmVarWorkflow, input: 'hi' })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+assert.equal(lastStreamOptions.messages[0].content[0].text, 'Echo hi | hi')
+
+// 9. if-else true/false branches: only the active branch executes.
+function branchWorkflow(input, logic = 'and', conditions = null) {
+  return wf(`branch-${input}-${logic}`, [
+    node('s', 'start', '开始', { input: '' }),
+    node('cond', 'if-else', '条件', {
+      logic,
+      conditions: conditions ?? [{ left: '{{input}}', operator: 'contains', right: 'ok' }],
+    }),
+    node('yes', 'template-transform', '真分支', { template: 'TRUE:{{input}}' }),
+    node('no', 'template-transform', '假分支', { template: 'FALSE:{{input}}' }),
+    node('e', 'end', '结束'),
+  ], [
+    edge('s', 'cond'),
+    edge('cond', 'yes', 'true'),
+    edge('cond', 'no', 'false'),
+    edge('yes', 'e'),
+    edge('no', 'e'),
+  ])
+}
+res = await call('run', { workflow: branchWorkflow('ok'), input: 'ok' })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+assert.equal(res.payload.value.output, 'TRUE:ok')
+assert.deepEqual(res.payload.value.steps.map((step) => step.nodeId), ['s', 'cond', 'yes', 'e'])
+assert.equal(res.payload.value.steps[1].branch, 'true')
+
+res = await call('run', { workflow: branchWorkflow('nope'), input: 'nope' })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+assert.equal(res.payload.value.output, 'FALSE:nope')
+assert.deepEqual(res.payload.value.steps.map((step) => step.nodeId), ['s', 'cond', 'no', 'e'])
+assert.equal(res.payload.value.steps[1].branch, 'false')
+
+// AND logic needs both conditions; OR logic needs either.
+res = await call('run', {
+  workflow: branchWorkflow('a', 'and', [
+    { left: '{{input}}', operator: 'contains', right: 'a' },
+    { left: '{{input}}', operator: 'contains', right: 'b' },
+  ]),
+  input: 'a',
+})
+assert.equal(res.payload.value.output, 'FALSE:a')
+res = await call('run', {
+  workflow: branchWorkflow('ab', 'and', [
+    { left: '{{input}}', operator: 'contains', right: 'a' },
+    { left: '{{input}}', operator: 'contains', right: 'b' },
+  ]),
+  input: 'ab',
+})
+assert.equal(res.payload.value.output, 'TRUE:ab')
+res = await call('run', {
+  workflow: branchWorkflow('b', 'or', [
+    { left: '{{input}}', operator: 'contains', right: 'a' },
+    { left: '{{input}}', operator: 'contains', right: 'b' },
+  ]),
+  input: 'b',
+})
+assert.equal(res.payload.value.output, 'TRUE:b')
+
+// 10. unresolved variable reference -> 400 VARIABLE_NOT_FOUND with path in the message.
+res = await call('run', {
+  workflow: wf('bad-ref', [
+    node('s', 'start', '开始', { input: 'x' }),
+    node('t', 'template-transform', '模板', { template: '{{#vars.missing#}}' }),
+    node('e', 'end', '结束'),
+  ], [edge('s', 't'), edge('t', 'e')]),
+})
+assert.equal(res.status, 400)
+assert.equal(res.payload.error.code, 'VARIABLE_NOT_FOUND')
+assert.match(res.payload.error.message, /vars\.missing/)
+
+// 11. if-else without its false edge -> INVALID_GRAPH.
+res = await call('run', {
+  workflow: wf('missing-false', [
+    node('s', 'start', '开始', { input: 'x' }),
+    node('cond', 'if-else', '条件', { conditions: [{ left: '{{input}}', operator: 'equals', right: 'x' }] }),
+    node('yes', 'template-transform', '真分支', { template: '{{input}}' }),
+    node('e', 'end', '结束'),
+  ], [edge('s', 'cond'), edge('cond', 'yes', 'true'), edge('yes', 'e')]),
+})
+assert.equal(res.status, 400)
+assert.equal(res.payload.error.code, 'INVALID_GRAPH')
+assert.match(res.payload.error.message, /false/)
+
+// 12. cycle is rejected even though the graph also has a valid-looking branch.
+res = await call('run', {
+  workflow: wf('cycle', [
+    node('s', 'start', '开始', { input: 'x' }),
+    node('cond', 'if-else', '条件', { conditions: [{ left: '{{input}}', operator: 'equals', right: 'x' }] }),
+    node('a', 'template-transform', '循环', { template: '{{input}}' }),
+    node('e', 'end', '结束'),
+  ], [edge('s', 'cond'), edge('cond', 'a', 'true'), edge('cond', 'e', 'false'), edge('a', 'cond')]),
+})
+assert.equal(res.status, 400)
+assert.equal(res.payload.error.code, 'INVALID_GRAPH')
+assert.match(res.payload.error.message, /环/)
+
+// 13. v0.1.0 (P0) workflow is accepted and saved as v0.2.0.
+const legacy = { ...varsWorkflow, version: '0.1.0' }
+res = await call('save', { workflow: legacy })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+const savedLegacy = JSON.parse(await readFile(join(dataDir, 'workflow.json'), 'utf8'))
+assert.equal(savedLegacy.version, '0.2.0')
+res = await call('run', { workflow: legacy, input: 'legacy' })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+assert.equal(res.payload.value.output, 'B:A:legacy|legacy|A:legacy')
+
+// 14. a UTF-8 BOM written by Windows tools is tolerated on load.
+await writeFile(join(dataDir, 'workflow.json'), '\uFEFF' + JSON.stringify(varsWorkflow), 'utf8')
+res = await call('bootstrap')
+assert.equal(res.status, 200)
+assert.equal(res.payload.value.isDefault, false)
+assert.equal(res.payload.value.workflow.app.name, 'vars')
+
+// 15. cleanup disposer removes the route and data directory can be removed
 for (const dispose of disposers) dispose()
 assert.equal(route, null)
 await rm(dataDir, { recursive: true, force: true })
-console.log('[host-smoke] OK: bootstrap/save/load/run/errors verified against fake DSH llm')
+console.log('[host-smoke] OK: P0 + P1 nodes (template/if-else/assigner), legacy migration and errors verified against fake DSH llm')

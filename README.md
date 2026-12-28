@@ -2,7 +2,19 @@
 
 DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH 内原生运行 Dify 风格的工作流画布与节点（TypeScript 引擎），**不依赖 Docker**，并与 `dsh-visual-workflow` 完全隔离。
 
-> 当前状态：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**（Start → LLM → End，画布编辑、保存/加载、运行；真实 DSH 默认模型已跑通）。尚未实现 Dify 全量节点/知识库/发布/监控。
+> 当前状态：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 首批节点已落地**（模板、条件分支、变量赋值、变量引用与分支运行），见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点/知识库/发布/监控。
+
+## P1 首批进展（2026-12-28）
+
+- 数据模型升级到 **v0.2.0**（兼容 P0 v0.1.0）：新增 `template-transform`、`if-else`、`variable-assigner` 节点，AND/OR 条件与 12 种比较运算符，`{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}` 变量引用。
+- Host 引擎从线性顺序升级为「确定性路径遍历」：if-else true/false 分支、变量赋值、未选分支跳过、环/不可达校验。
+- 画布：分组节点面板、if-else 双出口（true 绿 / false 红）、条件与变量赋值编辑器、变量提示、运行面板分支/变量回显。
+- 真实运行验证：开始 → 条件分支 → 真/假模板 → 结束，输出 `TRUE:ok`，步骤显示 `true 分支`；验证后已恢复原 P0 工作流。
+- 测试：Host 冒烟覆盖模板/分支/变量/缺失变量/无效图/旧版迁移/BOM 容忍；tsc、构建、client smoke 通过。
+
+![Dify Studio P1 分支工作流](docs/screenshot-p1.jpg)
+
+详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 
 ## P0 验证状态（2026-12-28）
 

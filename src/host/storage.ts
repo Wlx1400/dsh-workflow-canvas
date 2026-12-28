@@ -49,7 +49,8 @@ export function createStore(dataDir: string): StudioStore {
     workflowPath,
     async load() {
       try {
-        const text = await fs.readFile(workflowPath, 'utf8')
+        // Tolerate a UTF-8 BOM written by Windows editors/tools.
+        const text = (await fs.readFile(workflowPath, 'utf8')).replace(/^\uFEFF/, '')
         const parsed: unknown = JSON.parse(text)
         const workflow = normalizeWorkflow(parsed)
         const stat = await fs.stat(workflowPath)

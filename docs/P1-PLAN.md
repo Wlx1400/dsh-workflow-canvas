@@ -1,6 +1,6 @@
 # P1 计划：从单链路 P0 到多节点工作流 MVP
 
-> 状态：待启动（P0 已通过验证，见 [P0-VERIFICATION.md](./P0-VERIFICATION.md)）
+> 状态：**进行中**（2026-12-28：P1.0 完成；模板 / 条件分支 / 变量赋值节点已落地并实测，见 [P1-PROGRESS.md](./P1-PROGRESS.md)）
 > 目标：在 DSH 内以原生插件形式提供可用的 Dify 风格工作流编辑器与执行器；无需 Docker/Python 服务。
 > 量级：约 4–6 周（一名熟悉 React/TS 与 DSH 插件的开发者 + AI 辅助）；以 P1.0 细化后的清单为准。
 
@@ -56,9 +56,9 @@
 
 | 里程碑 | 内容 | 验收 |
 |---|---|---|
-| P1.0（2–3 天） | 节点/变量/图模型设计定稿；拆分 `engine/`、`nodes/`、`shared/schema`；向后兼容 P0 数据；制定节点 I/O 契约 | 设计文档 + 类型/接口 sketch；现有 P0 测试仍通过 |
-| P1.1（1 周） | 节点注册表；start/end/answer/llm（增强）/template；变量池；多工作流/保存 | 画布可搭多 LLM 模板链路并跑通，保存/加载正常 |
-| P1.2（1–1.5 周） | if-else 显式分支；code（DSH 沙箱）；http；variable-assigner | 能搭带条件分支与代码/HTTP 的真实工作流并运行；错误可定位 |
+| P1.0（2–3 天） | 节点/变量/图模型设计定稿；拆分 `engine/`、`nodes/`、`shared/schema`；向后兼容 P0 数据；制定节点 I/O 契约 | **已完成**（2026-12-28）：[P1.0-DESIGN.md](./P1.0-DESIGN.md)；P0 测试通过 |
+| P1.1（1 周） | 节点注册表；start/end/answer/llm（增强）/template；变量池；多工作流/保存 | **部分完成**：start/end/llm/template/if-else/variable-assigner 已落地；answer、多工作流、LLM 模型覆盖 UI 待做 |
+| P1.2（1–1.5 周） | if-else 显式分支；code（DSH 沙箱）；http；variable-assigner | **部分完成**：if-else / variable-assigner 已落地并实测；code / http 待做 |
 | P1.3（1–1.5 周） | 画布体验：分类面板、变量选择器、节点状态/运行历史、撤销重做、连线校验 | 人工 UX 验收；浅色/深色主题检查 |
 | P1.4（1 周） | Dify DSL 子集导入导出；测试与文档；性能/大小检查 | 导入样例 Dify 工作流（支持的节点）并运行；测试全绿 |
 

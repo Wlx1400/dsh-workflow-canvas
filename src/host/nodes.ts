@@ -1,0 +1,103 @@
+import { StudioError } from './errors'
+import { callModel, type ModelCallUsage } from './llm'
+import { compareValues, resolveTemplate, type TemplateContext } from './template'
+import type { StudioHostConfig } from './storage'
+import type { StudioNode, StudioNodeKind } from '../shared/workflow'
+
+/** State visible to a node executor. `variables` and `outputs` are live maps. */
+export interface NodeExecutionInput {
+  node: StudioNode
+  input: string
+  variables: Record<string, string>
+  outputs: Record<string, Record<string, string>>
+  config: StudioHostConfig
+  ctx: { get(name: string): unknown }
+}
+
+export interface NodeExecutionOutcome {
+  /** Primary output text; passed to the next node as `{{input}}`. */
+  text: string
+  /** Additional output fields exposed as `{{#nodes.<id>.<field>#}}`. */
+  fields?: Record<string, string>
+  /** if-else only: whether the true branch was taken. */
+  branch?: boolean
+  usage?: ModelCallUsage
+  provider?: string
+  model?: string
+}
+
+type NodeExecutor = (exec: NodeExecutionInput) => Promise<NodeExecutionOutcome>
+
+function templateContext(exec: NodeExecutionInput): TemplateContext {
+  return { input: exec.input, variables: exec.variables, outputs: exec.outputs }
+}
+
+const executors: Record<StudioNodeKind, NodeExecutor> = {
+  async start(exec) {
+    return { text: exec.input, fields: { input: exec.input } }
+  },
+
+  async end(exec) {
+    return { text: exec.input }
+  },
+
+  async llm(exec) {
+    const data = exec.node.data
+    const context = templateContext(exec)
+    const promptSource = typeof data.prompt === 'string' && data.prompt.trim() !== '' ? data.prompt : '{{input}}'
+    const promptText = resolveTemplate(promptSource, context)
+    const systemPrompt = typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== ''
+      ? resolveTemplate(data.systemPrompt, context)
+      : undefined
+    const result = await callModel(exec.ctx, exec.config, {
+      ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+      userText: promptText,
+      ...(data.provider ? { provider: data.provider } : {}),
+      ...(data.model ? { model: data.model } : {}),
+      ...(data.reasoningEffort ? { reasoningEffort: data.reasoningEffort } : {}),
+      ...(typeof data.temperature === 'number' ? { temperature: data.temperature } : {}),
+    })
+    return {
+      text: result.text,
+      ...(result.usage ? { usage: result.usage } : {}),
+      provider: result.provider,
+      model: result.model,
+    }
+  },
+
+  async 'template-transform'(exec) {
+    const source = typeof exec.node.data.template === 'string' ? exec.node.data.template : '{{input}}'
+    return { text: resolveTemplate(source, templateContext(exec)) }
+  },
+
+  async 'if-else'(exec) {
+    const data = exec.node.data
+    const conditions = Array.isArray(data.conditions) ? data.conditions : []
+    if (conditions.length === 0) {
+      throw new StudioError('条件分支至少需要一个条件', 'INVALID_CONDITION', 400)
+    }
+    const context = templateContext(exec)
+    const results = conditions.map((condition) => {
+      const left = resolveTemplate(condition.left ?? '', context)
+      const right = resolveTemplate(condition.right ?? '', context)
+      return compareValues(left, condition.operator, right)
+    })
+    const passed = data.logic === 'or' ? results.some(Boolean) : results.every(Boolean)
+    return { text: exec.input, branch: passed, fields: { result: passed ? 'true' : 'false' } }
+  },
+
+  async 'variable-assigner'(exec) {
+    const assignments = Array.isArray(exec.node.data.assignments) ? exec.node.data.assignments : []
+    for (const assignment of assignments) {
+      const value = resolveTemplate(assignment.value ?? '', templateContext(exec))
+      exec.variables[assignment.name] = value
+    }
+    return { text: exec.input }
+  },
+}
+
+export async function executeNode(kind: StudioNodeKind, exec: NodeExecutionInput): Promise<NodeExecutionOutcome> {
+  const executor = executors[kind]
+  if (!executor) throw new StudioError(`不支持的节点类型：${String(kind)}`, 'UNSUPPORTED_NODE', 400)
+  return executor(exec)
+}

@@ -1,6 +1,6 @@
 # P1 进度记录（2026-12-28）
 
-状态：**P1.0 完成；P1.1 基本完成；P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点（含模型覆盖 UI）、Answer 节点、撤销/重做、流式运行、取消运行、运行历史、单节点调试（运行到此节点）、画布运行态标记已完成**（10 类节点 + 多工作流 + DSL + 画布历史 + 流式事件 + 历史 + 预览 + 节点状态 + 取消）。Tool 节点与「仅运行单节点」仍在后续。
+状态：**P1.0 完成；P1.1 基本完成；P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点（含模型覆盖 UI）、Answer 节点、撤销/重做、流式运行、取消运行、运行历史、单节点调试（运行到此节点 + 仅运行节点）、画布运行态标记已完成**（11 类节点 + 多工作流 + DSL + 画布历史 + 流式事件 + 历史 + 预览 + 节点状态 + 取消）。Tool 节点仍在后续。
 
 ## 1. 本轮完成
 
@@ -217,6 +217,14 @@
 - 测试：新增 `tests/answer-smoke.mjs`（无 End 运行、模板解析、if-else 双 Answer 分支、终端校验（无终端/Answer 出线/无入线）、预览 stopAt、Dify DSL import/export/roundtrip、旧节点回归）通过；`host-smoke`、`stream-smoke`、`cancel-smoke`、`run-history-smoke`、`node-debug-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke`、tsc、构建全部通过；既有测试零修改。
 - 限制/未覆盖：真实 GUI 未逐一验证 if-else 双 Answer 运行、非法图错误展示、Dify DSL 导入导出（`answer-smoke` 覆盖）；Answer 无 `node-token`，不做 Chatflow 流式回答/人工输入；Dify 侧对多 Answer/无 End 的兼容性未验证；Tool 节点仍未实现。
 
+### 1.18 仅运行节点（单节点执行，2026-12-29 追加）
+
+- Host（子代理 `single-node-dev` 实现，lead 审阅）：新建 `src/host/single-node.ts`（`runSingleNode`）——不校验图结构、按 id 查找节点（不存在 `NODE_NOT_FOUND` 404）、input 覆盖或 Start 默认输入、空 variables/outputs、事件序 `run-start → node-start(index 1) → node-token* → node-end → run-end`、取消归一化 `RUN_CANCELLED`、step/usage 口径同 engine；`/run-stream` 支持 `args.onlyNodeId`（流头前校验非法/空串→400、与 `stopAtNodeId` 互斥→400；历史全部跳过；沿用 close→abort 取消）；`/run` 携带 onlyNodeId → 400；详见 [SINGLE-NODE.md](./SINGLE-NODE.md)。
+- Client（lead）：Inspector 头部新增「▶ 仅运行节点」；点击打开小型模态框（标题「仅运行节点 · 节点名」、说明、输入 textarea 预填当前 Start 默认输入可改写、提示上下游为空、运行/取消、遮罩/Esc）；`executeRun({kind:'single'}, inputOverride)` 复用流式运行发送 `onlyNodeId`+`input`；状态「正在单独运行节点→已单独运行节点」；结果标签「仅运行节点 · 节点名」+ 提示；仅该节点显示运行态标记；不刷新历史。
+- 真实 GUI 验证（默认工作流 `开始 → LLM → 结束`）：选中 LLM →「仅运行节点」弹窗预填 Start 默认输入；改为「请只回答：SINGLE-NODE-OK。不要解释。」→ 运行：状态「已单独运行节点「LLM」」，输出标签「仅运行节点 · LLM」+「仅执行当前节点（未执行上游/下游，不记录运行历史）」，最终输出 **`SINGLE-NODE-OK`**；步骤仅「LLM」1 步（688 ms，模型 `qwen-token-plan-cn/deepseek-v4.1-flash`，tokens 56 in / 47 out）；画布只有 LLM 绿色 ✓（开始/结束无标记）；运行面板无「历史」按钮；`runs/` 目录不存在（无历史写入）；默认工作流 SHA-256 `B147…CB0FF` 未变；截图 `docs/screenshot-single-node.jpg`。
+- 测试：新增 `tests/single-node-smoke.mjs`（单节点事件序列/输入覆盖/answer/start/template/未知节点/非法值/互斥/取消/失败/历史跳过/既有回归）通过；`node-debug`、`host`、`stream`、`cancel`、`run-history`、`tool`、`answer`、`client` 冒烟、tsc、构建全部通过。
+- 限制/未覆盖：不支持手动注入 variables/outputs 或上游上下文，引用上游会 `VARIABLE_NOT_FOUND`；不做图校验；仅 `/run-stream`；不写历史；真实 GUI 未验证弹窗取消/停止、错误节点展示与其它节点类型单跑（single-node-smoke 覆盖）；Tool 节点仍未实现；Agent 审批/取消真实路径待补测。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -225,14 +233,14 @@
 
 - P1 后续节点：`tool`、`question-classifier` / `parameter-extractor`；
 - 变量选择器目前为「可用变量面板 + 点击复制」，尚未做成自动插入当前输入框的光标位置；单节点调试、边缘校验 UI 待做；
-- 「仅运行单节点」、Tool 节点（多工作流、撤销重做、流式输出、取消运行、运行历史、运行到此节点、Agent 模型覆盖 UI、Answer 节点已具备并实测/验证）；
+- Tool 节点（多工作流、撤销重做、流式输出、取消运行、运行历史、运行到此节点、仅运行节点、Agent 模型覆盖 UI、Answer 节点已具备并实测/验证）；
 - Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
 - 视觉回归：浅色主题、拖拽新增节点/连线的自动 UI 测试（窄容器已在约 175% 界面缩放实测；本轮真实 GUI 验证为手工点击 + 临时工作流文件）；
 - Agent 节点的审批/取消/超时真实路径与 cwd 工具边界待补测。
 
 ## 4. 下一步
 
-按 [P1-PLAN.md](./P1-PLAN.md) 继续：仅运行单节点、tool 节点、Agent 节点的审批路径验证。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。P2 运行监控基础版已完成，见下节。
+按 [P1-PLAN.md](./P1-PLAN.md) 继续：tool 节点、Agent 节点的审批路径验证。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。P2 运行监控、知识库、知识检索节点与 DSH 工具发布已完成，见下节。
 
 ## 5. P2 启动：运行监控与本地知识库基础版（2026-12-29）
 
@@ -240,7 +248,7 @@
 - Client（lead）：工具栏新增「监控」按钮（busy 时禁用）；打开面板模态框（遮罩/关闭/Esc 可关，刷新重拉）：4 张统计卡（总运行、成功率、平均耗时、Token 总量）、按工作流表格（运行/成功率/平均耗时/Token/最近运行）、最近运行列表（状态/应用/时间·耗时/预览）；无写请求；空数据/加载/失败有对应状态。
 - 真实 GUI 验证：用 4 条真实运行（默认 LLM 成功 3022 ms / 464 tokens；Answer 成功 ×2；Answer 无效引用失败 ×1）打开监控 → 总运行 4（成功 3/失败 1/取消 0）、成功率 75.0%、平均耗时 757 ms（总耗时 3.03 s）、Token 464（输入 53/输出 411）；按工作流 `新工作流` 行 4 / 75.0% / 757 ms / 464 / 02:03:10；最近运行 4 行新→旧含失败记录；`Esc` 关闭；截图 `docs/screenshot-monitor.jpg`。验证后恢复默认工作流与 index（SHA-256 `B147…CB0FF` 一致）、移除测试历史并在界面刷新确认无残留历史按钮。
 - 测试：新增 `tests/monitor-smoke.mjs`（空数据形状、limit clamp、聚合口径/取消计入 error、token 兜底、排序、preview、runs-only app、损坏容忍、只读保证、删除清理）通过；`run-history`、`host`、`stream`、`cancel`、`node-debug`、`answer`、`dify-dsl`、`agent-node`、`client` 冒烟、tsc、构建全部通过。
-- 限制/未覆盖：监控仅统计保留历史（20/应用），无时间序列/趋势/持久聚合；`apps` 用当前应用名、`recent` 用运行当时 appName；真实 GUI 未单独验证多应用行、空数据/失败/刷新中状态与窄窗口（Host 测试覆盖空数据/多应用）。发布尚未开始；Tool 节点、仅运行单节点、Agent 审批路径仍待做。
+- 限制/未覆盖：监控仅统计保留历史（20/应用），无时间序列/趋势/持久聚合；`apps` 用当前应用名、`recent` 用运行当时 appName；真实 GUI 未单独验证多应用行、空数据/失败/刷新中状态与窄窗口（Host 测试覆盖空数据/多应用）。Tool 节点、Agent 审批路径仍待做。
 
 ### P2.2 本地知识库基础版（存储 + 分块 + BM25 + 管理面板）
 
@@ -261,7 +269,7 @@
   - 运行：`运行完成`，步骤「开始 0 ms / 知识检索 4 ms / 回答 0 ms」，输出以 `检索结果：[1] 工作流引擎说明 (chunk 1, score 3.811)` 开头并接完整块文本；三节点绿色 ✓；「历史 (1)」出现；截图 `docs/screenshot-knowledge-node.jpg`；
   - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致），移除 `knowledge/` 与测试历史目录；重新加载并刷新空历史。
 - 测试：新增 `tests/knowledge-node-smoke.mjs`（节点运行/fields/Answer 透传、查询模板、错误码 KNOWLEDGE_BASE_REQUIRED/KB_NOT_FOUND/空查询、归一化 clamp、流式+预览、Dify DSL 导入导出/roundtrip、旧节点回归）通过；`knowledge`、`host`、`answer`、`stream`、`cancel`、`run-history`、`node-debug`、`monitor`、`dify-dsl`、`agent-node`、`client` 冒烟、tsc、构建全部通过。
-- 限制/未覆盖：检索为本地 BM25 词法检索（无 embedding/向量/reranking）；Dify 数据集不互通（导入后需重选本地知识库；导出 dataset_ids 需 Dify 重绑、自定义查询模板不保留）；真实 GUI 未验证节点面板拖拽新建、DSL 导入导出界面流程与错误展示（Host 测试覆盖错误/DSL）；Tool 节点、仅运行单节点、Agent 审批路径仍待做。
+- 限制/未覆盖：检索为本地 BM25 词法检索（无 embedding/向量/reranking）；Dify 数据集不互通（导入后需重选本地知识库；导出 dataset_ids 需 Dify 重绑、自定义查询模板不保留）；真实 GUI 未验证节点面板拖拽新建、DSL 导入导出界面流程与错误展示（Host 测试覆盖错误/DSL）；Tool 节点、Agent 审批路径仍待做。
 
 ### P2.4 发布：注册为 DSH 工具 `dify_studio_run`
 

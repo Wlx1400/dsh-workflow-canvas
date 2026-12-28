@@ -1410,6 +1410,48 @@
   color: var(--dify-muted);
 }
 
+.dify-single {
+  width: min(560px, 92%);
+  max-height: 90%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--dify-border-strong);
+  border-radius: 14px;
+  background: var(--dify-surface);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+
+.dify-single-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  overflow: auto;
+}
+
+.dify-single-body textarea {
+  padding: 6px 8px;
+  border: 1px solid var(--dify-border);
+  border-radius: 7px;
+  background: var(--dify-surface-2);
+  color: var(--dify-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.dify-single-body textarea:focus {
+  border-color: var(--dify-accent);
+}
+
+.dify-single-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
 @container (max-width: 760px) {
   .dify-monitor {
     width: 98%;

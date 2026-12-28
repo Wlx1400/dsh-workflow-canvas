@@ -4,6 +4,7 @@ import { stringify as stringifyYaml } from 'yaml'
 
 import { StudioError } from './errors'
 import { runWorkflow } from './engine'
+import { runSingleNode } from './single-node'
 import { createKnowledgeStore } from './knowledge'
 import { modelSummary } from './llm'
 import {
@@ -152,6 +153,20 @@ function optionalStopAtNodeId(args: Record<string, unknown>): string | undefined
   return args.stopAtNodeId
 }
 
+/**
+ * Optional single-node run target ("run only this node", /run-stream only;
+ * see docs/SINGLE-NODE.md). Validated before any stream headers or execution:
+ * a provided but invalid (non-string / empty) value is a plain 400
+ * INVALID_REQUEST. Mutually exclusive with stopAtNodeId.
+ */
+function optionalOnlyNodeId(args: Record<string, unknown>): string | undefined {
+  if (args.onlyNodeId === undefined || args.onlyNodeId === null) return undefined
+  if (typeof args.onlyNodeId !== 'string' || args.onlyNodeId === '') {
+    throw new StudioError('args.onlyNodeId 必须是非空字符串', 'INVALID_REQUEST', 400)
+  }
+  return args.onlyNodeId
+}
+
 /** Required non-empty string arg (knowledge endpoints); shape is re-validated by the store. */
 function requiredStringArg(args: Record<string, unknown>, key: string): string {
   const value = args[key]
@@ -214,7 +229,7 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  *        args: { id? }  (loads that app and makes it active; defaults to the active app)
  *   POST /dify-studio/save      -> { id, savedAt, apps }   body { args: { workflow, id? } }
  *   POST /dify-studio/run       -> StudioRunResult        body { args: { workflow?, id?, input?, stopAtNodeId? } }
- *   POST /dify-studio/run-stream -> NDJSON StudioRunEvent stream; same body as /run
+ *   POST /dify-studio/run-stream -> NDJSON StudioRunEvent stream; same body as /run plus onlyNodeId?
  *   POST /dify-studio/run-history -> RunHistoryPayload    body { args: { id?, limit?, clear? } }
  *   POST /dify-studio/monitor   -> MonitorStats             body { args: { limit? } }
  *   POST /dify-studio/create    -> { id, workflow, savedAt, apps }   args: { name? }
@@ -242,6 +257,15 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  * a target never reached (e.g. on an unselected if-else branch) with
  * PREVIEW_TARGET_NOT_REACHED — both after run-start, so /run-stream reports
  * them as an in-band run-error event.
+ *
+ * `args.onlyNodeId` (optional, non-empty string, /run-stream only; see
+ * docs/SINGLE-NODE.md) executes exactly one node: no graph validation, no
+ * upstream/downstream nodes, empty variables/outputs, one step in the result.
+ * It is mutually exclusive with stopAtNodeId (both -> 400 INVALID_REQUEST),
+ * invalid values are rejected before stream headers, and single-node runs are
+ * never recorded into run history (like previews). /run rejects onlyNodeId
+ * with 400 INVALID_REQUEST. An unknown target fails in-band with
+ * NODE_NOT_FOUND (404).
  *
  * /run-stream additionally supports client-disconnect cancellation: when the
  * response connection closes before the handler finished it normally, the run
@@ -332,6 +356,11 @@ export function registerStudioRoutes(
         }
         if (endpoint === 'run') {
           const stopAtNodeId = optionalStopAtNodeId(args)
+          // Single-node runs are a /run-stream feature only (they stream node
+          // events); /run rejects the argument instead of silently ignoring it.
+          if (args.onlyNodeId !== undefined && args.onlyNodeId !== null) {
+            throw new StudioError('/run 不支持 args.onlyNodeId（请使用 /run-stream）', 'INVALID_REQUEST', 400)
+          }
           let workflow
           let loaded: WorkflowLoadResult | undefined
           if (args.workflow !== undefined) {
@@ -376,6 +405,10 @@ export function registerStudioRoutes(
           // Validate before any stream headers go out: an invalid preview
           // target answers with the normal JSON error envelope.
           const stopAtNodeId = optionalStopAtNodeId(args)
+          const onlyNodeId = optionalOnlyNodeId(args)
+          if (onlyNodeId !== undefined && stopAtNodeId !== undefined) {
+            throw new StudioError('args.onlyNodeId 与 args.stopAtNodeId 互斥', 'INVALID_REQUEST', 400)
+          }
           let workflow
           let loaded: WorkflowLoadResult | undefined
           if (args.workflow !== undefined) {
@@ -394,8 +427,8 @@ export function registerStudioRoutes(
             sendJson(res, 500, { ok: false, error: { message: '流式响应不可用（res.write 缺失）', code: 'STREAM_UNAVAILABLE' } })
             return
           }
-          // Preview runs are debug-only and must not pollute run history.
-          const isPreview = stopAtNodeId !== undefined
+          // Preview and single-node runs are debug-only and must not pollute run history.
+          const isPreview = stopAtNodeId !== undefined || onlyNodeId !== undefined
           const history = await resolveHistoryTarget(store, args, loaded, workflow)
           const recordInput = effectiveInput(workflow, input)
           const startedAt = Date.now()
@@ -413,11 +446,14 @@ export function registerStudioRoutes(
           })
           // Invoke res.write as a method (never extract-and-call unbound):
           // Node's ServerResponse.write requires its receiver.
+          const writeEvent = (event: StudioRunEvent): void => {
+            res.write?.(`${JSON.stringify(event)}\n`)
+          }
           let result: StudioRunResult | undefined
           try {
-            result = await runWorkflow(ctx, config, workflow, input, (event: StudioRunEvent) => {
-              res.write?.(`${JSON.stringify(event)}\n`)
-            }, { stopAtNodeId, signal: cancelController.signal })
+            result = onlyNodeId !== undefined
+              ? await runSingleNode(ctx, config, workflow, onlyNodeId, input, writeEvent, { signal: cancelController.signal })
+              : await runWorkflow(ctx, config, workflow, input, writeEvent, { stopAtNodeId, signal: cancelController.signal })
           } catch (error) {
             if (!isPreview) {
               await recordRunQuietly(store, {

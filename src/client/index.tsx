@@ -98,6 +98,8 @@ const zh = {
   'inspector.delete': '删除节点',
   'inspector.runTo': '运行到此节点',
   'inspector.runToHint': '从「开始」沿当前有效路径执行到本节点；不执行后续节点，也不写入运行历史。',
+  'inspector.runSingle': '仅运行节点',
+  'inspector.runSingleHint': '只执行当前节点，不执行上游/下游；手动提供输入，不写入运行历史。',
   'run.title': '运行结果',
   'run.hint': '点击「运行」执行工作流。',
   'run.empty': '（模型返回为空）',
@@ -114,6 +116,14 @@ const zh = {
   'run.backToResult': '返回运行结果',
   'run.previewOutput': '运行到此节点',
   'run.previewHint': '仅执行到该节点（未执行后续节点，不记录运行历史）',
+  'run.singleOutput': '仅运行节点',
+  'run.singleHint': '仅执行当前节点（未执行上游/下游，不记录运行历史）',
+  'single.title': '仅运行节点',
+  'single.desc': '只执行当前节点；不会运行上游或下游节点。',
+  'single.input': '输入（作为该节点的 input）',
+  'single.note': '上游节点输出与变量上下文为空；引用上游节点或变量的模板可能报错。',
+  'single.run': '运行',
+  'single.cancel': '取消',
   'run.stop': '停止运行',
   'run.cancelled': '运行已取消',
   'monitor.title': '运行监控',
@@ -195,8 +205,10 @@ const zh = {
   'status.saved': '已保存',
   'status.running': '正在运行…',
   'status.runningTo': '正在运行到节点',
+  'status.runningSingle': '正在单独运行节点',
   'status.done': '运行完成',
   'status.ranTo': '已运行到节点',
+  'status.ranSingle': '已单独运行节点',
   'status.dirty': '有未保存的修改',
   'palette.section.basic': '基础',
   'palette.section.model': '模型',
@@ -347,6 +359,8 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.delete': 'Delete node',
   'inspector.runTo': 'Run to this node',
   'inspector.runToHint': 'Execute from Start along the active path up to this node; later nodes are skipped and no run-history entry is written.',
+  'inspector.runSingle': 'Run node only',
+  'inspector.runSingleHint': 'Execute only this node (no upstream/downstream); provide input manually and no run-history entry is written.',
   'run.title': 'Run result',
   'run.hint': 'Click Run to execute the workflow.',
   'run.empty': '(empty model response)',
@@ -363,6 +377,14 @@ const en: Record<keyof typeof zh, string> = {
   'run.backToResult': 'Back to result',
   'run.previewOutput': 'Stopped at node',
   'run.previewHint': 'Executed only up to this node (later nodes skipped; no run-history entry)',
+  'run.singleOutput': 'Node only',
+  'run.singleHint': 'Executed only this node (no upstream/downstream; no run-history entry)',
+  'single.title': 'Run node only',
+  'single.desc': 'Only the selected node runs; upstream and downstream nodes are skipped.',
+  'single.input': 'Input (passed as this node\'s input)',
+  'single.note': 'Upstream outputs and variables are empty; templates referencing them may fail.',
+  'single.run': 'Run',
+  'single.cancel': 'Cancel',
   'run.stop': 'Stop run',
   'run.cancelled': 'Run cancelled',
   'monitor.title': 'Run monitoring',
@@ -444,8 +466,10 @@ const en: Record<keyof typeof zh, string> = {
   'status.saved': 'Saved',
   'status.running': 'Running…',
   'status.runningTo': 'Running to',
+  'status.runningSingle': 'Running node only',
   'status.done': 'Run finished',
   'status.ranTo': 'Stopped at',
+  'status.ranSingle': 'Ran node only',
   'status.dirty': 'Unsaved changes',
   'palette.section.basic': 'Basic',
   'palette.section.model': 'Model',
@@ -1068,8 +1092,10 @@ function StudioPage({ locale }: StudioPageProps) {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyBusy, setHistoryBusy] = useState(false)
   const [viewingHistoryId, setViewingHistoryId] = useState<string | null>(null)
-  const [previewTarget, setPreviewTarget] = useState<{ nodeId: string; title: string } | null>(null)
+  const [previewTarget, setPreviewTarget] = useState<{ nodeId: string; title: string; kind: 'to' | 'single' } | null>(null)
   const [runMarks, setRunMarks] = useState<Record<string, RunMark>>({})
+  const [singleOpen, setSingleOpen] = useState(false)
+  const [singleInput, setSingleInput] = useState('')
   const [monitorOpen, setMonitorOpen] = useState(false)
   const [monitor, setMonitor] = useState<MonitorStats | null>(null)
   const [monitorLoading, setMonitorLoading] = useState(false)
@@ -1482,7 +1508,10 @@ function StudioPage({ locale }: StudioPageProps) {
     runAbortRef.current?.abort()
   }, [])
 
-  const executeRun = useCallback(async (preview?: { nodeId: string; title: string }) => {
+  const executeRun = useCallback(async (
+    preview?: { nodeId: string; title: string; kind: 'to' | 'single' },
+    inputOverride?: string,
+  ) => {
     if (busy !== null) return
     const controller = new AbortController()
     runAbortRef.current = controller
@@ -1494,7 +1523,8 @@ function StudioPage({ locale }: StudioPageProps) {
     setViewingHistoryId(null)
     setPreviewTarget(preview ?? null)
     setRunMarks({})
-    setStatus(preview ? `${t('status.runningTo')}「${preview.title}」` : t('status.running'))
+    const previewKey = preview?.kind === 'single' ? 'Single' : 'To'
+    setStatus(preview ? `${t(`status.running${previewKey}`)}「${preview.title}」` : t('status.running'))
     try {
       const workflow = toWorkflow()
       const startNode = workflow.workflow.graph.nodes.find((node) => node.type === 'start')
@@ -1502,8 +1532,8 @@ function StudioPage({ locale }: StudioPageProps) {
       await callStudioStream('run-stream', {
         workflow,
         id: currentId,
-        input: startNode?.data.input ?? '',
-        ...(preview ? { stopAtNodeId: preview.nodeId } : {}),
+        input: inputOverride ?? startNode?.data.input ?? '',
+        ...(preview ? (preview.kind === 'single' ? { onlyNodeId: preview.nodeId } : { stopAtNodeId: preview.nodeId }) : {}),
       }, (event) => {
         if (event.type === 'run-start') {
           setLiveRun({ startedAt: event.at, nodes: [], tokens: {} })
@@ -1551,7 +1581,7 @@ function StudioPage({ locale }: StudioPageProps) {
         }
       }, 600_000, controller.signal)
       if (!final.result) throw new StudioApiError('运行流意外结束（未收到 run-end）', 'STREAM_INCOMPLETE')
-      setStatus(preview ? `${t('status.ranTo')}「${preview.title}」` : t('status.done'))
+      setStatus(preview ? `${t(`status.ran${previewKey}`)}「${preview.title}」` : t('status.done'))
       setLiveRun(null)
     } catch (reason) {
       setError(controller.signal.aborted ? t('run.cancelled') : errorText(reason))
@@ -1582,8 +1612,36 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const handleRunToSelected = useCallback(() => {
     if (!selectedNode || !selectedData || busy !== null) return
-    void executeRun({ nodeId: selectedNode.id, title: selectedData.title || selectedNode.id })
+    void executeRun({ nodeId: selectedNode.id, title: selectedData.title || selectedNode.id, kind: 'to' })
   }, [busy, executeRun, selectedData, selectedNode])
+
+  const handleOpenSingle = useCallback(() => {
+    if (!selectedNode || !selectedData || busy !== null) return
+    const start = nodes.find((node) => (node.data as unknown as StudioNodeData).kind === 'start')
+    const startData = start ? start.data as unknown as StudioNodeData : null
+    setSingleInput(startData?.input ?? '')
+    setSingleOpen(true)
+  }, [busy, nodes, selectedData, selectedNode])
+
+  const closeSingle = useCallback(() => setSingleOpen(false), [])
+
+  const confirmSingleRun = useCallback(() => {
+    if (!selectedNode || !selectedData) return
+    setSingleOpen(false)
+    void executeRun(
+      { nodeId: selectedNode.id, title: selectedData.title || selectedNode.id, kind: 'single' },
+      singleInput,
+    )
+  }, [executeRun, selectedData, selectedNode, singleInput])
+
+  useEffect(() => {
+    if (!singleOpen) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setSingleOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [singleOpen])
 
   const handleCancelRun = useCallback(() => {
     runAbortRef.current?.abort()
@@ -2330,6 +2388,15 @@ function StudioPage({ locale }: StudioPageProps) {
                   >
                     ▶ {t('inspector.runTo')}
                   </button>
+                  <button
+                    className="dify-btn dify-btn-run-to"
+                    type="button"
+                    onClick={handleOpenSingle}
+                    disabled={busy !== null || !hydrated}
+                    title={t('inspector.runSingleHint')}
+                  >
+                    ▶ {t('inspector.runSingle')}
+                  </button>
                   <button className="dify-link-danger" type="button" onClick={deleteSelected}>{t('inspector.delete')}</button>
                 </span>
               </div>
@@ -2906,9 +2973,15 @@ function StudioPage({ locale }: StudioPageProps) {
           ) : runResult ? (
             <>
               <div className="dify-run-output-label">
-                {previewTarget ? `${t('run.previewOutput')} · ${previewTarget.title}` : t('run.output')}
+                {previewTarget
+                  ? `${t(previewTarget.kind === 'single' ? 'run.singleOutput' : 'run.previewOutput')} · ${previewTarget.title}`
+                  : t('run.output')}
               </div>
-              {previewTarget && <div className="dify-preview-note">{t('run.previewHint')}</div>}
+              {previewTarget && (
+                <div className="dify-preview-note">
+                  {t(previewTarget.kind === 'single' ? 'run.singleHint' : 'run.previewHint')}
+                </div>
+              )}
               <div className="dify-run-output">{runResult.output || t('run.empty')}</div>
               <div className="dify-steps">
                 {runResult.steps.map((step, index) => (
@@ -3312,6 +3385,47 @@ function StudioPage({ locale }: StudioPageProps) {
                     <div className="dify-run-empty">{t('kb.selectHint')}</div>
                   )}
                 </section>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {singleOpen && selectedNode && selectedData && (
+        <div className="dify-monitor-backdrop" role="presentation" onClick={closeSingle}>
+          <div
+            className="dify-single"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('single.title')}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="dify-monitor-head">
+              <div className="dify-monitor-titles">
+                <strong>{t('single.title')} · {selectedData.title}</strong>
+                <span>{t('single.desc')}</span>
+              </div>
+              <span className="dify-monitor-head-actions">
+                <button className="dify-btn is-ghost" type="button" onClick={closeSingle}>
+                  {t('single.cancel')}
+                </button>
+              </span>
+            </div>
+            <div className="dify-single-body">
+              <label className="dify-field">
+                <span>{t('single.input')}</span>
+                <textarea
+                  value={singleInput}
+                  onChange={(event) => setSingleInput(event.target.value)}
+                  rows={5}
+                  placeholder="{{input}}"
+                />
+              </label>
+              <p className="dify-inspector-hint">{t('single.note')}</p>
+              <div className="dify-single-actions">
+                <button className="dify-btn is-primary" type="button" onClick={confirmSingleRun} disabled={busy !== null}>
+                  {t('single.run')}
+                </button>
               </div>
             </div>
           </div>

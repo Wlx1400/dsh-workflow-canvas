@@ -18,6 +18,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - **取消运行**：流式运行中工具栏「运行」变为红色「停止」，运行面板也有「停止运行」；点击后断开 `/run-stream`，Host 通过 `AbortSignal` 中止当前节点（LLM/Agent/HTTP/Code 透传，同步节点在边界停止），取消的运行以 `RUN_CANCELLED` 失败记录进入历史；`/run` 不支持取消。详见 [docs/CANCEL.md](docs/CANCEL.md)。
 - **运行历史**：每次运行（含失败）按工作流持久化到 `runs/<appId>.json`，保留最近 20 次；运行面板「历史 (N)」可查看成功/失败列表并回放结果或错误，支持清空（确认）；每条记录含输入、结果/错误、耗时、来源（run/stream）与时间。详见 [docs/RUN-HISTORY.md](docs/RUN-HISTORY.md)。
 - **单节点调试（运行到此节点）**：选中节点后点击 Inspector 的「▶ 运行到此节点」，从「开始」沿真实路径执行到该节点即停止；不执行后续节点、不写入运行历史；运行面板显示「运行到此节点 · 节点名」与当前输出、已执行步骤。详见 [docs/NODE-DEBUG.md](docs/NODE-DEBUG.md)。
+- **仅运行节点**：Inspector 的「▶ 仅运行节点」打开输入弹窗（预填 Start 默认输入，可改写）；只执行当前节点，不跑上游/下游，variables/outputs 为空；不写运行历史；结果面板显示「仅运行节点 · 节点名」与单步输出。详见 [docs/SINGLE-NODE.md](docs/SINGLE-NODE.md)。
 - **画布运行态标记**：运行时节点实时高亮——执行中为蓝色描边 + 旋转指示，完成为绿色描边 + ✓，失败为红色描边 + `!`；未执行的节点保持不变；与运行面板/流式事件同步，新运行、切换工作流、查看历史或清空结果时重置。
 - **Agent 模型覆盖 UI**：Agent 节点 Inspector 新增 provider/model 分组下拉（留空跟随 DSH 默认模型）、推理强度输入与生效模型提示；Host 已支持 `provider/model/reasoningEffort` 覆盖。
 - Host 引擎从线性顺序升级为「确定性路径遍历」：if-else true/false 分支、变量赋值、未选分支跳过、环/不可达校验。
@@ -33,6 +34,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - 真实 GUI 验证：预览运行期间「开始」节点显示绿色 ✓ 与绿色描边、「LLM」显示蓝色运行态描边；完成后「开始」「LLM」均显示绿色 ✓，未执行的「结束」不标记；截图 `docs/screenshot-node-status.jpg`。
 - 真实 GUI 验证：临时约 1500 字 prompt 的 `开始 → LLM → 结束` 运行约 15.3 s 后点击「停止运行」→ 工具栏恢复「运行」、错误 banner「运行已取消」、「开始」绿色 ✓、「LLM」红色 `!`、「结束」无标记、「历史 (1)」出现；`runs/default.json` 记录 `status=error, source=stream, ms=15346, error.code=RUN_CANCELLED, 无 result`，证明 Host 侧已中止；随后恢复默认工作流并移除测试历史。
 - 真实 GUI 验证：临时 `开始 → 回答`（无 End）工作流，面板显示「回答」节点、画布渲染 `ANSWER`、Inspector 可编辑「回答内容」；运行输出 `答复：hello answer`，步骤「开始 / 回答」，两节点绿色 ✓，「历史 (1)」；随后恢复默认工作流。
+- 真实 GUI 验证：默认工作流选中 LLM →「仅运行节点」→ 输入改写为「请只回答：SINGLE-NODE-OK。不要解释。」→ 输出 `SINGLE-NODE-OK`；步骤仅「LLM」1 步（688 ms，56 in / 47 out tokens）；画布仅 LLM 绿色 ✓；无历史按钮、`runs/` 未创建；截图 `docs/screenshot-single-node.jpg`。
 - 真实 GUI 验证：临时 `开始 → Agent → 结束` 中 Agent Inspector 显示模型下拉（默认「DSH 默认模型（跟随设置）」）、推理强度输入与生效模型；展开下拉列出 22 个模型项；未实际以非默认模型运行 Agent（Host 路由测试覆盖）。
 - 测试：Host 冒烟覆盖模板/分支/变量/缺失变量/无效图/旧版迁移/BOM 容忍；tsc、构建、client smoke 通过。
 
@@ -83,6 +85,8 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ![Dify Studio 知识库文件读取](docs/screenshot-knowledge-file.jpg)
 
 ![Dify Studio 工作流发布为 DSH 工具](docs/screenshot-publish-tool.jpg)
+
+![Dify Studio 仅运行节点](docs/screenshot-single-node.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

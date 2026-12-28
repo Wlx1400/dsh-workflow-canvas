@@ -8,6 +8,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 
 - 数据模型升级到 **v0.2.0**（兼容 P0 v0.1.0）：新增 `template-transform`、`if-else`、`variable-assigner` 节点，AND/OR 条件与 12 种比较运算符，`{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}` 变量引用。
 - 新增 **Code**（Python / JavaScript，`main(inputs)`；DSH 只读沙箱 + 子进程，fail closed）与 **HTTP**（SSRF 防护、禁止私网/回环、不跟随重定向）节点。
+- **LLM 模型覆盖与变量辅助**：Inspector 可选 provider/model、温度、推理强度；LLM/模板/条件/变量赋值/HTTP 节点提供「可用变量」面板，点击复制引用。
 - **多工作流**：应用下拉切换、新建、删除、可编辑名称；数据存 `index.json` + `workflows/<id>.json`，旧 `workflow.json` 自动迁移；`exports/` 保存导出的 Dify DSL。
 - **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 8 类节点双向映射（详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/dify-studio/exports/*.dify.yml`。
 - Host 引擎从线性顺序升级为「确定性路径遍历」：if-else true/false 分支、变量赋值、未选分支跳过、环/不可达校验。

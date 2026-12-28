@@ -128,6 +128,20 @@ assert.equal(res.status, 200)
 assert.equal(lastStreamOptions.messages[0].content[0].text, 'Echo: abc')
 assert.equal(lastStreamOptions.system, 'be brief')
 
+// 3a. per-node LLM overrides (provider/model/reasoningEffort/temperature) reach the DSH LLM request.
+const overrideWorkflow = JSON.parse(JSON.stringify(edited))
+const overrideLlm = overrideWorkflow.workflow.graph.nodes.find((node) => node.type === 'llm')
+overrideLlm.data.provider = 'other-provider'
+overrideLlm.data.model = 'other-model'
+overrideLlm.data.reasoningEffort = 'max'
+overrideLlm.data.temperature = 0.3
+res = await call('run', { workflow: overrideWorkflow, input: 'ov' })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+assert.equal(lastStreamOptions.provider, 'other-provider')
+assert.equal(lastStreamOptions.model, 'other-model')
+assert.equal(lastStreamOptions.reasoningEffort, 'max')
+assert.equal(lastStreamOptions.temperature, 0.3)
+
 // 3b. multi-workflow: create, active switch, explicit load, delete and error codes.
 res = await call('create', { name: 'Second' })
 assert.equal(res.status, 200, JSON.stringify(res.payload))

@@ -9,7 +9,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 - **画布**：拖拽添加节点、连线；节点属性面板；保存/加载；运行并查看输出、步骤与变量。
 - **节点**：
   - `开始`：用户输入；
-  - `LLM`：System Prompt、Prompt 模板、默认使用 DSH 默认模型（Host 支持节点级 provider/model/reasoningEffort/temperature 覆盖，UI 暂只读显示默认模型）；
+  - `LLM`：System Prompt、Prompt 模板、模型覆盖下拉（留空跟随 DSH 默认模型）、温度、推理强度；显示生效模型；
   - `模板`（template-transform）：用模板拼装文本与变量；
   - `条件分支`（if-else）：AND/OR 条件（12 种比较运算符），true / false 两个出口；
   - `变量赋值`（variable-assigner）：写入工作流变量，供下游引用；
@@ -21,6 +21,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
   - `{{#nodes.<节点ID>.text#}}`：引用某节点输出（`{{#<节点ID>.text#}}` 为简写）；
   - `{{#vars.<变量名>#}}`：引用变量赋值节点写入的变量。
   - 节点属性面板会显示当前节点的 ID；未解析的 `{{#...#}}` 会报错（`VARIABLE_NOT_FOUND`）。
+  - LLM / 模板 / 条件分支 / 变量赋值 / HTTP 节点的 Inspector 底部有「可用变量」折叠面板；点击条目复制引用。
 - **分支**：条件成立走绿色 `true` 边，不成立走红色 `false` 边；未选中的分支不执行。
 - **持久化**：`$DSH_HOME/dify-studio/workflow.json`（原子写；兼容 P0 v0.1.0 工作流并迁移为 v0.2.0；容忍 UTF-8 BOM；损坏文件隔离回退）。
 - **运行**：使用 DSH 默认模型（LLM 节点）；`{{#nodes.<id>.text#}}` 与 `{{#vars.<name>#}}` 可用于 LLM 提示词；步骤明细显示分支、耗时、模型与 token 用量（如有）。
@@ -49,7 +50,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 
 - 仅支持上述 8 种节点；Tool、Agent、知识库、Human-Input、Trigger 等尚未实现；
 - 尚无撤销重做/流式输出/运行历史/单节点调试；
-- 只使用 DSH 默认模型；节点级模型覆盖仅 Host 支持，UI 尚未暴露；
+- 模型下拉选项来自 DSH 当前模型目录；推理强度为自由文本（off/low/high/max 以实际适配器为准）；节点级覆盖不校验目录成员资格；
 - Code 节点运行在 DSH 只读文件沙箱中（不能写文件；不阻断网络）；HTTP 节点不跟随重定向；SSRF 仍存在 DNS rebinding 残余风险；
 - 条件分支为单层 if/else（多条件 AND/OR），不是 Dify 的多 case + else 表单；
 - Dify DSL 仅支持 8 类节点的子集映射，存在有损项（多 case、LLM 模型、Dify Code 契约、HTTP 重定向/私网限制等），详见 DIFY-DSL.md；

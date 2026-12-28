@@ -154,6 +154,16 @@ const zh = {
   'inspector.body': '请求体',
   'inspector.timeout': '超时（毫秒）',
   'inspector.httpHint': 'URL / Header / Body 支持变量；不跟随重定向；禁止访问本机与内网地址。',
+  'inspector.modelDefaultOption': 'DSH 默认模型（跟随设置）',
+  'inspector.modelOverrideHint': '留空则使用 DSH 当前默认模型；可选择节点级模型覆盖，并设置温度与推理强度。',
+  'inspector.temperature': '温度（可选，0–2）',
+  'inspector.reasoningEffort': '推理强度（可选）',
+  'inspector.vars': '可用变量',
+  'inspector.varInput': '上游输出',
+  'inspector.varPrefix': '变量',
+  'inspector.copied': '已复制：',
+  'inspector.copyFailed': '复制失败（剪贴板不可用）',
+  'inspector.copyVar': '点击复制引用',
 }
 
 const en: Record<keyof typeof zh, string> = {
@@ -272,6 +282,16 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.body': 'Request body',
   'inspector.timeout': 'Timeout (ms)',
   'inspector.httpHint': 'Variables work in URL, headers and body; redirects are not followed; private and loopback addresses are blocked.',
+  'inspector.modelDefaultOption': 'DSH default model (follow settings)',
+  'inspector.modelOverrideHint': 'Leave empty to use the current DSH default. You can override provider/model per node and set temperature and reasoning effort.',
+  'inspector.temperature': 'Temperature (optional, 0–2)',
+  'inspector.reasoningEffort': 'Reasoning effort (optional)',
+  'inspector.vars': 'Available variables',
+  'inspector.varInput': 'upstream output',
+  'inspector.varPrefix': 'variable',
+  'inspector.copied': 'Copied: ',
+  'inspector.copyFailed': 'Copy failed (clipboard unavailable)',
+  'inspector.copyVar': 'Click to copy reference',
 }
 
 interface ModelSelection {
@@ -566,6 +586,7 @@ function StudioPage({ locale }: StudioPageProps) {
   const [dirty, setDirty] = useState(false)
   const [savedAt, setSavedAt] = useState<string | null>(null)
   const [model, setModel] = useState<ModelSelection | null>(null)
+  const [modelOptions, setModelOptions] = useState<ModelOption[]>([])
   const [warning, setWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [runResult, setRunResult] = useState<StudioRunResult | null>(null)
@@ -617,6 +638,7 @@ function StudioPage({ locale }: StudioPageProps) {
         setCurrentId(payload.activeId ?? payload.appId ?? payloadApps[0]?.id ?? 'default')
         setSavedAt(payload.savedAt)
         setModel(payload.model)
+        setModelOptions(payload.models ?? [])
         setWarning(payload.warning ?? null)
         setDirty(false)
         setHydrated(true)
@@ -628,6 +650,7 @@ function StudioPage({ locale }: StudioPageProps) {
         applyWorkflow(defaultWorkflow())
         setApps([{ id: 'default', name: t('toolbar.untitled'), createdAt: null, updatedAt: null }])
         setCurrentId('default')
+        setModelOptions([])
         setHydrated(true)
         setError(reason instanceof Error ? reason.message : String(reason))
         setStatus('')
@@ -698,6 +721,38 @@ function StudioPage({ locale }: StudioPageProps) {
     [nodes, selectedId],
   )
   const selectedData = selectedNode ? (selectedNode.data as unknown as StudioNodeData) : null
+
+  const copyVariable = useCallback(async (ref: string) => {
+    try {
+      await navigator.clipboard.writeText(ref)
+      setStatus(`${t('inspector.copied')}${ref}`)
+    } catch {
+      setError(t('inspector.copyFailed'))
+    }
+  }, [t])
+
+  const variableRefs = useMemo(() => {
+    if (!selectedData) return []
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http']
+    if (!templateKinds.includes(selectedData.kind)) return []
+    const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
+    for (const item of nodes) {
+      if (item.id === selectedId) continue
+      const data = item.data as unknown as StudioNodeData
+      if (data.kind === 'end') continue
+      const title = data.title || String(item.id)
+      refs.push({ ref: `{{#nodes.${item.id}.text#}}`, label: `${title} · text` })
+      if (data.kind === 'start') refs.push({ ref: `{{#nodes.${item.id}.input#}}`, label: `${title} · input` })
+      if (data.kind === 'if-else') refs.push({ ref: `{{#nodes.${item.id}.result#}}`, label: `${title} · result` })
+      if (data.kind === 'http') refs.push({ ref: `{{#nodes.${item.id}.status#}}`, label: `${title} · status` })
+      if (data.kind === 'variable-assigner') {
+        for (const assignment of data.assignments ?? []) {
+          refs.push({ ref: `{{#vars.${assignment.name}#}}`, label: `${t('inspector.varPrefix')} ${assignment.name}` })
+        }
+      }
+    }
+    return refs
+  }, [nodes, selectedData, selectedId, t])
 
   const updateSelectedData = useCallback((patch: Partial<StudioNodeData>) => {
     if (selectedId === null) return
@@ -804,6 +859,7 @@ function StudioPage({ locale }: StudioPageProps) {
       if (payload.activeId ?? payload.appId) setCurrentId(payload.activeId ?? payload.appId ?? 'default')
       setSavedAt(payload.savedAt)
       setModel(payload.model)
+      setModelOptions(payload.models ?? [])
       setWarning(payload.warning ?? null)
       setDirty(false)
       setStatus('')
@@ -852,6 +908,7 @@ function StudioPage({ locale }: StudioPageProps) {
       setCurrentId(payload.activeId ?? nextId)
       setSavedAt(payload.savedAt)
       setModel(payload.model)
+      setModelOptions(payload.models ?? [])
       setWarning(payload.warning ?? null)
       setDirty(false)
       setStatus('')
@@ -1185,6 +1242,73 @@ function StudioPage({ locale }: StudioPageProps) {
                     />
                     <small>{t('inspector.promptHint')}</small>
                   </label>
+                  {(() => {
+                    const currentKey = selectedData.provider && selectedData.model
+                      ? `${selectedData.provider}\u0000${selectedData.model}`
+                      : ''
+                    const groups = new Map<string, ModelOption[]>()
+                    for (const option of modelOptions) {
+                      const list = groups.get(option.provider) ?? []
+                      list.push(option)
+                      groups.set(option.provider, list)
+                    }
+                    const hasCurrent = modelOptions.some((option) => option.provider === selectedData.provider && option.model === selectedData.model)
+                    return (
+                      <label className="dify-field">
+                        <span>{t('inspector.model')}</span>
+                        <select
+                          value={currentKey}
+                          onChange={(event) => {
+                            const value = event.target.value
+                            if (value === '') {
+                              updateSelectedData({ provider: undefined, model: undefined })
+                              return
+                            }
+                            const [provider, ...rest] = value.split('\u0000')
+                            updateSelectedData({ provider, model: rest.join('\u0000') })
+                          }}
+                        >
+                          <option value="">{t('inspector.modelDefaultOption')}</option>
+                          {selectedData.provider && selectedData.model && !hasCurrent && (
+                            <option value={currentKey}>{selectedData.provider} / {selectedData.model}</option>
+                          )}
+                          {Array.from(groups.entries()).map(([provider, options]) => (
+                            <optgroup key={provider} label={provider}>
+                              {options.map((option) => (
+                                <option key={`${option.provider}\u0000${option.model}`} value={`${option.provider}\u0000${option.model}`}>
+                                  {option.name && option.name !== option.model ? `${option.name} (${option.model})` : option.model}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ))}
+                        </select>
+                        <small>{t('inspector.modelOverrideHint')}</small>
+                      </label>
+                    )
+                  })()}
+                  <label className="dify-field">
+                    <span>{t('inspector.temperature')}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={2}
+                      step={0.1}
+                      value={selectedData.temperature ?? ''}
+                      onChange={(event) => updateSelectedData({
+                        temperature: event.target.value === '' ? undefined : Number(event.target.value),
+                      })}
+                      placeholder="—"
+                    />
+                  </label>
+                  <label className="dify-field">
+                    <span>{t('inspector.reasoningEffort')}</span>
+                    <input
+                      value={selectedData.reasoningEffort ?? ''}
+                      onChange={(event) => updateSelectedData({ reasoningEffort: event.target.value === '' ? undefined : event.target.value })}
+                      placeholder="off / low / high / max"
+                      spellCheck={false}
+                    />
+                  </label>
                   <div className="dify-model-note">
                     <span>{t('inspector.model')}</span>
                     <strong>
@@ -1432,6 +1556,25 @@ function StudioPage({ locale }: StudioPageProps) {
                   </label>
                   <p className="dify-inspector-hint">{t('inspector.httpHint')}</p>
                 </>
+              )}
+              {variableRefs.length > 0 && (
+                <details className="dify-vars">
+                  <summary>{t('inspector.vars')} ({variableRefs.length})</summary>
+                  <div className="dify-vars-list">
+                    {variableRefs.map((item, index) => (
+                      <button
+                        key={`${item.ref}-${index}`}
+                        className="dify-var-item"
+                        type="button"
+                        onClick={() => copyVariable(item.ref)}
+                        title={t('inspector.copyVar')}
+                      >
+                        <code>{item.ref}</code>
+                        <span>{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </details>
               )}
               {selectedData.kind === 'end' && <p className="dify-inspector-hint">{t('inspector.endHint')}</p>}
             </>

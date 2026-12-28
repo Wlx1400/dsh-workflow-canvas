@@ -112,6 +112,13 @@
   - 用文件选择器导入 `docs/examples/sample.dify.yml`：应用名变为 `UI Import Test`，画布变为 Start → Template → End（Start 默认值 `hello from dify`，模板 `Imported: {{input}}`），状态「未保存」、底部「已导入 Dify DSL（尚未保存）」；点击运行输出 `Imported: hello from dify`。随后通过「重新加载」确认放弃未保存导入，界面恢复 default 已保存工作流，数据未被覆盖。
 - 测试：`tests/host-smoke.mjs` 新增 import/export API 往返（含导入后运行、导出文件落盘断言）；`tests/dify-dsl-smoke.mjs` 通过；`tsc`、构建、client smoke 通过。
 
+### 1.9 LLM 模型覆盖 UI 与变量引用辅助（2026-12-29 追加）
+
+- LLM 节点 Inspector 新增：模型覆盖下拉（按 provider 分组；留空 = 跟随 DSH 默认模型）、温度（0–2）、推理强度（off/low/high/max 文本）、生效模型提示。Host 的节点级 `provider/model/reasoningEffort/temperature` 覆盖此前已支持；Host 冒烟新增断言确认四者原样进入 LLM 请求。
+- 变量引用辅助：对 llm / template-transform / if-else / variable-assigner / http 节点显示可折叠「可用变量」面板（`{{input}}`、上游节点 `{{#nodes.<id>.text#}}`、start 的 `.input`、if-else 的 `.result`、http 的 `.status`、变量赋值节点的 `{{#vars.<name>#}}`；结束节点被排除）；点击条目复制引用（`navigator.clipboard`），底部状态显示「已复制：…」。
+- 真实 GUI 验证：选中 LLM 节点可见模型覆盖下拉/默认模型提示/温度/推理强度；滚动到 Inspector 底部可见「可用变量」并展开，点击条目后底部显示 `已复制：{{#nodes.end_1.text#}}`（该条目随后已从列表排除，避免引用结束节点）。
+- 未手工验证：通过下拉实际切换模型后运行（Host 冒烟覆盖请求参数；UI 下拉选项来自 `bootstrap.models`）；浅色主题下新增控件外观。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -119,8 +126,7 @@
 ## 3. 尚未完成（下一批）
 
 - P1 后续节点：`answer`、`tool`、`question-classifier` / `parameter-extractor`；
-- LLM 节点 UI 级 provider/model/reasoningEffort/temperature 覆盖（Host 已支持，UI 暂只读默认模型）；
-- 变量选择器（当前为文本提示 + 节点 ID 展示）、单节点调试、边缘校验 UI；
+- 变量选择器目前为「可用变量面板 + 点击复制」，尚未做成自动插入当前输入框的光标位置；单节点调试、边缘校验 UI 待做；
 - 撤销重做、流式输出、运行历史（多工作流与命名已具备；切换/删除/新建已实测）；
 - Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
 - 视觉回归：浅色主题、窄窗口、拖拽新增节点/连线的自动 UI 测试（本轮真实 GUI 验证为手工点击 + 临时工作流文件）。

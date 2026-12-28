@@ -178,6 +178,11 @@ const zh = {
   'kb.nameRequired': '请输入知识库名称',
   'kb.textRequired': '请输入文档内容',
   'kb.queryRequired': '请输入查询内容',
+  'kb.pickFile': '读取文本文件',
+  'kb.pickFileHint': '支持 .txt / .md / .json / .csv / .log（≤300,000 字符）',
+  'kb.fileEmpty': '文件内容为空',
+  'kb.fileTooLarge': '文件超过 300,000 字符上限',
+  'kb.fileReadFailed': '读取文件失败',
   'run.step': '节点',
   'run.output': '最终输出',
   'run.live': '实时输出',
@@ -422,6 +427,11 @@ const en: Record<keyof typeof zh, string> = {
   'kb.nameRequired': 'Enter a knowledge base name.',
   'kb.textRequired': 'Enter document text.',
   'kb.queryRequired': 'Enter a query.',
+  'kb.pickFile': 'Read text file',
+  'kb.pickFileHint': 'Supports .txt / .md / .json / .csv / .log (up to 300,000 chars)',
+  'kb.fileEmpty': 'The file is empty.',
+  'kb.fileTooLarge': 'The file exceeds the 300,000 character limit.',
+  'kb.fileReadFailed': 'Failed to read the file.',
   'run.step': 'Node',
   'run.output': 'Final output',
   'run.live': 'Streaming',
@@ -1081,6 +1091,7 @@ function StudioPage({ locale }: StudioPageProps) {
   const [kbResult, setKbResult] = useState<KnowledgeQueryResult | null>(null)
   const [kbOptions, setKbOptions] = useState<KnowledgeBaseSummary[]>([])
   const kbResultRef = useRef<HTMLDivElement | null>(null)
+  const kbFileInputRef = useRef<HTMLInputElement | null>(null)
   const [status, setStatus] = useState('')
   const { fitView, screenToFlowPosition } = useReactFlow()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -1749,6 +1760,28 @@ function StudioPage({ locale }: StudioPageProps) {
       setKbBusy(null)
     }
   }, [errorText, kbBusy, kbDetail, kbDocText, kbDocTitle, loadKbList, t])
+
+  const handleKbFileChange = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setKbError(null)
+    try {
+      const text = await file.text()
+      if (text.trim() === '') {
+        setKbError(t('kb.fileEmpty'))
+        return
+      }
+      if (text.length > 300_000) {
+        setKbError(t('kb.fileTooLarge'))
+        return
+      }
+      setKbDocTitle((current) => current.trim() !== '' ? current : file.name.replace(/\.[^.]+$/, '').slice(0, 120))
+      setKbDocText(text)
+    } catch {
+      setKbError(t('kb.fileReadFailed'))
+    }
+  }, [t])
 
   const handleKbDocDelete = useCallback(async (docId: string) => {
     if (!kbDetail || kbBusy) return
@@ -3182,6 +3215,24 @@ function StudioPage({ locale }: StudioPageProps) {
 
                       <div className="dify-kb-section-title">{t('kb.addDoc')}</div>
                       <div className="dify-kb-form">
+                        <div className="dify-kb-form-tools">
+                          <input
+                            ref={kbFileInputRef}
+                            type="file"
+                            accept=".txt,.md,.markdown,.json,.csv,.log"
+                            style={{ display: 'none' }}
+                            onChange={(event) => { void handleKbFileChange(event) }}
+                          />
+                          <button
+                            className="dify-btn"
+                            type="button"
+                            onClick={() => kbFileInputRef.current?.click()}
+                            disabled={kbBusy !== null}
+                          >
+                            {t('kb.pickFile')}
+                          </button>
+                          <span>{t('kb.pickFileHint')}</span>
+                        </div>
                         <input
                           value={kbDocTitle}
                           onChange={(event) => setKbDocTitle(event.target.value)}

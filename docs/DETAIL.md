@@ -33,7 +33,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 - **运行历史**：每次运行（成功/失败、`/run` 或 `/run-stream`）按工作流记录到 `runs/<appId>.json`，保留最近 20 次；运行面板「历史 (N)」展示成功/失败、开始时间、耗时、流式标记与结果预览，点击可回放完整输出/步骤或错误信息；支持确认后清空。详见 [RUN-HISTORY.md](./RUN-HISTORY.md)。
 - **单节点调试（运行到此节点）**：选中节点后点击 Inspector 的「▶ 运行到此节点」；从「开始」沿真实路径执行到目标节点即停止，不执行后续节点、不写入运行历史；运行面板显示「运行到此节点 · 节点名」与提示，并只列出已执行到的步骤。实现为「从开始运行到目标节点」，不是孤立执行单个节点。详见 [NODE-DEBUG.md](./NODE-DEBUG.md)。
 - **运行监控（P2 基础版）**：工具栏「监控」打开只读聚合面板，展示总运行次数/成功率/平均耗时/Token 总量（输入/输出）、按工作流的运行数/成功率/平均耗时/Token/最近运行，以及跨工作流最近运行（状态、应用、时间、耗时、输出/错误预览）；支持刷新、`Esc`/遮罩关闭。数据来自保留的运行历史，面板不写任何数据。详见 [MONITOR.md](./MONITOR.md)。
-- **本地知识库（P2 基础版）**：工具栏「知识库」管理本地知识库——创建/删除知识库、添加/删除纯文本文档（约 450 字分块、80 字重叠）、检索测试（BM25 词法检索、Top K 1–10，展示命中块、chunk 序号、得分与耗时）；数据存 `knowledge/`，与工作流/运行数据隔离。v1 为纯词法检索（无 embedding/向量）；工作流「知识检索」节点已接入。详见 [KNOWLEDGE.md](./KNOWLEDGE.md)、[KNOWLEDGE-NODE.md](./KNOWLEDGE-NODE.md)。
+- **本地知识库（P2 基础版）**：工具栏「知识库」管理本地知识库——创建/删除知识库、添加/删除文档（粘贴或读取 `.txt/.md/.json/.csv/.log` 文本文件，≤300k 字符；约 450 字分块、80 字重叠）、检索测试（BM25 词法检索、Top K 1–10，展示命中块、chunk 序号、得分与耗时）；数据存 `knowledge/`，与工作流/运行数据隔离。v1 为纯词法检索（无 embedding/向量）；工作流「知识检索」节点已接入。详见 [KNOWLEDGE.md](./KNOWLEDGE.md)、[KNOWLEDGE-NODE.md](./KNOWLEDGE-NODE.md)。
 - **多工作流**：顶部应用下拉切换、可编辑名称、新建、删除（确认后）；
   存储为 `$DSH_HOME/dify-studio/index.json`（activeId + apps）与 `workflows/<id>.json`；旧的单文件 `workflow.json` 首次打开时自动迁移为 `workflows/default.json`（旧文件保留备份）。
 - **Dify DSL 导入/导出**：顶部「导入 DSL」选择 `.yml/.yaml/.json`（YAML 解析后经 Host 适配为当前画布，未保存状态）；「导出 DSL」由 Host 生成 Dify 0.7.0 子集 YAML 并写入 `$DSH_HOME/dify-studio/exports/<name>-<timestamp>.dify.yml`，底部状态显示路径；有损项在顶部 banner 提示。支持范围与限制见 [DIFY-DSL.md](./DIFY-DSL.md)。
@@ -68,7 +68,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 - 单节点调试目前为「从开始运行到目标节点」，不支持跳过上游只运行单个节点或手动覆盖中间输入；目标位于未选中的 if-else 分支时会报 `PREVIEW_TARGET_NOT_REACHED`；预览不写运行历史；撤销历史仅在当前页面内存中（不跨重载/切换工作流），且撤销回已保存状态后仍显示「未保存」；
 - 运行历史只保留最近 20 条；超长字段会被截断（input 4000 / 输出与步骤文本 32000 / 错误 2000 字符）；无单条删除/搜索/跨工作流查询，清空需确认；历史记录 best-effort，磁盘故障时可能缺失；
 - 运行监控仅统计保留历史（每工作流最近 20 条），无时间序列/趋势、无跨时间持久聚合；`apps` 行使用当前应用名，`recent` 行使用运行当时的 `appName`；无鉴权（本机同源信任边界）；
-- 知识库 v1：仅纯文本粘贴/API 传 text（无文件上传解析）、BM25 词法检索（无 embedding/向量、无 rerank、无增量索引）；中文依赖字符 bigram，单字查询无法命中 bigram 索引；每次查询读盘建索引，适合小规模（每库几篇文档/几百块）；无权限隔离；Dify DSL 的知识检索映射为占位（dataset_ids 需重绑、自定义查询模板不保留）；
+- 知识库 v1：支持粘贴/API 传 text 与客户端读取纯文本文件（txt/md/json/csv/log，≤300k 字符），无 PDF/DOCX/二进制解析；BM25 词法检索（无 embedding/向量、无 rerank、无增量索引）；中文依赖字符 bigram，单字查询无法命中 bigram 索引；每次查询读盘建索引，适合小规模（每库几篇文档/几百块）；无权限隔离；Dify DSL 的知识检索映射为占位（dataset_ids 需重绑、自定义查询模板不保留）；
 - 流式输出仅 LLM 节点逐 token；Agent/HTTP/Code 等节点只显示节点开始/结束进度；取消仅对 `/run-stream` 生效，`/run` 不可取消；同步节点（模板/条件/变量赋值）只在节点边界响应取消；Agent 取消走官方 cancel 语义；
 - 模型下拉选项来自 DSH 当前模型目录；推理强度为自由文本（off/low/high/max 以实际适配器为准）；节点级覆盖不校验目录成员资格；
 - Code 节点运行在 DSH 只读文件沙箱中（不能写文件；不阻断网络）；HTTP 节点不跟随重定向；SSRF 仍存在 DNS rebinding 残余风险；

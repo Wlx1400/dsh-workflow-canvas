@@ -65,10 +65,11 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ## P2 进展（2026-12-29）
 
 - **运行监控**：工具栏「监控」打开只读聚合面板——总运行次数、成功率、平均耗时、Token 总量（输入/输出）；按工作流统计（运行数、成功率、平均耗时、Token、最近运行）；跨工作流最近运行（状态、应用、时间、耗时、输出/错误预览）。数据来自保留的运行历史（每工作流最近 20 次）；支持刷新与 `Esc`/遮罩关闭。详见 [docs/MONITOR.md](docs/MONITOR.md)。
-- **本地知识库（基础版）**：工具栏「知识库」管理本地知识库——创建/删除知识库、添加/删除纯文本文档（约 450 字分块、80 字重叠）、检索测试（BM25 词法检索，Top K 1–10，展示命中块、chunk 序号与得分）；数据存 `knowledge/index.json` 与 `knowledge/<kbId>.json`，与工作流/运行数据隔离。v1 为纯词法检索（无 embedding/向量）。详见 [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md)。
+- **本地知识库（基础版）**：工具栏「知识库」管理本地知识库——创建/删除知识库、添加/删除文档（粘贴或读取 `.txt/.md/.json/.csv/.log` 文本文件，≤300k 字符；约 450 字分块、80 字重叠）、检索测试（BM25 词法检索，Top K 1–10，展示命中块、chunk 序号与得分）；数据存 `knowledge/index.json` 与 `knowledge/<kbId>.json`，与工作流/运行数据隔离。v1 为纯词法检索（无 embedding/向量），无 PDF/DOCX 解析。详见 [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md)。
 - **知识检索节点（knowledge-retrieval）**：节点面板「知识库」分组新增知识检索节点——Inspector 选择本地知识库、查询模板（默认 `{{input}}`）、Top K（1–10）、得分阈值；运行时调用本地 BM25 检索，输出 `[n] 标题 (chunk, score)` + 命中块文本，fields 提供 kbId/kbName/count/totalChunks/topK/tookMs/sources；可接 LLM/Answer/模板下游。Dify DSL 支持有损映射（需在 Dify 侧重绑数据集）。详见 [docs/KNOWLEDGE-NODE.md](docs/KNOWLEDGE-NODE.md)。
 - 真实 GUI 验证：4 条真实历史（1 条 LLM 成功 3022 ms / 464 tokens、2 条 Answer 成功、1 条 Answer 失败）→ 监控面板显示 总运行 4、成功率 75.0%、平均耗时 757 ms、Token 464（53 in / 411 out）；按工作流 1 行；最近运行 4 行按新→旧含失败记录；`Esc` 关闭。之后清理测试历史并恢复默认工作流。
 - 真实 GUI 验证（知识库）：创建「产品手册」→ 添加 450 字文档「工作流引擎说明」（1 块）→ 查询「取消运行时如何标记？运行历史会记录什么？」得到 `#1 工作流引擎说明 chunk 1 · 得分 3.811`（`1 总块数 · Top 3 · 1 ms`）→ 删除知识库并确认；验证中发现并修复「末尾窗口继续重叠产生 81 个尾部块」的分块 bug，补充回归测试。
+- 真实 GUI 验证（知识库文件读取）：创建「文件导入验证」→「读取文本文件」选择 `kb-sample.md`（342 字符）→ 标题自动为 `kb-sample`、正文填入 → 添加文档后 `1 docs · 1 块`、`342 chars · 1 块`；截图 `docs/screenshot-knowledge-file.jpg`。
 - 真实 GUI 验证（知识检索节点）：临时工作流 `开始 → 知识检索 → 回答`（知识库「产品手册」，query `{{input}}`，Top K 3）运行成功：最终输出 `检索结果：[1] 工作流引擎说明 (chunk 1, score 3.811)` + 完整块文本；步骤「开始 0 ms / 知识检索 4 ms / 回答 0 ms」，三节点绿色 ✓，历史 (1)；截图 `docs/screenshot-knowledge-node.jpg`。
 
 ![Dify Studio 运行监控](docs/screenshot-monitor.jpg)
@@ -76,6 +77,8 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ![Dify Studio 本地知识库](docs/screenshot-knowledge.jpg)
 
 ![Dify Studio 知识检索节点](docs/screenshot-knowledge-node.jpg)
+
+![Dify Studio 知识库文件读取](docs/screenshot-knowledge-file.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

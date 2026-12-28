@@ -1618,6 +1618,18 @@
   gap: 6px;
 }
 
+.dify-kb-form-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dify-kb-form-tools > span {
+  color: var(--dify-muted);
+  font-size: 10px;
+}
+
 .dify-kb-form textarea {
   resize: vertical;
   line-height: 1.5;

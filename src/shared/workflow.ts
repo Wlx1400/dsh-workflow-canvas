@@ -11,6 +11,7 @@
 export type StudioNodeKind =
   | 'start'
   | 'end'
+  | 'answer'
   | 'llm'
   | 'template-transform'
   | 'if-else'
@@ -22,6 +23,7 @@ export type StudioNodeKind =
 export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'start',
   'end',
+  'answer',
   'llm',
   'template-transform',
   'if-else',
@@ -76,6 +78,8 @@ export interface StudioNodeData {
   title: string
   /** Start node: default user input when the run request omits one. */
   input?: string
+  /** Answer node: reply template; `{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}`. Defaults to `'{{input}}'`. */
+  answer?: string
   /** LLM node: optional system prompt template. */
   systemPrompt?: string
   /** LLM node: prompt template; `{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}`. */
@@ -180,6 +184,7 @@ export const STUDIO_WORKFLOW_VERSION = '0.2.0'
 const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   start: '开始',
   end: '结束',
+  answer: '回答',
   llm: 'LLM',
   'template-transform': '模板',
   'if-else': '条件分支',
@@ -358,6 +363,10 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
     if (nodeKind === 'start') {
       const input = boundedString(data.input, 20_000)
       if (input !== undefined) nodeData.input = input
+    }
+    if (nodeKind === 'answer') {
+      const answer = boundedString(data.answer, 32_000)
+      nodeData.answer = answer !== undefined && answer.trim() !== '' ? answer : '{{input}}'
     }
     if (nodeKind === 'llm' || nodeKind === 'agent') {
       const systemPrompt = boundedString(data.systemPrompt, 20_000)

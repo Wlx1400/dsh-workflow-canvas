@@ -49,6 +49,15 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
     return { text: exec.input }
   },
 
+  async answer(exec) {
+    // Terminal output node: renders its own reply template (default `{{input}}`)
+    // instead of passing the upstream text through like `end` does.
+    const source = typeof exec.node.data.answer === 'string' && exec.node.data.answer.trim() !== ''
+      ? exec.node.data.answer
+      : '{{input}}'
+    return { text: resolveTemplate(source, templateContext(exec)) }
+  },
+
   async llm(exec) {
     const data = exec.node.data
     const context = templateContext(exec)

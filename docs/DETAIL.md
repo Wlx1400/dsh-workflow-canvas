@@ -17,6 +17,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
   - `HTTP`：GET/POST/PUT/PATCH/DELETE/HEAD；带 SSRF 防护（禁止本机/内网地址），不跟随重定向；
   - `Agent`：通过 DSH 官方 Agent 运行时执行一次真实 Agent（工具循环、权限/审批/沙箱）；可配置任务 Prompt、System Prompt、preset、工作目录、超时与最大步数，以及节点级模型覆盖（provider/model、推理强度；留空跟随 DSH 默认）；返回最终回答以及 sessionId/steps/toolCalls 等字段，会话持久化；
   - `结束`：汇总上游输出。
+  - `回答`（answer）：Chatflow 风格终端节点，用回答模板（默认 `{{input}}`，支持变量）渲染输出；可替代 End，允许多个回答分支；没有出线。
 - **变量写法**（LLM prompt / systemPrompt、模板、条件左右值、变量赋值值）：
   - `{{input}}`：上游输出文本；
   - `{{#nodes.<节点ID>.text#}}`：引用某节点输出（`{{#<节点ID>.text#}}` 为简写）；
@@ -58,7 +59,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 
 ## 当前限制（后续阶段补充）
 
-- 仅支持上述 9 种节点；Tool、知识库、Human-Input、Trigger 等尚未实现；
+- 仅支持上述 10 种节点（含 Answer）；Tool、知识库、Human-Input、Trigger 等尚未实现；
 - 单节点调试目前为「从开始运行到目标节点」，不支持跳过上游只运行单个节点或手动覆盖中间输入；目标位于未选中的 if-else 分支时会报 `PREVIEW_TARGET_NOT_REACHED`；预览不写运行历史；撤销历史仅在当前页面内存中（不跨重载/切换工作流），且撤销回已保存状态后仍显示「未保存」；
 - 运行历史只保留最近 20 条；超长字段会被截断（input 4000 / 输出与步骤文本 32000 / 错误 2000 字符）；无单条删除/搜索/跨工作流查询，清空需确认；历史记录 best-effort，磁盘故障时可能缺失；
 - 流式输出仅 LLM 节点逐 token；Agent/HTTP/Code 等节点只显示节点开始/结束进度；取消仅对 `/run-stream` 生效，`/run` 不可取消；同步节点（模板/条件/变量赋值）只在节点边界响应取消；Agent 取消走官方 cancel 语义；

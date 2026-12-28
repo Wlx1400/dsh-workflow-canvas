@@ -321,6 +321,11 @@
   background: var(--dsw-alias-state-idle-primary, #8b93a7);
 }
 
+.dify-palette-answer .dify-palette-glyph {
+  background: var(--dify-success);
+  font-size: 8px;
+}
+
 .dify-palette-section-title {
   margin-top: 12px;
   font-size: 10px;
@@ -630,6 +635,10 @@
 
 .dify-kind-end {
   background: var(--dsw-alias-state-idle-primary, #8b93a7);
+}
+
+.dify-kind-answer {
+  background: var(--dify-success);
 }
 
 .dify-link-danger {

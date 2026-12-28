@@ -36,8 +36,9 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
 | `if-else` | `if-else` | 新格式 `cases[0]`（`logical_operator`+`conditions`）或旧格式 `conditions`+`logical_operator`；运算符双向映射（见下）；出线句柄 `true`/`false` 或 case_id | 单个 case（`case_id:'true'`）+ 映射回 Dify 运算符 | **多 case 有损**：仅第一个 case → `true` 分支，其余 case 出线按 `false`（可能多条 false 出线，运行时报错并 warning）；右值只能是常量（引用按字面文本保留并 warning）；`in`/`not in`/`all of`/`exists` 等运算符不支持（warning 后按 `equals`） |
 | `template-transform` | `template-transform` | `template` 原样（引用转换）；`variables` 声明丢弃（引用已在模板文本中） | `template` + `variables: []` | 变量声明元数据 |
 | `variable-assigner` | `variable-assigner` | 旧版 `items`：仅 `variable_selector:['sys',name]` 的项 → `{name, value}`；`input_type:'variable'` 时 `value_selector` → `{{#...#}}` 引用；`conversation.*` 等其他目标跳过并 warning；新版 `advanced_settings` 格式不支持（warning，赋值列表为空） | `items`：`variable_selector:['sys',name]`，纯引用 → `input_type:'variable'`+`value_selector`，否则 `input_type:'constant'` | 新版 `advanced_settings.groups` 格式；混合常量与引用的值（按常量文本导出） |
+| `answer` | `answer` | `data.answer` 经 `convertImportText` 转换变量引用（`{{#sys.query#}}` → `{{input}}` 等）；缺失/空 → `{{input}}`；`variables` 声明丢弃（非空 warning） | `answer` 模板 + `variables: []` | Dify 变量声明；Chatflow 运行时行为；多 Answer/无 End 的 Dify 兼容性 |
 | `end` | `end` | 原样（`outputs` 声明丢弃并 warning：DSH 结束节点透传上游文本） | `outputs: []` | Dify end 的输出变量选择器 |
-| 其他（`answer`/`tool`/`agent`/`agent-v2`/知识库/迭代/循环/人工输入/trigger/参数提取器…） | — | **跳过**：删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 不产生 | 整个节点语义 |
+| 其他（`tool`/`agent`/`agent-v2`/知识库/迭代/循环/人工输入/trigger/参数提取器…） | — | **跳过**：删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 不产生 | 整个节点语义 |
 
 `assigner`（variable-assigner 的旧别名）也被接受。
 
@@ -75,17 +76,18 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 - Export 输出：`{version:'0.7.0', kind:'app', app:{name, mode:'workflow'}, workflow:{graph:{nodes,edges}}}`；节点 `type:'custom'`、`data.type` 用 Dify 类型名（`http` → `http-request`）。
 - 句柄：Dify 非 if-else 边的 `source`/`target`/空/省略句柄 → `out`/`in`；if-else 边 `true`/`false` 或第一个 case_id → `true`，其余 → `false`。
 - 节点 id：尽量保留原 id（含 `.`/空格等非法字符或为空时清理为 `[A-Za-z0-9_-]` 并去重，边与文本中的变量引用同步改写，附 warning）。边 id 保留，重复/缺失时重生成。
-- 跳过节点后：删除引用它的边；若 resulting 图缺 start/end 或无支持节点 → 抛 `DifyDslError`（带 code）；缺入线/缺出线/条件分支句柄不全等结构问题写入 `warnings`（不阻断导入，运行时会给出明确错误）。
+- 跳过节点后：删除引用它的边；若 resulting 图缺 start 或没有任何终端（End/Answer）或无支持节点 → 抛 `DifyDslError`（带 code）；缺入线/缺出线/条件分支句柄不全等结构问题写入 `warnings`（不阻断导入，运行时会给出明确错误）。
 
 ## 已知限制
 
-1. **不是 Dify 的通用 DAG 调度器**：DSH 引擎是确定性路径遍历（唯一 start/end、普通节点单出线、if-else 恰好 true/false 各一条）。导入的复杂 Dify 图（多分支合并、迭代、并行）可能结构合法但运行受限。
+1. **不是 Dify 的通用 DAG 调度器**：DSH 引擎是确定性路径遍历（唯一 start、至少一个终端 End/Answer、普通节点单出线、if-else 恰好 true/false 各一条）。导入的复杂 Dify 图（多分支合并、迭代、并行）可能结构合法但运行受限。
 2. LLM 的 Dify 模型配置不导入（DSH 用默认路由）；export 的 provider/model 为占位 `dsh-default`。
 3. 多 case 条件分支有损（见支持矩阵）。
 4. Code 节点契约不同：Dify `main()` 接收 `**kwargs` 展开的变量；DSH `main(inputs)` 接收 `{input, vars, nodes}`。导入的代码若按 Dify 签名写，运行时会失败（需在 DSH 中改写）。
 5. HTTP：DSH 不跟随重定向、禁止私网/内网地址（SSRF 边界）；导入/导出均提醒。timeout 秒/毫秒启发式：≤120 视为秒。
 6. 不处理 Dify 的 `features`、conversation variables、environment variables、jinja2 模板、文件类型变量。
 7. 导入结果不保证可运行（只保证 `normalizeWorkflow` 合法 + start/end 存在）；结构性问题以 warnings 提示。
+8. Answer 节点只映射模板与图结构；Dify Chatflow 的 `variables` 声明、流式回答/人工输入等不迁移；多 Answer、无 End 的工作流在 Dify 侧兼容性未验证。
 
 ## 测试
 
@@ -111,3 +113,10 @@ node tests/dify-dsl-smoke.mjs
 - Studio `agent` → Dify `agent` 节点占位导出：写入 `prompt_template`（system/user）与空的 `agent_strategy_*` / `agent_parameters` / `tools`，并 warning 提示 Dify 侧需重新配置策略与工具。
 - Dify `agent` → Studio `agent` 简化导入：`prompt_template` 的 system/user 合并为 `systemPrompt`/`prompt`（无 user 时 prompt 用 `{{input}}`）；Dify 的 Agent 策略、工具与模型丢弃并 warning；presetId/cwd 不映射（由 DSH 侧配置）。
 - 此前支持矩阵中“其他（含 agent）跳过”的说明以本节为准；`dify-dsl-smoke` 的 8 类节点基础用例仍通过。
+
+## Answer 节点映射（2026-12-29 追加）
+
+- Studio `answer` ↔ Dify `answer`：导出 `{ type:'answer', answer:<模板>, variables:[] }`；导入 `answer` 经变量引用转换后写入 `data.answer`（缺失/空 → `{{input}}`），Dify `variables` 声明丢弃并 warning（非空时）。
+- 导入终端校验改为至少一个 End/Answer；`Start → Answer`（无 End）与多 Answer 分支合法；`DIFY_DSL_NO_END` 错误码保留（消息提及结束/回答）。
+- Dify Chatflow 的运行时行为、变量声明与流式回答不迁移；多 Answer/无 End 图在 Dify 侧的兼容性未验证。详见 [ANSWER-NODE.md](./ANSWER-NODE.md)。
+- `dify-dsl-smoke` 的既有 8 类节点用例保持通过；`answer-smoke.mjs` 新增 Answer 导入/导出/roundtrip 断言。

@@ -15,7 +15,6 @@ interface GraphIndex {
   outgoing: Map<string, StudioEdge[]>
   incoming: Map<string, StudioEdge[]>
   start: StudioNode
-  end: StudioNode
 }
 
 function invalid(message: string): StudioError {
@@ -24,6 +23,15 @@ function invalid(message: string): StudioError {
 
 function cancelled(): StudioError {
   return new StudioError('运行已取消', 'RUN_CANCELLED', 499)
+}
+
+/** Display name of a terminal node kind (End or Answer), used in validation messages. */
+function terminalLabel(node: StudioNode): string {
+  return node.type === 'answer' ? '回答' : '结束'
+}
+
+function isTerminal(node: StudioNode): boolean {
+  return node.type === 'end' || node.type === 'answer'
 }
 
 function edgeHandle(edge: StudioEdge): string {
@@ -39,7 +47,10 @@ function requireOutgoing(index: GraphIndex, node: StudioNode, handle: string): S
 }
 
 /**
- * Validate the P1 deterministic-path graph and return its adjacency index.
+ * Validate the deterministic-path graph and return its adjacency index.
+ * Terminals are `end` and `answer` nodes: the graph needs at least one of
+ * them (multiple terminal branches are allowed), each terminal needs at least
+ * one incoming edge and must not have outgoing edges.
  * The executor follows one active branch (if-else true/false); inactive branches
  * are validated structurally but not executed.
  */
@@ -52,11 +63,10 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
     byId.set(node.id, node)
   }
   const starts = nodes.filter((node) => node.type === 'start')
-  const ends = nodes.filter((node) => node.type === 'end')
+  const terminals = nodes.filter(isTerminal)
   if (starts.length !== 1) throw invalid('工作流必须恰好有一个「开始」节点')
-  if (ends.length !== 1) throw invalid('工作流必须恰好有一个「结束」节点')
+  if (terminals.length === 0) throw invalid('工作流至少需要一个「结束」或「回答」节点')
   const start = starts[0]
-  const end = ends[0]
 
   const outgoing = new Map<string, StudioEdge[]>()
   const incoming = new Map<string, StudioEdge[]>()
@@ -65,7 +75,7 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
     const target = byId.get(edge.target)
     if (!source || !target) throw invalid(`连线引用了不存在的节点：${edge.source} → ${edge.target}`)
     if (edge.source === edge.target) throw invalid('不允许自环连线')
-    if (source.type === 'end') throw invalid('「结束」节点不能有出线')
+    if (isTerminal(source)) throw invalid(`「${terminalLabel(source)}」节点不能有出线`)
     const validTargetHandle = edge.targetHandle === null || edge.targetHandle === undefined || edge.targetHandle === '' || edge.targetHandle === 'in'
     if (!validTargetHandle) throw invalid(`不支持的入线句柄：${String(edge.targetHandle)}`)
     if (source.type === 'if-else') {
@@ -80,20 +90,21 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
     incoming.set(edge.target, [...(incoming.get(edge.target) ?? []), edge])
   }
 
+  const index: GraphIndex = { byId, outgoing, incoming, start }
   for (const node of nodes) {
     const inEdges = incoming.get(node.id) ?? []
     if (node.type === 'start') {
       if (inEdges.length !== 0) throw invalid('「开始」节点不能有入线')
-      requireOutgoing({ byId, outgoing, incoming, start, end }, node, 'out')
-    } else if (node.type === 'end') {
-      if (inEdges.length === 0) throw invalid('「结束」节点至少需要一条入线')
+      requireOutgoing(index, node, 'out')
+    } else if (isTerminal(node)) {
+      if (inEdges.length === 0) throw invalid(`「${terminalLabel(node)}」节点至少需要一条入线`)
     } else if (node.type === 'if-else') {
       if (inEdges.length === 0) throw invalid(`节点「${node.data.title}」缺少入线`)
-      requireOutgoing({ byId, outgoing, incoming, start, end }, node, 'true')
-      requireOutgoing({ byId, outgoing, incoming, start, end }, node, 'false')
+      requireOutgoing(index, node, 'true')
+      requireOutgoing(index, node, 'false')
     } else {
       if (inEdges.length === 0) throw invalid(`节点「${node.data.title}」缺少入线`)
-      requireOutgoing({ byId, outgoing, incoming, start, end }, node, 'out')
+      requireOutgoing(index, node, 'out')
     }
   }
 
@@ -123,11 +134,11 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
   }
   visit(start.id)
 
-  return { byId, outgoing, incoming, start, end }
+  return index
 }
 
 /**
- * Execute the deterministic path from Start to End. Each node's primary text
+ * Execute the deterministic path from Start to a terminal (End or Answer). Each node's primary text
  * output becomes the next node's upstream input; if-else picks true or false.
  * Variables assigned by variable-assigner nodes live for the whole run.
  *
@@ -231,7 +242,7 @@ export async function runWorkflow(
     }
 
     // Preview/debug run: stop right after the target node completes. Checked
-    // before the End handling so targeting the End node itself stops early
+    // before the terminal handling so targeting the terminal node itself stops early
     // (with stoppedAt) instead of finishing the run normally.
     if (stopAtNodeId !== undefined && node.id === stopAtNodeId) {
       const result: StudioRunResult = {
@@ -245,7 +256,7 @@ export async function runWorkflow(
       return result
     }
 
-    if (node.type === 'end') {
+    if (isTerminal(node)) {
       if (stopAtNodeId !== undefined) {
         // The target was never reached (e.g. it sits on an unselected if-else
         // branch): report it instead of emitting a misleading run-end.
@@ -278,5 +289,5 @@ export async function runWorkflow(
     current = nextNode
   }
 
-  throw invalid('工作流未能到达「结束」节点')
+  throw invalid('工作流未能到达终端节点（「结束」或「回答」）')
 }

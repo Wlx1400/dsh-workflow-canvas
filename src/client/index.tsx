@@ -72,9 +72,11 @@ const zh = {
   'palette.llm': 'LLM',
   'palette.agent': 'Agent',
   'palette.end': '结束',
+  'palette.answer': '回答',
   'palette.startDesc': '工作流入口与用户输入',
   'palette.llmDesc': '调用 DSH 模型',
   'palette.endDesc': '输出最终结果',
+  'palette.answerDesc': '终端输出回答文本（Chatflow 风格）',
   'palette.hint': '拖拽节点到画布，拖拽圆点连线。选中节点后在右侧编辑。',
   'inspector.title': '节点属性',
   'inspector.empty': '选择画布上的节点以编辑属性。也可以用 Backspace / Delete 删除选中的节点或连线。',
@@ -87,6 +89,8 @@ const zh = {
   'inspector.modelDefault': 'DSH 默认模型',
   'inspector.modelNone': '未检测到可用模型',
   'inspector.endHint': '「结束」节点会把上游输出作为最终结果。',
+  'inspector.answer': '回答内容',
+  'inspector.answerHint': '支持变量（如 {{input}}、{{#nodes.<id>.text#}}）；「回答」是终端节点，没有出线；可同时存在多个回答分支。',
   'inspector.delete': '删除节点',
   'inspector.runTo': '运行到此节点',
   'inspector.runToHint': '从「开始」沿当前有效路径执行到本节点；不执行后续节点，也不写入运行历史。',
@@ -236,9 +240,11 @@ const en: Record<keyof typeof zh, string> = {
   'palette.llm': 'LLM',
   'palette.agent': 'Agent',
   'palette.end': 'End',
+  'palette.answer': 'Answer',
   'palette.startDesc': 'Workflow entry and user input',
   'palette.llmDesc': 'Call a DSH model',
   'palette.endDesc': 'Emit the final result',
+  'palette.answerDesc': 'Terminal answer output (Chatflow style)',
   'palette.hint': 'Drag nodes onto the canvas and connect handles. Select a node to edit it on the right.',
   'inspector.title': 'Node properties',
   'inspector.empty': 'Select a node to edit its properties. Backspace / Delete removes the selected node or edge.',
@@ -251,6 +257,8 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.modelDefault': 'DSH default model',
   'inspector.modelNone': 'No model available',
   'inspector.endHint': 'The End node emits the upstream output as the final result.',
+  'inspector.answer': 'Answer',
+  'inspector.answerHint': 'Supports variables (for example {{input}}, {{#nodes.<id>.text#}}); Answer is a terminal node with no outgoing edge. Multiple answer branches are allowed.',
   'inspector.delete': 'Delete node',
   'inspector.runTo': 'Run to this node',
   'inspector.runToHint': 'Execute from Start along the active path up to this node; later nodes are skipped and no run-history entry is written.',
@@ -607,6 +615,7 @@ interface NodeLabels {
   start: string
   llm: string
   end: string
+  answer: string
   template: string
   ifElse: string
   assigner: string
@@ -619,6 +628,7 @@ interface NodeLabels {
 const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   start: 'var(--dsw-alias-state-success-primary, #3aa675)',
   end: 'var(--dsw-alias-state-idle-primary, #8b93a7)',
+  answer: 'var(--dsw-alias-state-success-primary, #3aa675)',
   llm: 'var(--dsw-alias-button-info-fill, #4d7cff)',
   'template-transform': 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
   'if-else': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
@@ -631,6 +641,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
 const NODE_TAGS: Record<StudioNodeKind, string> = {
   start: 'START',
   end: 'END',
+  answer: 'ANSWER',
   llm: 'LLM',
   'template-transform': 'TPL',
   'if-else': 'IF',
@@ -686,6 +697,8 @@ function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labe
       cwd: '',
       timeoutMs: 180000,
     }
+  } else if (kind === 'answer') {
+    data = { kind, title: labels.answer, answer: '{{input}}' }
   } else {
     data = { kind, title: labels.end }
   }
@@ -695,6 +708,7 @@ function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labe
 function nodePreview(data: StudioNodeData): string {
   if (data.kind === 'start') return data.input?.trim() || '—'
   if (data.kind === 'end') return '—'
+  if (data.kind === 'answer') return data.answer?.trim() || '{{input}}'
   if (data.kind === 'template-transform') return data.template?.trim() || '{{input}}'
   if (data.kind === 'if-else') {
     const conditions = data.conditions ?? []
@@ -792,7 +806,7 @@ function StudioNodeView({ id, data, selected }: NodeProps) {
           <Handle type="source" position={Position.Right} id="true" className="dify-handle dify-handle-true" />
           <Handle type="source" position={Position.Right} id="false" className="dify-handle dify-handle-false" />
         </>
-      ) : d.kind !== 'end' ? (
+      ) : d.kind !== 'end' && d.kind !== 'answer' ? (
         <Handle type="source" position={Position.Right} id="out" className="dify-handle" />
       ) : null}
     </div>
@@ -803,6 +817,7 @@ const nodeTypes = {
   start: StudioNodeView,
   llm: StudioNodeView,
   end: StudioNodeView,
+  answer: StudioNodeView,
   'template-transform': StudioNodeView,
   'if-else': StudioNodeView,
   'variable-assigner': StudioNodeView,
@@ -990,6 +1005,7 @@ function StudioPage({ locale }: StudioPageProps) {
       start: t('palette.start'),
       llm: t('palette.llm'),
       end: t('palette.end'),
+      answer: t('palette.answer'),
       template: t('palette.template'),
       ifElse: t('palette.ifElse'),
       assigner: t('palette.assigner'),
@@ -1025,13 +1041,13 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'answer']
     if (!templateKinds.includes(selectedData.kind)) return []
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
     for (const item of nodes) {
       if (item.id === selectedId) continue
       const data = item.data as unknown as StudioNodeData
-      if (data.kind === 'end') continue
+      if (data.kind === 'end' || data.kind === 'answer') continue
       const title = data.title || String(item.id)
       refs.push({ ref: `{{#nodes.${item.id}.text#}}`, label: `${title} · text` })
       if (data.kind === 'start') refs.push({ ref: `{{#nodes.${item.id}.input#}}`, label: `${title} · input` })
@@ -1639,6 +1655,7 @@ function StudioPage({ locale }: StudioPageProps) {
       items: [
         { kind: 'start' as const, label: t('palette.start'), desc: t('palette.startDesc'), glyph: '▶' },
         { kind: 'end' as const, label: t('palette.end'), desc: t('palette.endDesc'), glyph: '■' },
+        { kind: 'answer' as const, label: t('palette.answer'), desc: t('palette.answerDesc'), glyph: 'ANS' },
       ],
     },
     {
@@ -2264,6 +2281,18 @@ function StudioPage({ locale }: StudioPageProps) {
                     ))}
                   </div>
                 </details>
+              )}
+              {selectedData.kind === 'answer' && (
+                <label className="dify-field">
+                  <span>{t('inspector.answer')}</span>
+                  <textarea
+                    value={selectedData.answer ?? ''}
+                    onChange={(event) => updateSelectedData({ answer: event.target.value })}
+                    rows={6}
+                    placeholder="{{input}}"
+                  />
+                  <small>{t('inspector.answerHint')}</small>
+                </label>
               )}
               {selectedData.kind === 'end' && <p className="dify-inspector-hint">{t('inspector.endHint')}</p>}
             </>

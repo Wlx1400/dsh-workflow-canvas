@@ -6,14 +6,16 @@
  * this plugin's `StudioWorkflow` (v0.2.0, see ./workflow.ts).
  *
  * Supported Dify node types (P1 subset):
- *   start, end, llm, code, http-request, if-else, template-transform,
+ *   start, end, answer, llm, code, http-request, if-else, template-transform,
  *   variable-assigner (and the legacy alias `assigner`).
  *
- * Every other Dify node type (answer, tool, agent, agent-v2, knowledge-*,
- * iteration, loop, human-input, trigger-*, ...) is skipped: the node is
- * dropped, edges touching it are removed, and a warning plus a `skippedNodes`
- * entry explains why. The import result always passes `normalizeWorkflow`;
- * when the result cannot be a valid workflow (missing graph, no start/end
+ * Every other Dify node type (tool, agent-v2, knowledge-*, iteration, loop,
+ * human-input, trigger-*, ...) is skipped: the node is dropped, edges touching
+ * it are removed, and a warning plus a `skippedNodes` entry explains why.
+ * `answer` nodes map to Studio answer nodes (template converted like other
+ * text fields; Dify's extra `variables` declarations are dropped with a
+ * warning). The import result always passes `normalizeWorkflow`; when the
+ * result cannot be a valid workflow (missing graph, no start/terminal node
  * after skipping, ...) a `DifyDslError` with a stable code is thrown.
  *
  * Lossy mappings are collected in `warnings` instead of failing; see
@@ -72,6 +74,7 @@ export interface DifyExportResult {
 const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   start: 'start',
   end: 'end',
+  answer: 'answer',
   llm: 'llm',
   code: 'code',
   'http-request': 'http',
@@ -86,6 +89,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
 const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   start: 'start',
   end: 'end',
+  answer: 'answer',
   llm: 'llm',
   code: 'code',
   http: 'http-request',
@@ -748,6 +752,14 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         }
         break
       }
+      case 'answer': {
+        nodeData.answer = convertImportText(asString(entry.data.answer) ?? '', ctx) || '{{input}}'
+        const variables = Array.isArray(entry.data.variables) ? entry.data.variables : []
+        if (variables.length > 0) {
+          warnings.push(`回答节点的 ${variables.length} 个变量声明已丢弃（模板中的 {{#...#}} 引用已保留）`)
+        }
+        break
+      }
     }
     studioNodes.push({ id: entry.id, type: entry.kind, position: entry.position, data: nodeData })
   }
@@ -818,7 +830,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
     if ((incoming.get(node.id) ?? 0) === 0) {
       warnings.push(`节点「${node.data.title || node.id}」没有入线（可能因跳过节点导致），运行时会失败`)
     }
-    if (node.type === 'end') continue
+    if (node.type === 'end' || node.type === 'answer') continue
     if ((outgoing.get(node.id) ?? 0) === 0) {
       warnings.push(`节点「${node.data.title || node.id}」没有出线（可能因跳过节点导致），运行时会失败`)
     }
@@ -846,15 +858,15 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
   }
 
   const starts = workflow.workflow.graph.nodes.filter((node) => node.type === 'start')
-  const ends = workflow.workflow.graph.nodes.filter((node) => node.type === 'end')
+  const terminals = workflow.workflow.graph.nodes.filter((node) => node.type === 'end' || node.type === 'answer')
   if (starts.length === 0) {
     throw new DifyDslError('导入后没有「开始」节点：Dify DSL 缺少 start 节点或它被跳过', 'DIFY_DSL_NO_START')
   }
-  if (ends.length === 0) {
-    throw new DifyDslError('导入后没有「结束」节点：Dify DSL 缺少 end 节点或它被跳过', 'DIFY_DSL_NO_END')
+  if (terminals.length === 0) {
+    throw new DifyDslError('导入后没有「结束」或「回答」节点：Dify DSL 缺少 end/answer 节点或它们被跳过', 'DIFY_DSL_NO_END')
   }
   if (starts.length > 1) warnings.push(`导入后有 ${starts.length} 个开始节点；运行时要求恰好一个`)
-  if (ends.length > 1) warnings.push(`导入后有 ${ends.length} 个结束节点；运行时要求恰好一个`)
+  if (terminals.length > 1) warnings.push(`导入后有 ${terminals.length} 个终端节点（结束/回答）；运行时要求至少一个`)
 
   return {
     workflow,
@@ -927,6 +939,18 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
           type: 'custom',
           position: { x: node.position.x, y: node.position.y },
           data: { ...base, outputs: [] },
+        })
+        break
+      }
+      case 'answer': {
+        const answerTemplate = typeof data.answer === 'string' && data.answer.trim() !== ''
+          ? data.answer
+          : '{{input}}'
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: { ...base, answer: convertExportText(answerTemplate), variables: [] },
         })
         break
       }
@@ -1134,6 +1158,6 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       graph: { nodes, edges },
     },
   }
-  warnings.push('导出为 Dify DSL 0.7.0 子集：不支持 answer/tool/知识库/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case')
+  warnings.push('导出为 Dify DSL 0.7.0 子集：answer 已映射；仍不支持 tool/知识库/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case')
   return { dsl, warnings }
 }

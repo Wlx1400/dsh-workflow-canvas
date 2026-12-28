@@ -7,10 +7,11 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ## P1 首批进展（2026-12-28）
 
 - 数据模型升级到 **v0.2.0**（兼容 P0 v0.1.0）：新增 `template-transform`、`if-else`、`variable-assigner` 节点，AND/OR 条件与 12 种比较运算符，`{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}` 变量引用。
+- **Answer（回答）节点**：Chatflow 风格终端输出节点，用自己的回答模板渲染结果（默认 `{{input}}`）；可替代 End、允许多个 Answer 分支；图校验由「恰好一个 End」改为「至少一个终端（End/Answer）」。Dify DSL 已双向映射 `answer` 节点。详见 [docs/ANSWER-NODE.md](docs/ANSWER-NODE.md)。
 - 新增 **Code**（Python / JavaScript，`main(inputs)`；DSH 只读沙箱 + 子进程，fail closed）与 **HTTP**（SSRF 防护、禁止私网/回环、不跟随重定向）节点。
 - **LLM 模型覆盖与变量辅助**：Inspector 可选 provider/model、温度、推理强度；LLM/模板/条件/变量赋值/HTTP 节点提供「可用变量」面板，点击复制引用。
 - **多工作流**：应用下拉切换、新建、删除、可编辑名称；数据存 `index.json` + `workflows/<id>.json`，旧 `workflow.json` 自动迁移；`exports/` 保存导出的 Dify DSL。
-- **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 9 类节点映射（Agent 为占位导出/简化导入；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/dify-studio/exports/*.dify.yml`。
+- **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 10 类节点映射（含 Answer；Agent 为占位导出/简化导入；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/dify-studio/exports/*.dify.yml`。
 - **Agent 节点**：通过 DSH 官方 `agents.create` + `followup` 运行真实 Agent（带工具循环、权限/审批/沙箱），可使用 preset、工作目录（cwd）、超时与步数软上限；会话按 DSH 正常会话持久化。详见 [docs/AGENT-NODE.md](docs/AGENT-NODE.md)。
 - **撤销/重做**：工具栏 ↶ / ↷ 或 `Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl/Cmd+Y`；覆盖节点/连线增删、移动、属性编辑与重命名（350 ms 防抖、最多 50 步，输入框聚焦时保留原生文本撤销）；窄面板下工具栏自动分组换行。
 - **流式运行**：`POST /dify-studio/run-stream`（NDJSON）逐步推送 `node-start / node-token / node-end / run-end`；运行面板实时显示当前节点、节点进度与 LLM 逐 token 文本，完成后切换到最终输出与步骤明细；`/run` 一次性接口保持兼容。详见 [docs/STREAMING.md](docs/STREAMING.md)。
@@ -31,6 +32,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - 真实 GUI 验证：选中 LLM 点击「运行到此节点」→ 仅执行「开始」「LLM」（无「结束」），状态「已运行到节点「LLM」」，无历史按钮；随后完整运行 → 步骤含「结束」且出现「历史 (1)」；`runs/default.json` 只记录完整运行，证明预览不写历史。
 - 真实 GUI 验证：预览运行期间「开始」节点显示绿色 ✓ 与绿色描边、「LLM」显示蓝色运行态描边；完成后「开始」「LLM」均显示绿色 ✓，未执行的「结束」不标记；截图 `docs/screenshot-node-status.jpg`。
 - 真实 GUI 验证：临时约 1500 字 prompt 的 `开始 → LLM → 结束` 运行约 15.3 s 后点击「停止运行」→ 工具栏恢复「运行」、错误 banner「运行已取消」、「开始」绿色 ✓、「LLM」红色 `!`、「结束」无标记、「历史 (1)」出现；`runs/default.json` 记录 `status=error, source=stream, ms=15346, error.code=RUN_CANCELLED, 无 result`，证明 Host 侧已中止；随后恢复默认工作流并移除测试历史。
+- 真实 GUI 验证：临时 `开始 → 回答`（无 End）工作流，面板显示「回答」节点、画布渲染 `ANSWER`、Inspector 可编辑「回答内容」；运行输出 `答复：hello answer`，步骤「开始 / 回答」，两节点绿色 ✓，「历史 (1)」；随后恢复默认工作流。
 - 真实 GUI 验证：临时 `开始 → Agent → 结束` 中 Agent Inspector 显示模型下拉（默认「DSH 默认模型（跟随设置）」）、推理强度输入与生效模型；展开下拉列出 22 个模型项；未实际以非默认模型运行 Agent（Host 路由测试覆盖）。
 - 测试：Host 冒烟覆盖模板/分支/变量/缺失变量/无效图/旧版迁移/BOM 容忍；tsc、构建、client smoke 通过。
 
@@ -57,6 +59,8 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ![Dify Studio Agent 模型覆盖](docs/screenshot-agent-model.jpg)
 
 ![Dify Studio 取消运行](docs/screenshot-cancel.jpg)
+
+![Dify Studio Answer 节点](docs/screenshot-answer.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

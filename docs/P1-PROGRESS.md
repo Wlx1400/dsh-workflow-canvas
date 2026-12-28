@@ -1,6 +1,6 @@
 # P1 进度记录（2026-12-28）
 
-状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点（含模型覆盖 UI）、撤销/重做、流式运行、取消运行、运行历史、单节点调试（运行到此节点）、画布运行态标记已完成**（9 类节点 + 多工作流 + DSL + 画布历史 + 流式事件 + 历史 + 预览 + 节点状态 + 取消）。Tool / Answer 与「仅运行单节点」仍在后续。
+状态：**P1.0 完成；P1.1 基本完成；P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点（含模型覆盖 UI）、Answer 节点、撤销/重做、流式运行、取消运行、运行历史、单节点调试（运行到此节点）、画布运行态标记已完成**（10 类节点 + 多工作流 + DSL + 画布历史 + 流式事件 + 历史 + 预览 + 节点状态 + 取消）。Tool 节点与「仅运行单节点」仍在后续。
 
 ## 1. 本轮完成
 
@@ -204,19 +204,32 @@
 - 测试：新增 `tests/cancel-smoke.mjs`（预取消无节点事件/不调用 LLM、60 ms 中断开仅产出 2/10 token、无 run-end、run-error RUN_CANCELLED、历史 error/RUN_CANCELLED/stream、signal 透传、正常流结束后 close 不误取消、`/run` 兼容、preview 取消不写历史、旧签名兼容）通过；`host-smoke`、`stream-smoke`、`run-history-smoke`、`node-debug-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke`、tsc、构建全部通过。
 - 限制/未覆盖：`/run` 不可取消；同步节点只在节点边界响应；已发出的 token 不回滚，历史仅记为失败；真实 GUI 未逐一验证 Agent/HTTP/Code 运行中停止与 preview 取消（fake 测试覆盖 LLM 取消与 Agent signal 既有测试；HTTP/Code 取消分支在 fake 测试/代码中）；Agent 取消走官方语义，未在 GUI 实测。
 
+### 1.17 Answer（回答）节点（2026-12-29 追加）
+
+- Host/共享/DSL（子代理 `answer-dev` 实现，lead 审阅）：`StudioNodeKind`/`STUDIO_NODE_KINDS` 增加 `answer`；`StudioNodeData.answer` 回答模板（归一化上限 32k，默认 `{{input}}`）；`NODE_TITLE_FALLBACK.answer='回答'`；`nodes.ts` 新增 `answer` executor（模板解析，支持 `{{input}}`/节点引用/变量）；`engine.ts` 的终端从「恰好一个 End」改为「至少一个终端（End 或 Answer）」，允许多个 Answer 分支；End/Answer 不可有出线、至少一条入线，其他图校验（唯一 Start、可达、无环、if-else 双出口）不变；旧只含 End 工作流行为不变。
+- Dify DSL：`answer` ↔ Dify `answer` 双向映射（`answer` 模板 + `variables: []`；导入 `variables` 丢弃并 warning）；导入终端校验改为至少一个 End/Answer（错误码保留 `DIFY_DSL_NO_END`，消息更新）；最终导出 warning 不再把 answer 列为不支持；有损项（Chatflow 变量声明/运行时/多 Answer 兼容性）记入 DIFY-DSL.md。
+- Client（lead）：节点面板「基础」新增「回答」（ANS，绿色）；画布 tag `ANSWER`、无出线 handle；Inspector 新增「回答内容」textarea + 终端提示；Answer 纳入「可用变量」面板，Answer/End 不作为其他节点的可用变量候选；撤销/重做、流式/取消/历史/预览/导入导出复用现有流程。
+- 真实 GUI 验证（临时 `开始 → 回答`，**无 End**）：
+  - 面板显示「回答 — 终端输出回答文本（Chatflow 风格）」；画布节点 `ANSWER 回答` 无右侧出线 handle；
+  - 选中 Answer：Inspector 显示 `ANSWER` pill、节点名称「回答」、`可用变量 (3)`、`回答内容` = `答复：{{input}}` 及提示；
+  - 点击运行：`运行完成`，最终输出 `答复：hello answer`（Start 输入 hello answer），步骤「开始 0 ms / 回答 1 ms」，两节点绿色 ✓，「历史 (1)」出现；
+  - 截图 `docs/screenshot-answer.jpg`；验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）并移除测试历史文件/目录；刷新历史视图确认空历史自动关闭。
+- 测试：新增 `tests/answer-smoke.mjs`（无 End 运行、模板解析、if-else 双 Answer 分支、终端校验（无终端/Answer 出线/无入线）、预览 stopAt、Dify DSL import/export/roundtrip、旧节点回归）通过；`host-smoke`、`stream-smoke`、`cancel-smoke`、`run-history-smoke`、`node-debug-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke`、tsc、构建全部通过；既有测试零修改。
+- 限制/未覆盖：真实 GUI 未逐一验证 if-else 双 Answer 运行、非法图错误展示、Dify DSL 导入导出（`answer-smoke` 覆盖）；Answer 无 `node-token`，不做 Chatflow 流式回答/人工输入；Dify 侧对多 Answer/无 End 的兼容性未验证；Tool 节点仍未实现。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
 
 ## 3. 尚未完成（下一批）
 
-- P1 后续节点：`answer`、`tool`、`question-classifier` / `parameter-extractor`；
+- P1 后续节点：`tool`、`question-classifier` / `parameter-extractor`；
 - 变量选择器目前为「可用变量面板 + 点击复制」，尚未做成自动插入当前输入框的光标位置；单节点调试、边缘校验 UI 待做；
-- 「仅运行单节点」、Answer/Tool 节点（多工作流、撤销重做、流式输出、取消运行、运行历史、运行到此节点、Agent 模型覆盖 UI 已具备并实测/验证）；
+- 「仅运行单节点」、Tool 节点（多工作流、撤销重做、流式输出、取消运行、运行历史、运行到此节点、Agent 模型覆盖 UI、Answer 节点已具备并实测/验证）；
 - Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
 - 视觉回归：浅色主题、拖拽新增节点/连线的自动 UI 测试（窄容器已在约 175% 界面缩放实测；本轮真实 GUI 验证为手工点击 + 临时工作流文件）；
 - Agent 节点的审批/取消/超时真实路径与 cwd 工具边界待补测。
 
 ## 4. 下一步
 
-按 [P1-PLAN.md](./P1-PLAN.md) 继续：仅运行单节点、answer/tool 节点、Agent 节点的审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。
+按 [P1-PLAN.md](./P1-PLAN.md) 继续：仅运行单节点、tool 节点、Agent 节点的审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。

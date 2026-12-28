@@ -45,7 +45,7 @@
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
     "smoke:client": "node scripts/smoke-client.mjs",
     "smoke:host": "node tests/host-smoke.mjs",
-    "check": "node node_modules/typescript/bin/tsc --noEmit && node scripts/build.mjs && node tests/host-smoke.mjs && node tests/answer-smoke.mjs && node tests/stream-smoke.mjs && node tests/cancel-smoke.mjs && node tests/run-history-smoke.mjs && node tests/node-debug-smoke.mjs && node tests/monitor-smoke.mjs && node tests/knowledge-smoke.mjs && node tests/dify-dsl-smoke.mjs && node tests/agent-node-smoke.mjs && node scripts/smoke-client.mjs"
+    "check": "node node_modules/typescript/bin/tsc --noEmit && node scripts/build.mjs && node tests/host-smoke.mjs && node tests/answer-smoke.mjs && node tests/stream-smoke.mjs && node tests/cancel-smoke.mjs && node tests/run-history-smoke.mjs && node tests/node-debug-smoke.mjs && node tests/monitor-smoke.mjs && node tests/knowledge-smoke.mjs && node tests/knowledge-node-smoke.mjs && node tests/dify-dsl-smoke.mjs && node tests/agent-node-smoke.mjs && node scripts/smoke-client.mjs"
   },
   "dependencies": {
     "yaml": "^2.9.1"

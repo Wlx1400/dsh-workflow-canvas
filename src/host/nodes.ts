@@ -3,8 +3,9 @@ import { callModel, type ModelCallUsage } from './llm'
 import { executeCode } from './code-node'
 import { executeHttp } from './http-node'
 import { executeAgentNode } from './agent-node'
+import { createKnowledgeStore } from './knowledge'
 import { compareValues, resolveTemplate, type TemplateContext } from './template'
-import type { StudioHostConfig } from './storage'
+import { resolveDataDir, type StudioHostConfig } from './storage'
 import type { StudioNode, StudioNodeKind } from '../shared/workflow'
 import type { StudioRunEvent } from '../shared/run-events'
 
@@ -195,6 +196,41 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       provider: result.provider,
       model: result.model,
     }
+  },
+
+  async 'knowledge-retrieval'(exec) {
+    const data = exec.node.data
+    const kbId = typeof data.knowledgeBaseId === 'string' ? data.knowledgeBaseId.trim() : ''
+    if (kbId === '') {
+      throw new StudioError('知识检索节点未选择知识库', 'KNOWLEDGE_BASE_REQUIRED', 400)
+    }
+    const queryTemplate = typeof data.query === 'string' && data.query.trim() !== '' ? data.query : '{{input}}'
+    const query = resolveTemplate(queryTemplate, templateContext(exec)).trim()
+    if (query === '') {
+      throw new StudioError('知识检索的查询不能为空', 'INVALID_REQUEST', 400)
+    }
+    // Local lexical store; store errors (KB_NOT_FOUND / KB_CORRUPT / ...) keep
+    // their code and status — the engine wraps them as node failures.
+    const store = createKnowledgeStore(resolveDataDir(exec.config))
+    const result = await store.query({
+      kbId,
+      query,
+      ...(typeof data.topK === 'number' ? { topK: data.topK } : {}),
+      ...(typeof data.scoreThreshold === 'number' ? { scoreThreshold: data.scoreThreshold } : {}),
+    })
+    const text = result.hits
+      .map((hit, index) => `[${index + 1}] ${hit.title} (chunk ${hit.chunkIndex + 1}, score ${hit.score.toFixed(3)})\n${hit.text}`)
+      .join('\n\n')
+    const fields: Record<string, string> = {
+      kbId: result.kbId,
+      kbName: result.kbName,
+      count: String(result.hits.length),
+      totalChunks: String(result.totalChunks),
+      topK: String(result.topK),
+      tookMs: String(result.tookMs),
+      sources: result.hits.map((hit) => `${hit.title}#${hit.chunkIndex + 1}`).join(', '),
+    }
+    return { text, fields }
   },
 }
 

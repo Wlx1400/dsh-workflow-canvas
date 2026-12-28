@@ -2,7 +2,7 @@
 
 DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH 内原生运行 Dify 风格的工作流画布与节点（TypeScript 引擎），**不依赖 Docker**，并与 `dsh-visual-workflow` 完全隔离。
 
-> 当前状态：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 节点与画布能力已基本落地**（10 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试等），并已启动 **P2 运行监控与本地知识库**；见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点、知识检索节点与发布。
+> 当前状态：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 节点与画布能力已基本落地**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试等），并已启动 **P2 运行监控、本地知识库与知识检索节点**；见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点与发布。
 
 ## P1 首批进展（2026-12-28）
 
@@ -11,7 +11,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - 新增 **Code**（Python / JavaScript，`main(inputs)`；DSH 只读沙箱 + 子进程，fail closed）与 **HTTP**（SSRF 防护、禁止私网/回环、不跟随重定向）节点。
 - **LLM 模型覆盖与变量辅助**：Inspector 可选 provider/model、温度、推理强度；LLM/模板/条件/变量赋值/HTTP 节点提供「可用变量」面板，点击复制引用。
 - **多工作流**：应用下拉切换、新建、删除、可编辑名称；数据存 `index.json` + `workflows/<id>.json`，旧 `workflow.json` 自动迁移；`exports/` 保存导出的 Dify DSL。
-- **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 10 类节点映射（含 Answer；Agent 为占位导出/简化导入；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/dify-studio/exports/*.dify.yml`。
+- **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 11 类节点映射（含 Answer、知识检索；Agent 为占位导出/简化导入，知识检索为占位导出/需重绑数据集；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/dify-studio/exports/*.dify.yml`。
 - **Agent 节点**：通过 DSH 官方 `agents.create` + `followup` 运行真实 Agent（带工具循环、权限/审批/沙箱），可使用 preset、工作目录（cwd）、超时与步数软上限；会话按 DSH 正常会话持久化。详见 [docs/AGENT-NODE.md](docs/AGENT-NODE.md)。
 - **撤销/重做**：工具栏 ↶ / ↷ 或 `Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl/Cmd+Y`；覆盖节点/连线增删、移动、属性编辑与重命名（350 ms 防抖、最多 50 步，输入框聚焦时保留原生文本撤销）；窄面板下工具栏自动分组换行。
 - **流式运行**：`POST /dify-studio/run-stream`（NDJSON）逐步推送 `node-start / node-token / node-end / run-end`；运行面板实时显示当前节点、节点进度与 LLM 逐 token 文本，完成后切换到最终输出与步骤明细；`/run` 一次性接口保持兼容。详见 [docs/STREAMING.md](docs/STREAMING.md)。
@@ -65,13 +65,17 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ## P2 进展（2026-12-29）
 
 - **运行监控**：工具栏「监控」打开只读聚合面板——总运行次数、成功率、平均耗时、Token 总量（输入/输出）；按工作流统计（运行数、成功率、平均耗时、Token、最近运行）；跨工作流最近运行（状态、应用、时间、耗时、输出/错误预览）。数据来自保留的运行历史（每工作流最近 20 次）；支持刷新与 `Esc`/遮罩关闭。详见 [docs/MONITOR.md](docs/MONITOR.md)。
-- **本地知识库（基础版）**：工具栏「知识库」管理本地知识库——创建/删除知识库、添加/删除纯文本文档（约 450 字分块、80 字重叠）、检索测试（BM25 词法检索，Top K 1–10，展示命中块、chunk 序号与得分）；数据存 `knowledge/index.json` 与 `knowledge/<kbId>.json`，与工作流/运行数据隔离。v1 为纯词法检索（无 embedding/向量）；工作流「知识检索」节点下一轮接入。详见 [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md)。
+- **本地知识库（基础版）**：工具栏「知识库」管理本地知识库——创建/删除知识库、添加/删除纯文本文档（约 450 字分块、80 字重叠）、检索测试（BM25 词法检索，Top K 1–10，展示命中块、chunk 序号与得分）；数据存 `knowledge/index.json` 与 `knowledge/<kbId>.json`，与工作流/运行数据隔离。v1 为纯词法检索（无 embedding/向量）。详见 [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md)。
+- **知识检索节点（knowledge-retrieval）**：节点面板「知识库」分组新增知识检索节点——Inspector 选择本地知识库、查询模板（默认 `{{input}}`）、Top K（1–10）、得分阈值；运行时调用本地 BM25 检索，输出 `[n] 标题 (chunk, score)` + 命中块文本，fields 提供 kbId/kbName/count/totalChunks/topK/tookMs/sources；可接 LLM/Answer/模板下游。Dify DSL 支持有损映射（需在 Dify 侧重绑数据集）。详见 [docs/KNOWLEDGE-NODE.md](docs/KNOWLEDGE-NODE.md)。
 - 真实 GUI 验证：4 条真实历史（1 条 LLM 成功 3022 ms / 464 tokens、2 条 Answer 成功、1 条 Answer 失败）→ 监控面板显示 总运行 4、成功率 75.0%、平均耗时 757 ms、Token 464（53 in / 411 out）；按工作流 1 行；最近运行 4 行按新→旧含失败记录；`Esc` 关闭。之后清理测试历史并恢复默认工作流。
 - 真实 GUI 验证（知识库）：创建「产品手册」→ 添加 450 字文档「工作流引擎说明」（1 块）→ 查询「取消运行时如何标记？运行历史会记录什么？」得到 `#1 工作流引擎说明 chunk 1 · 得分 3.811`（`1 总块数 · Top 3 · 1 ms`）→ 删除知识库并确认；验证中发现并修复「末尾窗口继续重叠产生 81 个尾部块」的分块 bug，补充回归测试。
+- 真实 GUI 验证（知识检索节点）：临时工作流 `开始 → 知识检索 → 回答`（知识库「产品手册」，query `{{input}}`，Top K 3）运行成功：最终输出 `检索结果：[1] 工作流引擎说明 (chunk 1, score 3.811)` + 完整块文本；步骤「开始 0 ms / 知识检索 4 ms / 回答 0 ms」，三节点绿色 ✓，历史 (1)；截图 `docs/screenshot-knowledge-node.jpg`。
 
 ![Dify Studio 运行监控](docs/screenshot-monitor.jpg)
 
 ![Dify Studio 本地知识库](docs/screenshot-knowledge.jpg)
+
+![Dify Studio 知识检索节点](docs/screenshot-knowledge-node.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

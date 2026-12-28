@@ -7,11 +7,12 @@
  *
  * Supported Dify node types (P1 subset):
  *   start, end, answer, llm, code, http-request, if-else, template-transform,
- *   variable-assigner (and the legacy alias `assigner`).
+ *   variable-assigner (and the legacy alias `assigner`), knowledge-retrieval
+ *   (lossy: local knowledge bases cannot be derived from Dify dataset_ids).
  *
- * Every other Dify node type (tool, agent-v2, knowledge-*, iteration, loop,
- * human-input, trigger-*, ...) is skipped: the node is dropped, edges touching
- * it are removed, and a warning plus a `skippedNodes` entry explains why.
+ * Every other Dify node type (tool, agent-v2, iteration, loop, human-input,
+ * trigger-*, ...) is skipped: the node is dropped, edges touching it are
+ * removed, and a warning plus a `skippedNodes` entry explains why.
  * `answer` nodes map to Studio answer nodes (template converted like other
  * text fields; Dify's extra `variables` declarations are dropped with a
  * warning). The import result always passes `normalizeWorkflow`; when the
@@ -83,6 +84,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   'variable-assigner': 'variable-assigner',
   agent: 'agent',
   assigner: 'variable-assigner', // legacy alias
+  'knowledge-retrieval': 'knowledge-retrieval',
 }
 
 /** Studio node kind -> Dify block type emitted by export. */
@@ -97,6 +99,7 @@ const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   'template-transform': 'template-transform',
   'variable-assigner': 'variable-assigner',
   agent: 'agent',
+  'knowledge-retrieval': 'knowledge-retrieval',
 }
 
 /** Dify if-else comparison operator strings -> Studio operators. */
@@ -760,6 +763,38 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         }
         break
       }
+      case 'knowledge-retrieval': {
+        // Dify dataset_ids cannot be mapped onto local knowledge bases: the
+        // imported node starts unbound and must be re-bound in the Studio UI.
+        nodeData.knowledgeBaseId = ''
+        nodeData.query = '{{input}}'
+        const multiConfig = isRecord(entry.data.multiple_retrieval_config) ? entry.data.multiple_retrieval_config : undefined
+        const singleConfig = isRecord(entry.data.single_retrieval_config) ? entry.data.single_retrieval_config : undefined
+        const config = multiConfig ?? singleConfig
+        const topKRaw = config ? asFiniteNumber(config.top_k) : undefined
+        nodeData.topK = topKRaw !== undefined ? Math.min(10, Math.max(1, Math.floor(topKRaw))) : 3
+        const thresholdRaw = config ? asFiniteNumber(config.score_threshold) : undefined
+        nodeData.scoreThreshold = thresholdRaw !== undefined && thresholdRaw >= 0 ? Math.min(thresholdRaw, 1_000_000) : 0
+        const datasetIds = Array.isArray(entry.data.dataset_ids) ? entry.data.dataset_ids : []
+        if (datasetIds.length > 0) {
+          warnings.push('Dify 知识库数据集需要重新绑定到本地知识库')
+        }
+        const selector = Array.isArray(entry.data.query_variable_selector)
+          ? entry.data.query_variable_selector.filter((part): part is string => typeof part === 'string')
+          : []
+        if (selector.length > 0 && !(selector.length === 2 && selector[0] === 'sys' && selector[1] === 'query')) {
+          warnings.push('查询变量选择器已简化为 {{input}}')
+        }
+        const hasReranking = [multiConfig, singleConfig].some((candidate) =>
+          candidate !== undefined
+          && (candidate.reranking_enable === true
+            || (candidate.reranking_mode !== undefined && candidate.reranking_mode !== null)
+            || (candidate.weights !== undefined && candidate.weights !== null)))
+        if (hasReranking) {
+          warnings.push('知识检索节点的 reranking/权重配置不支持，已忽略')
+        }
+        break
+      }
     }
     studioNodes.push({ id: entry.id, type: entry.kind, position: entry.position, data: nodeData })
   }
@@ -1136,6 +1171,30 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         warnings.push(`Agent 节点「${data.title || node.id}」导出为占位 Dify agent 节点：Dify 侧需重新配置 Agent 策略与工具；Dify agent 节点导入时仍会被跳过`)
         break
       }
+      case 'knowledge-retrieval': {
+        const topK = typeof data.topK === 'number' ? data.topK : 3
+        const scoreThreshold = typeof data.scoreThreshold === 'number' ? data.scoreThreshold : 0
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            dataset_ids: [],
+            query_variable_selector: ['sys', 'query'],
+            retrieval_mode: 'multiple',
+            multiple_retrieval_config: {
+              top_k: topK,
+              score_threshold: scoreThreshold,
+              reranking_enable: false,
+              reranking_mode: null,
+              weights: null,
+            },
+          },
+        })
+        warnings.push(`知识检索节点「${data.title || node.id}」导出为占位 Dify knowledge-retrieval：dataset_ids 需在 Dify 侧重绑，自定义查询模板未保留（仅 TopK/阈值）`)
+        break
+      }
     }
   }
 
@@ -1158,6 +1217,6 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       graph: { nodes, edges },
     },
   }
-  warnings.push('导出为 Dify DSL 0.7.0 子集：answer 已映射；仍不支持 tool/知识库/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case')
+  warnings.push('导出为 Dify DSL 0.7.0 子集：answer 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case')
   return { dsl, warnings }
 }

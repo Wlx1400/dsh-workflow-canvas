@@ -18,6 +18,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
   - `Agent`：通过 DSH 官方 Agent 运行时执行一次真实 Agent（工具循环、权限/审批/沙箱）；可配置任务 Prompt、System Prompt、preset、工作目录、超时与最大步数，以及节点级模型覆盖（provider/model、推理强度；留空跟随 DSH 默认）；返回最终回答以及 sessionId/steps/toolCalls 等字段，会话持久化；
   - `结束`：汇总上游输出。
   - `回答`（answer）：Chatflow 风格终端节点，用回答模板（默认 `{{input}}`，支持变量）渲染输出；可替代 End，允许多个回答分支；没有出线。
+  - `知识检索`（knowledge-retrieval）：对本地知识库执行 BM25 检索；选择知识库、查询模板（默认 `{{input}}`）、Top K（1–10）、得分阈值；输出格式化的命中块文本（`[n] 标题 (chunk, score)` + 正文），fields 含 kbId/kbName/count/totalChunks/topK/tookMs/sources；可接 LLM/Answer 下游；详见 [KNOWLEDGE-NODE.md](./KNOWLEDGE-NODE.md)。
 - **变量写法**（LLM prompt / systemPrompt、模板、条件左右值、变量赋值值）：
   - `{{input}}`：上游输出文本；
   - `{{#nodes.<节点ID>.text#}}`：引用某节点输出（`{{#<节点ID>.text#}}` 为简写）；
@@ -32,7 +33,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 - **运行历史**：每次运行（成功/失败、`/run` 或 `/run-stream`）按工作流记录到 `runs/<appId>.json`，保留最近 20 次；运行面板「历史 (N)」展示成功/失败、开始时间、耗时、流式标记与结果预览，点击可回放完整输出/步骤或错误信息；支持确认后清空。详见 [RUN-HISTORY.md](./RUN-HISTORY.md)。
 - **单节点调试（运行到此节点）**：选中节点后点击 Inspector 的「▶ 运行到此节点」；从「开始」沿真实路径执行到目标节点即停止，不执行后续节点、不写入运行历史；运行面板显示「运行到此节点 · 节点名」与提示，并只列出已执行到的步骤。实现为「从开始运行到目标节点」，不是孤立执行单个节点。详见 [NODE-DEBUG.md](./NODE-DEBUG.md)。
 - **运行监控（P2 基础版）**：工具栏「监控」打开只读聚合面板，展示总运行次数/成功率/平均耗时/Token 总量（输入/输出）、按工作流的运行数/成功率/平均耗时/Token/最近运行，以及跨工作流最近运行（状态、应用、时间、耗时、输出/错误预览）；支持刷新、`Esc`/遮罩关闭。数据来自保留的运行历史，面板不写任何数据。详见 [MONITOR.md](./MONITOR.md)。
-- **本地知识库（P2 基础版）**：工具栏「知识库」管理本地知识库——创建/删除知识库、添加/删除纯文本文档（约 450 字分块、80 字重叠）、检索测试（BM25 词法检索、Top K 1–10，展示命中块、chunk 序号、得分与耗时）；数据存 `knowledge/`，与工作流/运行数据隔离。v1 为纯词法检索（无 embedding/向量），工作流「知识检索」节点后续接入。详见 [KNOWLEDGE.md](./KNOWLEDGE.md)。
+- **本地知识库（P2 基础版）**：工具栏「知识库」管理本地知识库——创建/删除知识库、添加/删除纯文本文档（约 450 字分块、80 字重叠）、检索测试（BM25 词法检索、Top K 1–10，展示命中块、chunk 序号、得分与耗时）；数据存 `knowledge/`，与工作流/运行数据隔离。v1 为纯词法检索（无 embedding/向量）；工作流「知识检索」节点已接入。详见 [KNOWLEDGE.md](./KNOWLEDGE.md)、[KNOWLEDGE-NODE.md](./KNOWLEDGE-NODE.md)。
 - **多工作流**：顶部应用下拉切换、可编辑名称、新建、删除（确认后）；
   存储为 `$DSH_HOME/dify-studio/index.json`（activeId + apps）与 `workflows/<id>.json`；旧的单文件 `workflow.json` 首次打开时自动迁移为 `workflows/default.json`（旧文件保留备份）。
 - **Dify DSL 导入/导出**：顶部「导入 DSL」选择 `.yml/.yaml/.json`（YAML 解析后经 Host 适配为当前画布，未保存状态）；「导出 DSL」由 Host 生成 Dify 0.7.0 子集 YAML 并写入 `$DSH_HOME/dify-studio/exports/<name>-<timestamp>.dify.yml`，底部状态显示路径；有损项在顶部 banner 提示。支持范围与限制见 [DIFY-DSL.md](./DIFY-DSL.md)。
@@ -63,17 +64,17 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 
 ## 当前限制（后续阶段补充）
 
-- 仅支持上述 10 种节点（含 Answer）；Tool、知识库、Human-Input、Trigger 等尚未实现；
+- 仅支持上述 11 种节点（含 Answer、知识检索）；Tool、Human-Input、Trigger、参数提取器等尚未实现；
 - 单节点调试目前为「从开始运行到目标节点」，不支持跳过上游只运行单个节点或手动覆盖中间输入；目标位于未选中的 if-else 分支时会报 `PREVIEW_TARGET_NOT_REACHED`；预览不写运行历史；撤销历史仅在当前页面内存中（不跨重载/切换工作流），且撤销回已保存状态后仍显示「未保存」；
 - 运行历史只保留最近 20 条；超长字段会被截断（input 4000 / 输出与步骤文本 32000 / 错误 2000 字符）；无单条删除/搜索/跨工作流查询，清空需确认；历史记录 best-effort，磁盘故障时可能缺失；
 - 运行监控仅统计保留历史（每工作流最近 20 条），无时间序列/趋势、无跨时间持久聚合；`apps` 行使用当前应用名，`recent` 行使用运行当时的 `appName`；无鉴权（本机同源信任边界）；
-- 知识库 v1：仅纯文本粘贴/API 传 text（无文件上传解析）、BM25 词法检索（无 embedding/向量、无 rerank、无增量索引）；中文依赖字符 bigram，单字查询无法命中 bigram 索引；每次查询读盘建索引，适合小规模（每库几篇文档/几百块）；无权限隔离；知识检索工作流节点尚未接入；
+- 知识库 v1：仅纯文本粘贴/API 传 text（无文件上传解析）、BM25 词法检索（无 embedding/向量、无 rerank、无增量索引）；中文依赖字符 bigram，单字查询无法命中 bigram 索引；每次查询读盘建索引，适合小规模（每库几篇文档/几百块）；无权限隔离；Dify DSL 的知识检索映射为占位（dataset_ids 需重绑、自定义查询模板不保留）；
 - 流式输出仅 LLM 节点逐 token；Agent/HTTP/Code 等节点只显示节点开始/结束进度；取消仅对 `/run-stream` 生效，`/run` 不可取消；同步节点（模板/条件/变量赋值）只在节点边界响应取消；Agent 取消走官方 cancel 语义；
 - 模型下拉选项来自 DSH 当前模型目录；推理强度为自由文本（off/low/high/max 以实际适配器为准）；节点级覆盖不校验目录成员资格；
 - Code 节点运行在 DSH 只读文件沙箱中（不能写文件；不阻断网络）；HTTP 节点不跟随重定向；SSRF 仍存在 DNS rebinding 残余风险；
 - Agent 节点是单轮任务；需要审批的工具调用会挂起等待，须在超时前到对应会话批准；未指定 cwd 时工具运行在 DSH 默认目录（编程任务请填目标仓库）；模型覆盖为自由选择目录中的 provider/model，不校验组合可用性，实际路由错误由运行时报出；
 - 条件分支为单层 if/else（多条件 AND/OR），不是 Dify 的多 case + else 表单；
-- Dify DSL 仅支持 9 类节点的子集映射（Agent 为占位导出/简化导入），存在有损项（多 case、LLM 模型、Dify Code 契约、HTTP 重定向/私网限制等），详见 DIFY-DSL.md；
+- Dify DSL 仅支持 11 类节点的子集映射（Agent 为占位导出/简化导入；知识检索为占位导出、需重绑数据集），存在有损项（多 case、LLM 模型、Dify Code 契约、HTTP 重定向/私网限制、知识检索 datasets/query 选择器等），详见 DIFY-DSL.md；
 - 已通过真实 DSH 0.4.0-rc.1 验证 P0、P1 分支流程与撤销/重做；窄面板（约 175% 界面缩放）已做响应式适配并实测，浅色主题仍需继续检查。
 
 ## 设计说明

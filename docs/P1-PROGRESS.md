@@ -249,4 +249,15 @@
 - **真实 GUI 验证发现并修复分块 bug**：首次粘贴 450 字文档显示 `450 chars · 81 块`；检查存储发现第 1 块 450 字后出现 80/79/78… 递减尾部块，原因是到达末尾的窗口仍按重叠回退起点。修复 `chunkText`（`end >= len` 时 break），新增「正好 450 字 → 1 块」「900 字 → ≤3 块」回归断言；修复后同一文档为 `450 chars · 1 块`。
 - 修复后真实 GUI 验证：创建「产品手册」（描述 Dify Studio 测试知识库）→ 添加 450 字文档「工作流引擎说明」→ `1 docs · 1 块`；查询「取消运行时如何标记？运行历史会记录什么？」Top K=3 → `1 总块数 · Top 3 · 1 ms`，命中 `#1 工作流引擎说明 chunk 1 · 得分 3.811`，结果区自动滚动显示完整块文本；截图 `docs/screenshot-knowledge.jpg`；「删除知识库」原生确认后回到空态，`Esc` 关闭；验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）、移除 `knowledge/` 测试目录。
 - 测试：新增 `tests/knowledge-smoke.mjs`（存储/分块/中英混合 BM25/topK/threshold/tie-break/校验/持久化/损坏容错/完整 HTTP 流程/不触碰 workflows 与 runs/分块回归）通过；`host`、`monitor`、`run-history`、`stream`、`cancel`、`node-debug`、`answer`、`dify-dsl`、`agent-node`、`client` 冒烟、tsc、构建全部通过。
-- 限制/未覆盖：v1 只有 BM25 词法检索（无 embedding/向量/rerank/增量索引）；仅纯文本粘贴/API 传 text（无文件上传解析）；中文依赖 bigram（单字 query 不命中）；每次查询读盘建索引，适合小规模；无权限隔离；真实 GUI 未验证文档删除按钮、多库切换、错误/加载状态与窄窗口（Host 测试覆盖文档删除/多库/错误）；**知识检索工作流节点尚未接入**（下一轮）。发布尚未开始；Tool 节点、仅运行单节点、Agent 审批路径仍待做。
+- 限制/未覆盖：v1 只有 BM25 词法检索（无 embedding/向量/rerank/增量索引）；仅纯文本粘贴/API 传 text（无文件上传解析）；中文依赖 bigram（单字 query 不命中）；每次查询读盘建索引，适合小规模；无权限隔离；真实 GUI 未验证文档删除按钮、多库切换、错误/加载状态与窄窗口（Host 测试覆盖文档删除/多库/错误）。发布尚未开始；Tool 节点、仅运行单节点、Agent 审批路径仍待做。
+
+### P2.3 知识检索工作流节点（knowledge-retrieval）
+
+- Host/共享/DSL（子代理 `kbnode-dev` 实现，lead 审阅）：`StudioNodeKind`/`STUDIO_NODE_KINDS` 增加 `knowledge-retrieval`；`StudioNodeData` 增加 `knowledgeBaseId/query/topK/scoreThreshold`；`normalizeWorkflow` 归一化（kbId≤100、query 默认 `{{input}}`≤32000、topK clamp 1–10 默认 3、scoreThreshold ≥0 上限 1e6）；`nodes.ts` executor：未选库 → `KNOWLEDGE_BASE_REQUIRED`(400)、空查询 → `INVALID_REQUEST`(400)、读 `knowledge/` 执行 BM25 查询；输出 `text` = `[i] 标题 (chunk n, score x.xxx)\n块文本`（段间空行；无命中 `''`），`fields` = kbId/kbName/count/totalChunks/topK/tookMs/sources；`dify-dsl.ts` 双向映射（知识检索节点导出占位 Dify 节点：dataset_ids:[]、sys.query 占位、top_k/score_threshold；导入 knowledgeBaseId:''、query `{{input}}`、TopK/阈值映射、dataset/selector/reranking warning）。
+- Client（lead）：节点面板新增「知识库」分组与「知识检索」节点（KB 蓝色 glyph、`KNOWLEDGE-RETRIEVAL` pill、预览显示查询/TopK/未选库提示）；Inspector：知识库下拉（选中节点时加载 `knowledge-list`，已选 id 不在列表仍显示）+「管理知识库」按钮、查询模板、Top K、得分阈值、说明；可用变量面板增加 `count`/`sources`；撤销/重做/保存/预览/取消/历史/状态标记复用现有流程。
+- 真实 GUI 验证（临时 `开始 → 知识检索 → 回答`；知识库「产品手册」/450 字文档；kbId=kb-…、query `{{input}}`、topK 3、scoreThreshold 0）：
+  - 画布 `START 开始 → KB 知识检索 → ANSWER 回答`；选中知识检索节点显示 `KNOWLEDGE-RETRIEVAL`、`可用变量 (3)`、知识库 `产品手册 (1 docs · 1 块)`、查询模板 `{{input}}`、Top K 3、得分阈值 0；
+  - 运行：`运行完成`，步骤「开始 0 ms / 知识检索 4 ms / 回答 0 ms」，输出以 `检索结果：[1] 工作流引擎说明 (chunk 1, score 3.811)` 开头并接完整块文本；三节点绿色 ✓；「历史 (1)」出现；截图 `docs/screenshot-knowledge-node.jpg`；
+  - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致），移除 `knowledge/` 与测试历史目录；重新加载并刷新空历史。
+- 测试：新增 `tests/knowledge-node-smoke.mjs`（节点运行/fields/Answer 透传、查询模板、错误码 KNOWLEDGE_BASE_REQUIRED/KB_NOT_FOUND/空查询、归一化 clamp、流式+预览、Dify DSL 导入导出/roundtrip、旧节点回归）通过；`knowledge`、`host`、`answer`、`stream`、`cancel`、`run-history`、`node-debug`、`monitor`、`dify-dsl`、`agent-node`、`client` 冒烟、tsc、构建全部通过。
+- 限制/未覆盖：检索为本地 BM25 词法检索（无 embedding/向量/reranking）；Dify 数据集不互通（导入后需重选本地知识库；导出 dataset_ids 需 Dify 重绑、自定义查询模板不保留）；真实 GUI 未验证节点面板拖拽新建、DSL 导入导出界面流程与错误展示（Host 测试覆盖错误/DSL）；发布尚未开始；Tool 节点、仅运行单节点、Agent 审批路径仍待做。

@@ -37,8 +37,9 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
 | `template-transform` | `template-transform` | `template` 原样（引用转换）；`variables` 声明丢弃（引用已在模板文本中） | `template` + `variables: []` | 变量声明元数据 |
 | `variable-assigner` | `variable-assigner` | 旧版 `items`：仅 `variable_selector:['sys',name]` 的项 → `{name, value}`；`input_type:'variable'` 时 `value_selector` → `{{#...#}}` 引用；`conversation.*` 等其他目标跳过并 warning；新版 `advanced_settings` 格式不支持（warning，赋值列表为空） | `items`：`variable_selector:['sys',name]`，纯引用 → `input_type:'variable'`+`value_selector`，否则 `input_type:'constant'` | 新版 `advanced_settings.groups` 格式；混合常量与引用的值（按常量文本导出） |
 | `answer` | `answer` | `data.answer` 经 `convertImportText` 转换变量引用（`{{#sys.query#}}` → `{{input}}` 等）；缺失/空 → `{{input}}`；`variables` 声明丢弃（非空 warning） | `answer` 模板 + `variables: []` | Dify 变量声明；Chatflow 运行时行为；多 Answer/无 End 的 Dify 兼容性 |
+| `knowledge-retrieval` | `knowledge-retrieval` | `knowledgeBaseId: ''`（Dify dataset_ids 无法映射，需重绑并 warning）；`query: '{{input}}'`（selector 非 `['sys','query']`/空时 warning）；`topK` 取 `multiple_retrieval_config.top_k` 或 `single_retrieval_config.top_k`（clamp 1–10）；`scoreThreshold` 取对应 `score_threshold`；reranking/weights 等忽略并 warning | `dataset_ids: []`、`query_variable_selector: ['sys','query']`、`retrieval_mode: 'multiple'`、`multiple_retrieval_config: {top_k, score_threshold, reranking_enable:false, reranking_mode:null, weights:null}` | 本地知识库与 Dify 数据集不互通（需重绑）；自定义查询模板不保留；reranking/weights/多知识库选择 |
 | `end` | `end` | 原样（`outputs` 声明丢弃并 warning：DSH 结束节点透传上游文本） | `outputs: []` | Dify end 的输出变量选择器 |
-| 其他（`tool`/`agent`/`agent-v2`/知识库/迭代/循环/人工输入/trigger/参数提取器…） | — | **跳过**：删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 不产生 | 整个节点语义 |
+| 其他（`tool`/`agent-v2`/迭代/循环/人工输入/trigger/参数提取器…） | — | **跳过**：删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 不产生 | 整个节点语义 |
 
 `assigner`（variable-assigner 的旧别名）也被接受。
 
@@ -88,6 +89,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 6. 不处理 Dify 的 `features`、conversation variables、environment variables、jinja2 模板、文件类型变量。
 7. 导入结果不保证可运行（只保证 `normalizeWorkflow` 合法 + start/end 存在）；结构性问题以 warnings 提示。
 8. Answer 节点只映射模板与图结构；Dify Chatflow 的 `variables` 声明、流式回答/人工输入等不迁移；多 Answer、无 End 的工作流在 Dify 侧兼容性未验证。
+9. 知识检索节点仅映射 TopK/阈值与结构：Dify `dataset_ids` 不映射到本地知识库（需在 DSH 重新选择），自定义查询模板导出为 `sys.query` 占位，reranking/weights 丢弃；多知识库/dataset 组合不迁移。
 
 ## 测试
 
@@ -120,3 +122,9 @@ node tests/dify-dsl-smoke.mjs
 - 导入终端校验改为至少一个 End/Answer；`Start → Answer`（无 End）与多 Answer 分支合法；`DIFY_DSL_NO_END` 错误码保留（消息提及结束/回答）。
 - Dify Chatflow 的运行时行为、变量声明与流式回答不迁移；多 Answer/无 End 图在 Dify 侧的兼容性未验证。详见 [ANSWER-NODE.md](./ANSWER-NODE.md)。
 - `dify-dsl-smoke` 的既有 8 类节点用例保持通过；`answer-smoke.mjs` 新增 Answer 导入/导出/roundtrip 断言。
+
+## 知识检索节点映射（2026-12-29 追加）
+
+- Studio `knowledge-retrieval` ↔ Dify `knowledge-retrieval`：导入时 `knowledgeBaseId: ''`、`query: '{{input}}'`、TopK/scoreThreshold 按 Dify 配置映射并 warning（dataset_ids 需重绑、selector 简化、reranking 丢弃）；导出时生成占位 Dify knowledge-retrieval 节点（`dataset_ids: []`、`query_variable_selector: ['sys','query']`、`multiple_retrieval_config`），自定义查询模板不保留并 warning。
+- 与 Dify 数据集不互通：导入后的节点必须在 Studio 重新选择本地知识库；Dify 侧使用导出节点也需重新绑定数据集。
+- 详见 [KNOWLEDGE-NODE.md](./KNOWLEDGE-NODE.md)；`knowledge-node-smoke.mjs` 覆盖导入/导出/roundtrip/warning；`dify-dsl-smoke` 既有用例保持通过。

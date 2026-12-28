@@ -242,6 +242,9 @@ const zh = {
   'palette.http': 'HTTP',
   'palette.httpDesc': '发起受控 HTTP 请求',
   'palette.agentDesc': '运行真实 DSH Agent（带工具循环）',
+  'palette.section.knowledge': '知识库',
+  'palette.knowledge': '知识检索',
+  'palette.knowledgeDesc': '从本地知识库检索相关文档块',
   'inspector.language': '语言',
   'inspector.code': '代码',
   'inspector.codeHint': '定义 main(inputs) 并返回 JSON 可序列化对象；inputs 含 input（上游文本）、vars（工作流变量）、nodes（已执行节点输出）。',
@@ -274,6 +277,15 @@ const zh = {
   'inspector.agentMaxSteps': '最大步数（可选，软上限）',
   'inspector.agentModelNote': 'Agent 节点支持节点级模型与推理强度覆盖；未设置时跟随 DSH 默认模型。',
   'inspector.agentHint': '节点会创建一个真实 DSH Agent 会话（带工具循环）；需要审批的工具调用会挂起等待，在超时前到对应会话中批准。',
+  'inspector.knowledgeBase': '知识库',
+  'inspector.knowledgeNone': '未选择知识库',
+  'inspector.knowledgeBaseHint': '选择本地知识库；需先在「知识库」面板创建并添加文档。',
+  'inspector.knowledgeManage': '管理知识库',
+  'inspector.knowledgeQuery': '查询模板',
+  'inspector.knowledgeQueryHint': '支持变量；默认 {{input}}。',
+  'inspector.knowledgeTopK': 'Top K（1–10）',
+  'inspector.knowledgeThreshold': '得分阈值（可选）',
+  'inspector.knowledgeHint': '按 [n] 标题 (chunk, score) 与正文格式化检索结果作为输出文本；无命中时输出为空。也可在下游引用 sources / count 字段。',
 }
 
 const en: Record<keyof typeof zh, string> = {
@@ -474,6 +486,9 @@ const en: Record<keyof typeof zh, string> = {
   'palette.http': 'HTTP',
   'palette.httpDesc': 'Make a guarded HTTP request',
   'palette.agentDesc': 'Run a real DSH agent with a tool loop',
+  'palette.section.knowledge': 'Knowledge',
+  'palette.knowledge': 'Knowledge retrieval',
+  'palette.knowledgeDesc': 'Retrieve relevant chunks from a local knowledge base',
   'inspector.language': 'Language',
   'inspector.code': 'Code',
   'inspector.codeHint': 'Define main(inputs) returning a JSON-serializable value; inputs contains input, vars and nodes.',
@@ -506,6 +521,15 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.agentMaxSteps': 'Max steps (optional, soft cap)',
   'inspector.agentModelNote': 'Agent nodes support per-node model and reasoning-effort overrides; otherwise the DSH default model is used.',
   'inspector.agentHint': 'Creates a real DSH agent session with a tool loop. Tool calls that need approval stay paused until approved in that session or the timeout expires.',
+  'inspector.knowledgeBase': 'Knowledge base',
+  'inspector.knowledgeNone': 'No knowledge base selected',
+  'inspector.knowledgeBaseHint': 'Select a local knowledge base; create one and add documents in the Knowledge panel first.',
+  'inspector.knowledgeManage': 'Manage knowledge bases',
+  'inspector.knowledgeQuery': 'Query template',
+  'inspector.knowledgeQueryHint': 'Supports variables; defaults to {{input}}.',
+  'inspector.knowledgeTopK': 'Top K (1–10)',
+  'inspector.knowledgeThreshold': 'Score threshold (optional)',
+  'inspector.knowledgeHint': 'Formats retrieved chunks as "[n] title (chunk, score)" plus text for the output; empty when nothing matches. Downstream nodes can also reference the sources and count fields.',
 }
 
 interface ModelSelection {
@@ -766,6 +790,7 @@ interface NodeLabels {
   code: string
   http: string
   agent: string
+  knowledge: string
   input: string
 }
 
@@ -780,6 +805,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   code: 'var(--dsw-alias-button-info-fill, #4d7cff)',
   http: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
   agent: 'var(--dsw-alias-button-info-fill, #4d7cff)',
+  'knowledge-retrieval': 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
 }
 
 const NODE_TAGS: Record<StudioNodeKind, string> = {
@@ -793,6 +819,7 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   code: 'CODE',
   http: 'HTTP',
   agent: 'AGENT',
+  'knowledge-retrieval': 'KB',
 }
 
 function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labels: NodeLabels): Node {
@@ -843,6 +870,15 @@ function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labe
     }
   } else if (kind === 'answer') {
     data = { kind, title: labels.answer, answer: '{{input}}' }
+  } else if (kind === 'knowledge-retrieval') {
+    data = {
+      kind,
+      title: labels.knowledge,
+      knowledgeBaseId: '',
+      query: '{{input}}',
+      topK: 3,
+      scoreThreshold: 0,
+    }
   } else {
     data = { kind, title: labels.end }
   }
@@ -874,6 +910,9 @@ function nodePreview(data: StudioNodeData): string {
   }
   if (data.kind === 'agent') {
     return `Agent · ${data.presetId || 'standard'}\n${data.prompt?.trim() || '{{input}}'}`
+  }
+  if (data.kind === 'knowledge-retrieval') {
+    return `知识检索${data.knowledgeBaseId ? '' : '（未选择知识库）'}\n${data.query?.trim() || '{{input}}'}\nTop K ${data.topK ?? 3}`
   }
   const model = data.provider && data.model ? `${data.provider} / ${data.model}` : ''
   const prompt = data.prompt?.trim() || '{{input}}'
@@ -968,6 +1007,7 @@ const nodeTypes = {
   code: StudioNodeView,
   http: StudioNodeView,
   agent: StudioNodeView,
+  'knowledge-retrieval': StudioNodeView,
 }
 
 function useLocaleTick(locale: { subscribe?: (listener: () => void) => () => void } | undefined): number {
@@ -1039,6 +1079,7 @@ function StudioPage({ locale }: StudioPageProps) {
   const [kbQuery, setKbQuery] = useState('')
   const [kbTopK, setKbTopK] = useState(3)
   const [kbResult, setKbResult] = useState<KnowledgeQueryResult | null>(null)
+  const [kbOptions, setKbOptions] = useState<KnowledgeBaseSummary[]>([])
   const kbResultRef = useRef<HTMLDivElement | null>(null)
   const [status, setStatus] = useState('')
   const { fitView, screenToFlowPosition } = useReactFlow()
@@ -1176,6 +1217,7 @@ function StudioPage({ locale }: StudioPageProps) {
       code: t('palette.code'),
       http: t('palette.http'),
       agent: t('palette.agent'),
+      knowledge: t('palette.knowledge'),
       input: t('run.defaultInput'),
     })
     setNodes((nds) => [...nds, node])
@@ -1205,7 +1247,7 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'answer']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'answer', 'knowledge-retrieval']
     if (!templateKinds.includes(selectedData.kind)) return []
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
     for (const item of nodes) {
@@ -1217,6 +1259,10 @@ function StudioPage({ locale }: StudioPageProps) {
       if (data.kind === 'start') refs.push({ ref: `{{#nodes.${item.id}.input#}}`, label: `${title} · input` })
       if (data.kind === 'if-else') refs.push({ ref: `{{#nodes.${item.id}.result#}}`, label: `${title} · result` })
       if (data.kind === 'http') refs.push({ ref: `{{#nodes.${item.id}.status#}}`, label: `${title} · status` })
+      if (data.kind === 'knowledge-retrieval') {
+        refs.push({ ref: `{{#nodes.${item.id}.count#}}`, label: `${title} · count` })
+        refs.push({ ref: `{{#nodes.${item.id}.sources#}}`, label: `${title} · sources` })
+      }
       if (data.kind === 'variable-assigner') {
         for (const assignment of data.assignments ?? []) {
           refs.push({ ref: `{{#vars.${assignment.name}#}}`, label: `${t('inspector.varPrefix')} ${assignment.name}` })
@@ -1584,6 +1630,7 @@ function StudioPage({ locale }: StudioPageProps) {
       const payload = await callStudio<{ bases: KnowledgeBaseSummary[] }>('knowledge-list', {}, 30_000)
       const bases = payload.bases ?? []
       setKbBases(bases)
+      setKbOptions(bases)
       const target = preferredId && bases.some((base) => base.id === preferredId)
         ? preferredId
         : (bases[0]?.id ?? null)
@@ -1601,6 +1648,15 @@ function StudioPage({ locale }: StudioPageProps) {
       setKbLoading(false)
     }
   }, [errorText, loadKbDetail])
+
+  useEffect(() => {
+    if (!hydrated || !selectedId || selectedData?.kind !== 'knowledge-retrieval') return
+    let alive = true
+    callStudio<{ bases: KnowledgeBaseSummary[] }>('knowledge-list', {}, 30_000)
+      .then((payload) => { if (alive) setKbOptions(payload.bases ?? []) })
+      .catch(() => { /* inspector keeps the previous options */ })
+    return () => { alive = false }
+  }, [hydrated, selectedId, selectedData?.kind])
 
   const openKb = useCallback(() => {
     setKbOpen(true)
@@ -2043,6 +2099,13 @@ function StudioPage({ locale }: StudioPageProps) {
         { kind: 'template-transform' as const, label: t('palette.template'), desc: t('palette.templateDesc'), glyph: '{ }' },
         { kind: 'if-else' as const, label: t('palette.ifElse'), desc: t('palette.ifElseDesc'), glyph: 'IF' },
         { kind: 'variable-assigner' as const, label: t('palette.assigner'), desc: t('palette.assignerDesc'), glyph: 'VAR' },
+      ],
+    },
+    {
+      key: 'knowledge',
+      title: t('palette.section.knowledge'),
+      items: [
+        { kind: 'knowledge-retrieval' as const, label: t('palette.knowledge'), desc: t('palette.knowledgeDesc'), glyph: 'KB' },
       ],
     },
     {
@@ -2657,6 +2720,64 @@ function StudioPage({ locale }: StudioPageProps) {
                     ))}
                   </div>
                 </details>
+              )}
+              {selectedData.kind === 'knowledge-retrieval' && (
+                <>
+                  <label className="dify-field">
+                    <span>{t('inspector.knowledgeBase')}</span>
+                    <select
+                      value={selectedData.knowledgeBaseId ?? ''}
+                      onChange={(event) => updateSelectedData({ knowledgeBaseId: event.target.value === '' ? undefined : event.target.value })}
+                    >
+                      <option value="">{t('inspector.knowledgeNone')}</option>
+                      {selectedData.knowledgeBaseId && !kbOptions.some((kb) => kb.id === selectedData.knowledgeBaseId) && (
+                        <option value={selectedData.knowledgeBaseId}>{selectedData.knowledgeBaseId}</option>
+                      )}
+                      {kbOptions.map((kb) => (
+                        <option key={kb.id} value={kb.id}>
+                          {kb.name} ({kb.documentCount} docs · {kb.chunkCount} {t('kb.chunks')})
+                        </option>
+                      ))}
+                    </select>
+                    <small>{t('inspector.knowledgeBaseHint')}</small>
+                  </label>
+                  <button className="dify-btn" type="button" onClick={openKb}>
+                    {t('inspector.knowledgeManage')}
+                  </button>
+                  <label className="dify-field">
+                    <span>{t('inspector.knowledgeQuery')}</span>
+                    <textarea
+                      value={selectedData.query ?? ''}
+                      onChange={(event) => updateSelectedData({ query: event.target.value })}
+                      rows={4}
+                      placeholder="{{input}}"
+                    />
+                    <small>{t('inspector.knowledgeQueryHint')}</small>
+                  </label>
+                  <label className="dify-field">
+                    <span>{t('inspector.knowledgeTopK')}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      step={1}
+                      value={selectedData.topK ?? 3}
+                      onChange={(event) => updateSelectedData({ topK: event.target.value === '' ? undefined : Number(event.target.value) })}
+                    />
+                  </label>
+                  <label className="dify-field">
+                    <span>{t('inspector.knowledgeThreshold')}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.1}
+                      value={selectedData.scoreThreshold ?? 0}
+                      onChange={(event) => updateSelectedData({ scoreThreshold: event.target.value === '' ? undefined : Number(event.target.value) })}
+                      placeholder="0"
+                    />
+                  </label>
+                  <p className="dify-inspector-hint">{t('inspector.knowledgeHint')}</p>
+                </>
               )}
               {selectedData.kind === 'answer' && (
                 <label className="dify-field">

@@ -19,6 +19,7 @@ export type StudioNodeKind =
   | 'code'
   | 'http'
   | 'agent'
+  | 'knowledge-retrieval'
 
 export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'start',
@@ -31,6 +32,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'code',
   'http',
   'agent',
+  'knowledge-retrieval',
 ]
 
 export type ComparisonOperator =
@@ -112,6 +114,14 @@ export interface StudioNodeData {
   cwd?: string
   /** agent node: optional soft step cap. */
   maxSteps?: number
+  /** knowledge-retrieval node: local knowledge base id (required at run time). */
+  knowledgeBaseId?: string
+  /** knowledge-retrieval node: query template; `{{input}}` / node/variable refs. Defaults to `'{{input}}'`. */
+  query?: string
+  /** knowledge-retrieval node: max hits (1..10); defaults to 3. */
+  topK?: number
+  /** knowledge-retrieval node: minimum BM25 score (>= 0); defaults to 0. */
+  scoreThreshold?: number
 }
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD'
@@ -192,6 +202,7 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   code: '代码',
   http: 'HTTP',
   agent: 'Agent',
+  'knowledge-retrieval': '知识检索',
 }
 
 /** A small, editable workflow used on first load (unchanged from P0). */
@@ -417,6 +428,20 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       if (timeout !== undefined && timeout >= 1000 && timeout <= 600_000) nodeData.timeoutMs = Math.floor(timeout)
       const maxSteps = finiteNumber(data.maxSteps)
       if (maxSteps !== undefined && maxSteps >= 1 && maxSteps <= 1000) nodeData.maxSteps = Math.floor(maxSteps)
+    }
+    if (nodeKind === 'knowledge-retrieval') {
+      // Empty string is kept (the executor reports KNOWLEDGE_BASE_REQUIRED);
+      // a missing value stays absent.
+      const knowledgeBaseId = boundedString(data.knowledgeBaseId, 100)
+      if (knowledgeBaseId !== undefined) nodeData.knowledgeBaseId = knowledgeBaseId
+      const query = boundedString(data.query, 32_000)
+      nodeData.query = query !== undefined && query.trim() !== '' ? query : '{{input}}'
+      const topK = finiteNumber(data.topK)
+      if (topK !== undefined) nodeData.topK = Math.min(10, Math.max(1, Math.floor(topK)))
+      const scoreThreshold = finiteNumber(data.scoreThreshold)
+      if (scoreThreshold !== undefined && scoreThreshold >= 0) {
+        nodeData.scoreThreshold = Math.min(scoreThreshold, 1_000_000)
+      }
     }
     nodes.push({ id, type: nodeKind, position: safePosition(rawNode.position), data: nodeData })
   }

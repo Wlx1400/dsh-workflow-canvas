@@ -1,7 +1,7 @@
 # 本地知识库（P2 基础版）
 
 `dsh-dify-studio` 的本地知识库：JSON 文件存储 + 确定性分块 + BM25 词法检索。
-v1 为纯词法检索（无 embedding/向量）；知识检索工作流节点将在后续轮次接入。
+v1 为纯词法检索（无 embedding/向量）；工作流「知识检索」节点已接入（见 [KNOWLEDGE-NODE.md](./KNOWLEDGE-NODE.md)）。
 Client 管理面板（工具栏「知识库」）已实现，见下文 Client 集成与真实验证。
 
 ## 数据位置与格式

@@ -318,6 +318,11 @@
   font-size: 8px;
 }
 
+.dify-palette-knowledge-retrieval .dify-palette-glyph {
+  background: var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff);
+  font-size: 8px;
+}
+
 .dify-palette-end .dify-palette-glyph {
   background: var(--dsw-alias-state-idle-primary, #8b93a7);
 }
@@ -640,6 +645,10 @@
 
 .dify-kind-answer {
   background: var(--dify-success);
+}
+
+.dify-kind-knowledge-retrieval {
+  background: var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff);
 }
 
 .dify-link-danger {

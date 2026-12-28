@@ -1,6 +1,6 @@
 # P1 进度记录（2026-12-28）
 
-状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点、撤销/重做、流式运行、运行历史已完成**（9 类节点 + 多工作流 + DSL + 画布历史 + 流式事件 + 历史）。Tool / Answer、单节点调试仍在后续批次。
+状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点、撤销/重做、流式运行、运行历史、单节点调试（运行到此节点）已完成**（9 类节点 + 多工作流 + DSL + 画布历史 + 流式事件 + 历史 + 预览）。Tool / Answer 与「仅运行单节点/取消运行」仍在后续。
 
 ## 1. 本轮完成
 
@@ -168,6 +168,17 @@
 - 测试：新增 `tests/run-history-smoke.mjs`（空历史、run/stream 成功失败、排序/limit/20 上限、clear、多应用隔离、删除清理、截断、损坏文件容忍）通过；`host-smoke`、`stream-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke`、tsc、构建全部通过。
 - 限制/未覆盖：历史无单条删除/搜索/跨应用查询；真实 GUI 未验证多应用切换隔离（Host 测试覆盖）、20 条滚动与取消清空；历史文件截断后回放为截断文本；记录 best-effort；无 `runs/` 目录时初始为空，不自动创建直到首次运行；文档见 [RUN-HISTORY.md](./RUN-HISTORY.md)。
 
+### 1.14 单节点调试「运行到此节点」（2026-12-29 追加）
+
+- Host（子代理 `node-debug-dev` 实现，lead 审阅）：`StudioRunResult` 增加 `stoppedAt?`；`runWorkflow` 第 6 参 `options.stopAtNodeId`：从 Start 沿真实活跃路径执行，目标节点完成/发出 `node-end` 后返回 `{ output, steps, variables, usage?, stoppedAt }` 并立即停止（不发后续节点事件）；目标为 End 也命中提前停止；目标不存在 → `PREVIEW_TARGET_NOT_FOUND`（400），目标未到达（未选中分支）→ `PREVIEW_TARGET_NOT_REACHED`（400，不发 run-end）；`/run` 与 `/run-stream` 接受 `args.stopAtNodeId`（非法/空串→400 INVALID_REQUEST，发流头前）；**预览运行成功/失败均不写入运行历史**，普通运行记录行为不变。详见 [NODE-DEBUG.md](./NODE-DEBUG.md)。
+- Client（lead）：Inspector 头部新增「▶ 运行到此节点」按钮（title 提示不执行后续、不写历史）；`executeRun(preview)` 复用流式运行并附加 `stopAtNodeId`；状态「正在运行到节点 / 已运行到节点」，运行面板标签「运行到此节点 · 节点名」+ 提示，步骤仅实际执行到的节点；预览不刷新历史；切换/重载/查看历史/清空结果会清除预览标记。实现为「从开始运行到目标节点」，而非孤立运行单节点。
+- 真实 GUI 验证（默认工作流 `开始 → LLM → 结束`）：
+  - 选中 LLM：Inspector 出现「▶ 运行到此节点」；点击后约 6.6 s 完成，状态「已运行到节点「LLM」」，输出标签「运行到此节点 · LLM」，提示「仅执行到该节点（未执行后续节点，不记录运行历史）」；步骤仅「开始」「LLM」（LLM 6646 ms），没有「结束」；运行面板无「历史」按钮；
+  - 随后工具栏「运行」完整运行（LLM 10775 ms）：步骤含「开始 / LLM / 结束」，「历史 (1)」出现；`runs/default.json` 仅 1 条成功记录（完整运行），证明预览未写入历史；
+  - 验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）并移除测试历史文件/目录；截图 `docs/screenshot-node-debug.jpg`。
+- 测试：新增 `tests/node-debug-smoke.mjs`（目标 start/llm/end 停止语义、事件顺序、未知/未到达目标错误码、非法 stopAtNodeId、预览跳过历史而普通运行记录、旧签名兼容）通过；`host-smoke`、`stream-smoke`、`run-history-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke`、tsc、构建全部通过。
+- 限制/未覆盖：不是「仅运行单节点」，上游节点会真实执行并有开销；不支持手动覆盖输入/变量或取消；真实 GUI 未单独验证 `PREVIEW_TARGET_*` 错误展示与多节点（模板/条件分支）预览（Host 测试覆盖）；预览不记录历史，因此无法回放。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -176,11 +187,11 @@
 
 - P1 后续节点：`answer`、`tool`、`question-classifier` / `parameter-extractor`；
 - 变量选择器目前为「可用变量面板 + 点击复制」，尚未做成自动插入当前输入框的光标位置；单节点调试、边缘校验 UI 待做；
-- 单节点调试、Answer/Tool 节点（多工作流、撤销重做、流式输出、运行历史已具备并实测）；
+- 「仅运行单节点/取消运行」、Answer/Tool 节点（多工作流、撤销重做、流式输出、运行历史、运行到此节点已具备并实测）；
 - Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
 - 视觉回归：浅色主题、拖拽新增节点/连线的自动 UI 测试（窄容器已在约 175% 界面缩放实测；本轮真实 GUI 验证为手工点击 + 临时工作流文件）；
 - Agent 节点的审批/取消/超时真实路径与 cwd 工具边界待补测。
 
 ## 4. 下一步
 
-按 [P1-PLAN.md](./P1-PLAN.md) 继续：单节点调试、answer/tool 节点、Agent 节点的模型覆盖 UI 与审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。
+按 [P1-PLAN.md](./P1-PLAN.md) 继续：仅运行单节点/取消运行、answer/tool 节点、Agent 节点的模型覆盖 UI 与审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。

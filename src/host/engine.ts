@@ -126,6 +126,12 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
  * Execute the deterministic path from Start to End. Each node's primary text
  * output becomes the next node's upstream input; if-else picks true or false.
  * Variables assigned by variable-assigner nodes live for the whole run.
+ *
+ * `options.stopAtNodeId` enables a preview/debug run ("run to this node"): the
+ * run still starts from Start and follows the real active path, but returns
+ * right after the target node completes (result carries `stoppedAt`) and the
+ * remaining nodes are not executed. Calling with 4 or 5 arguments behaves
+ * exactly as before.
  */
 export async function runWorkflow(
   ctx: { get(name: string): unknown },
@@ -133,6 +139,7 @@ export async function runWorkflow(
   workflow: StudioWorkflow,
   requestedInput?: string,
   onEvent?: (event: StudioRunEvent) => void,
+  options?: { stopAtNodeId?: string },
 ): Promise<StudioRunResult> {
   const emit = (event: StudioRunEvent): void => {
     onEvent?.(event)
@@ -144,6 +151,12 @@ export async function runWorkflow(
   } catch (error) {
     if (error instanceof StudioError) throw error
     throw invalid(error instanceof Error ? error.message : String(error))
+  }
+  const stopAtNodeId = typeof options?.stopAtNodeId === 'string' && options.stopAtNodeId !== ''
+    ? options.stopAtNodeId
+    : undefined
+  if (stopAtNodeId !== undefined && !index.byId.has(stopAtNodeId)) {
+    throw new StudioError(`目标节点不存在：${stopAtNodeId}`, 'PREVIEW_TARGET_NOT_FOUND', 400)
   }
 
   let current: StudioNode | undefined = index.start
@@ -199,7 +212,32 @@ export async function runWorkflow(
       totalTokens += outcome.usage.totalTokens ?? (outcome.usage.inputTokens ?? 0) + (outcome.usage.outputTokens ?? 0)
     }
 
+    // Preview/debug run: stop right after the target node completes. Checked
+    // before the End handling so targeting the End node itself stops early
+    // (with stoppedAt) instead of finishing the run normally.
+    if (stopAtNodeId !== undefined && node.id === stopAtNodeId) {
+      const result: StudioRunResult = {
+        output: outcome.text,
+        steps,
+        variables,
+        ...(hasUsage ? { usage: { inputTokens, outputTokens, totalTokens } } : {}),
+        stoppedAt: node.id,
+      }
+      emit({ type: 'run-end', at: Date.now(), result })
+      return result
+    }
+
     if (node.type === 'end') {
+      if (stopAtNodeId !== undefined) {
+        // The target was never reached (e.g. it sits on an unselected if-else
+        // branch): report it instead of emitting a misleading run-end.
+        const target = index.byId.get(stopAtNodeId)
+        throw new StudioError(
+          `未到达目标节点「${target?.data.title ?? stopAtNodeId}」：该节点可能位于未选中的分支`,
+          'PREVIEW_TARGET_NOT_REACHED',
+          400,
+        )
+      }
       const result: StudioRunResult = {
         output: outcome.text,
         steps,

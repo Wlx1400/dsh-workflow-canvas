@@ -540,6 +540,22 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dify-inspector-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.dify-inspector-head .dify-btn-run-to {
+  padding: 3px 8px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .dify-kind-pill {
@@ -929,6 +945,12 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.dify-preview-note {
+  margin-bottom: 5px;
+  color: var(--dify-muted);
+  font-size: 10px;
 }
 
 .dify-run-output {

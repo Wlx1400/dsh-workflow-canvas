@@ -134,6 +134,19 @@ function optionalAppId(args: Record<string, unknown>): string | undefined {
   return args.id
 }
 
+/**
+ * Optional preview target for "run to this node" (/run and /run-stream).
+ * Validated before any stream headers or execution: a provided but invalid
+ * (non-string / empty) value is a plain 400 INVALID_REQUEST.
+ */
+function optionalStopAtNodeId(args: Record<string, unknown>): string | undefined {
+  if (args.stopAtNodeId === undefined || args.stopAtNodeId === null) return undefined
+  if (typeof args.stopAtNodeId !== 'string' || args.stopAtNodeId === '') {
+    throw new StudioError('args.stopAtNodeId 必须是非空字符串', 'INVALID_REQUEST', 400)
+  }
+  return args.stopAtNodeId
+}
+
 /** Stable { message, code } pair for a thrown run error (recording only). */
 function errorInfoOf(error: unknown): { message: string; code: string } {
   const message = error instanceof Error ? error.message : String(error)
@@ -186,7 +199,7 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  *   POST /dify-studio/bootstrap -> { appId, workflow, savedAt, isDefault, warning?, apps, activeId, model, models }
  *        args: { id? }  (loads that app and makes it active; defaults to the active app)
  *   POST /dify-studio/save      -> { id, savedAt, apps }   body { args: { workflow, id? } }
- *   POST /dify-studio/run       -> StudioRunResult        body { args: { workflow?, id?, input? } }
+ *   POST /dify-studio/run       -> StudioRunResult        body { args: { workflow?, id?, input?, stopAtNodeId? } }
  *   POST /dify-studio/run-stream -> NDJSON StudioRunEvent stream; same body as /run
  *   POST /dify-studio/run-history -> RunHistoryPayload    body { args: { id?, limit?, clear? } }
  *   POST /dify-studio/create    -> { id, workflow, savedAt, apps }   args: { name? }
@@ -196,6 +209,15 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  *
  * /run and /run-stream record each completed or failed run into the per-app
  * history (best effort; pre-flight errors are not recorded).
+ *
+ * `args.stopAtNodeId` (optional, non-empty string) turns the run into a
+ * preview/debug run ("run to this node"): execution stops right after the
+ * target node completes and the result carries `stoppedAt`. Preview runs are
+ * never recorded into run history (success or error); normal runs keep
+ * recording unchanged. An unknown target fails with PREVIEW_TARGET_NOT_FOUND,
+ * a target never reached (e.g. on an unselected if-else branch) with
+ * PREVIEW_TARGET_NOT_REACHED — both after run-start, so /run-stream reports
+ * them as an in-band run-error event.
  */
 export function registerStudioRoutes(
   ctx: { get(name: string): unknown; logger?: { warn?(message: string): void } },
@@ -269,6 +291,7 @@ export function registerStudioRoutes(
           return
         }
         if (endpoint === 'run') {
+          const stopAtNodeId = optionalStopAtNodeId(args)
           let workflow
           let loaded: WorkflowLoadResult | undefined
           if (args.workflow !== undefined) {
@@ -283,27 +306,36 @@ export function registerStudioRoutes(
             workflow = loaded.workflow
           }
           const input = typeof args.input === 'string' ? args.input : undefined
+          // Preview runs are debug-only and must not pollute run history.
+          const isPreview = stopAtNodeId !== undefined
           const history = await resolveHistoryTarget(store, args, loaded, workflow)
           const recordInput = effectiveInput(workflow, input)
           const startedAt = Date.now()
           let result: StudioRunResult | undefined
           try {
-            result = await runWorkflow(ctx, config, workflow, input)
+            result = await runWorkflow(ctx, config, workflow, input, undefined, { stopAtNodeId })
           } catch (error) {
-            await recordRunQuietly(store, {
-              appId: history.appId, appName: history.appName, input: recordInput,
-              source: 'run', startedAt, finishedAt: Date.now(), error: errorInfoOf(error),
-            })
+            if (!isPreview) {
+              await recordRunQuietly(store, {
+                appId: history.appId, appName: history.appName, input: recordInput,
+                source: 'run', startedAt, finishedAt: Date.now(), error: errorInfoOf(error),
+              })
+            }
             throw error
           }
-          await recordRunQuietly(store, {
-            appId: history.appId, appName: history.appName, input: recordInput,
-            source: 'run', startedAt, finishedAt: Date.now(), result,
-          })
+          if (!isPreview) {
+            await recordRunQuietly(store, {
+              appId: history.appId, appName: history.appName, input: recordInput,
+              source: 'run', startedAt, finishedAt: Date.now(), result,
+            })
+          }
           sendJson(res, 200, { ok: true, value: result })
           return
         }
         if (endpoint === 'run-stream') {
+          // Validate before any stream headers go out: an invalid preview
+          // target answers with the normal JSON error envelope.
+          const stopAtNodeId = optionalStopAtNodeId(args)
           let workflow
           let loaded: WorkflowLoadResult | undefined
           if (args.workflow !== undefined) {
@@ -322,6 +354,8 @@ export function registerStudioRoutes(
             sendJson(res, 500, { ok: false, error: { message: '流式响应不可用（res.write 缺失）', code: 'STREAM_UNAVAILABLE' } })
             return
           }
+          // Preview runs are debug-only and must not pollute run history.
+          const isPreview = stopAtNodeId !== undefined
           const history = await resolveHistoryTarget(store, args, loaded, workflow)
           const recordInput = effectiveInput(workflow, input)
           const startedAt = Date.now()
@@ -336,18 +370,22 @@ export function registerStudioRoutes(
           try {
             result = await runWorkflow(ctx, config, workflow, input, (event: StudioRunEvent) => {
               res.write?.(`${JSON.stringify(event)}\n`)
-            })
+            }, { stopAtNodeId })
           } catch (error) {
-            await recordRunQuietly(store, {
-              appId: history.appId, appName: history.appName, input: recordInput,
-              source: 'stream', startedAt, finishedAt: Date.now(), error: errorInfoOf(error),
-            })
+            if (!isPreview) {
+              await recordRunQuietly(store, {
+                appId: history.appId, appName: history.appName, input: recordInput,
+                source: 'stream', startedAt, finishedAt: Date.now(), error: errorInfoOf(error),
+              })
+            }
             throw error
           }
-          await recordRunQuietly(store, {
-            appId: history.appId, appName: history.appName, input: recordInput,
-            source: 'stream', startedAt, finishedAt: Date.now(), result,
-          })
+          if (!isPreview) {
+            await recordRunQuietly(store, {
+              appId: history.appId, appName: history.appName, input: recordInput,
+              source: 'stream', startedAt, finishedAt: Date.now(), result,
+            })
+          }
           res.end()
           return
         }

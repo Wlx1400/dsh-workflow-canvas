@@ -15,6 +15,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - **撤销/重做**：工具栏 ↶ / ↷ 或 `Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl/Cmd+Y`；覆盖节点/连线增删、移动、属性编辑与重命名（350 ms 防抖、最多 50 步，输入框聚焦时保留原生文本撤销）；窄面板下工具栏自动分组换行。
 - **流式运行**：`POST /dify-studio/run-stream`（NDJSON）逐步推送 `node-start / node-token / node-end / run-end`；运行面板实时显示当前节点、节点进度与 LLM 逐 token 文本，完成后切换到最终输出与步骤明细；`/run` 一次性接口保持兼容。详见 [docs/STREAMING.md](docs/STREAMING.md)。
 - **运行历史**：每次运行（含失败）按工作流持久化到 `runs/<appId>.json`，保留最近 20 次；运行面板「历史 (N)」可查看成功/失败列表并回放结果或错误，支持清空（确认）；每条记录含输入、结果/错误、耗时、来源（run/stream）与时间。详见 [docs/RUN-HISTORY.md](docs/RUN-HISTORY.md)。
+- **单节点调试（运行到此节点）**：选中节点后点击 Inspector 的「▶ 运行到此节点」，从「开始」沿真实路径执行到该节点即停止；不执行后续节点、不写入运行历史；运行面板显示「运行到此节点 · 节点名」与当前输出、已执行步骤。详见 [docs/NODE-DEBUG.md](docs/NODE-DEBUG.md)。
 - Host 引擎从线性顺序升级为「确定性路径遍历」：if-else true/false 分支、变量赋值、未选分支跳过、环/不可达校验。
 - 画布：分组节点面板、if-else 双出口（true 绿 / false 红）、条件与变量赋值编辑器、变量提示、运行面板分支/变量回显。
 - 真实运行验证：开始 → 条件分支 → 真/假模板 → 结束，输出 `TRUE:ok`，步骤显示 `true 分支`；验证后已恢复原 P0 工作流。
@@ -24,6 +25,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - 真实 GUI 验证：删除 LLM 节点后工具栏/快捷键撤销、重做恢复（撤销后 LLM 与两条边复原）；重命名防抖后撤销恢复原名；全程未保存，`workflows/default.json` 前后 SHA-256 一致。
 - 真实 GUI 验证：临时 `开始 → LLM → 结束`（约 1500 字文章 prompt）运行时，界面先显示「实时输出 · LLM / 等待模型输出… / 开始 完成 / LLM 执行中…」，运行中已渲染部分文本且按钮仍为「运行中…」；完成后显示最终输出，LLM 步骤 **25915 ms**；随后恢复默认工作流。
 - 真实 GUI 验证：默认工作流运行后出现「历史 (1)」，列表显示成功 + 耗时 + 流式标记；点击回放显示「历史记录 · 时间」与完整输出/步骤；临时无效引用运行失败后「历史 (2)」按新→旧显示失败/成功，失败记录可回放错误；「清空历史」确认后列表清空；验证后恢复默认工作流。
+- 真实 GUI 验证：选中 LLM 点击「运行到此节点」→ 仅执行「开始」「LLM」（无「结束」），状态「已运行到节点「LLM」」，无历史按钮；随后完整运行 → 步骤含「结束」且出现「历史 (1)」；`runs/default.json` 只记录完整运行，证明预览不写历史。
 - 测试：Host 冒烟覆盖模板/分支/变量/缺失变量/无效图/旧版迁移/BOM 容忍；tsc、构建、client smoke 通过。
 
 ![Dify Studio P1 分支工作流](docs/screenshot-p1.jpg)
@@ -41,6 +43,8 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ![Dify Studio 流式输出](docs/screenshot-streaming.jpg)
 
 ![Dify Studio 运行历史](docs/screenshot-history.jpg)
+
+![Dify Studio 运行到此节点](docs/screenshot-node-debug.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

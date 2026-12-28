@@ -171,6 +171,8 @@ export interface StudioRunResult {
     outputTokens?: number
     totalTokens?: number
   }
+  /** Only present for preview/debug runs ("run to this node"): the node id where the run stopped early. */
+  stoppedAt?: string
 }
 
 export const STUDIO_WORKFLOW_VERSION = '0.2.0'

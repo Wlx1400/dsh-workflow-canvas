@@ -85,6 +85,8 @@ const zh = {
   'inspector.modelNone': '未检测到可用模型',
   'inspector.endHint': '「结束」节点会把上游输出作为最终结果。',
   'inspector.delete': '删除节点',
+  'inspector.runTo': '运行到此节点',
+  'inspector.runToHint': '从「开始」沿当前有效路径执行到本节点；不执行后续节点，也不写入运行历史。',
   'run.title': '运行结果',
   'run.hint': '点击「运行」执行工作流。',
   'run.empty': '（模型返回为空）',
@@ -99,6 +101,8 @@ const zh = {
   'run.clearHistory': '清空历史',
   'run.clearHistoryConfirm': '确定清空当前工作流的全部运行历史？此操作不可撤销。',
   'run.backToResult': '返回运行结果',
+  'run.previewOutput': '运行到此节点',
+  'run.previewHint': '仅执行到该节点（未执行后续节点，不记录运行历史）',
   'run.step': '节点',
   'run.output': '最终输出',
   'run.live': '实时输出',
@@ -110,7 +114,9 @@ const zh = {
   'status.loading': '正在加载工作流…',
   'status.saved': '已保存',
   'status.running': '正在运行…',
+  'status.runningTo': '正在运行到节点',
   'status.done': '运行完成',
+  'status.ranTo': '已运行到节点',
   'status.dirty': '有未保存的修改',
   'palette.section.basic': '基础',
   'palette.section.model': '模型',
@@ -241,6 +247,8 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.modelNone': 'No model available',
   'inspector.endHint': 'The End node emits the upstream output as the final result.',
   'inspector.delete': 'Delete node',
+  'inspector.runTo': 'Run to this node',
+  'inspector.runToHint': 'Execute from Start along the active path up to this node; later nodes are skipped and no run-history entry is written.',
   'run.title': 'Run result',
   'run.hint': 'Click Run to execute the workflow.',
   'run.empty': '(empty model response)',
@@ -255,6 +263,8 @@ const en: Record<keyof typeof zh, string> = {
   'run.clearHistory': 'Clear history',
   'run.clearHistoryConfirm': 'Clear all run history for this workflow? This cannot be undone.',
   'run.backToResult': 'Back to result',
+  'run.previewOutput': 'Stopped at node',
+  'run.previewHint': 'Executed only up to this node (later nodes skipped; no run-history entry)',
   'run.step': 'Node',
   'run.output': 'Final output',
   'run.live': 'Streaming',
@@ -266,7 +276,9 @@ const en: Record<keyof typeof zh, string> = {
   'status.loading': 'Loading workflow…',
   'status.saved': 'Saved',
   'status.running': 'Running…',
+  'status.runningTo': 'Running to',
   'status.done': 'Run finished',
+  'status.ranTo': 'Stopped at',
   'status.dirty': 'Unsaved changes',
   'palette.section.basic': 'Basic',
   'palette.section.model': 'Model',
@@ -824,6 +836,7 @@ function StudioPage({ locale }: StudioPageProps) {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyBusy, setHistoryBusy] = useState(false)
   const [viewingHistoryId, setViewingHistoryId] = useState<string | null>(null)
+  const [previewTarget, setPreviewTarget] = useState<{ nodeId: string; title: string } | null>(null)
   const [status, setStatus] = useState('')
   const { fitView, screenToFlowPosition } = useReactFlow()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -865,6 +878,7 @@ function StudioPage({ locale }: StudioPageProps) {
     setLiveRun(null)
     setHistoryOpen(false)
     setViewingHistoryId(null)
+    setPreviewTarget(null)
     setError(null)
     window.setTimeout(() => {
       try { fitView({ padding: 0.25, duration: 200 }) } catch { /* node not mounted yet */ }
@@ -1148,7 +1162,7 @@ function StudioPage({ locale }: StudioPageProps) {
     return () => { alive = false }
   }, [currentId, hydrated])
 
-  const handleRun = useCallback(async () => {
+  const executeRun = useCallback(async (preview?: { nodeId: string; title: string }) => {
     if (busy !== null) return
     setBusy('run')
     setError(null)
@@ -1156,7 +1170,8 @@ function StudioPage({ locale }: StudioPageProps) {
     setLiveRun(null)
     setHistoryOpen(false)
     setViewingHistoryId(null)
-    setStatus(t('status.running'))
+    setPreviewTarget(preview ?? null)
+    setStatus(preview ? `${t('status.runningTo')}「${preview.title}」` : t('status.running'))
     try {
       const workflow = toWorkflow()
       const startNode = workflow.workflow.graph.nodes.find((node) => node.type === 'start')
@@ -1165,6 +1180,7 @@ function StudioPage({ locale }: StudioPageProps) {
         workflow,
         id: currentId,
         input: startNode?.data.input ?? '',
+        ...(preview ? { stopAtNodeId: preview.nodeId } : {}),
       }, (event) => {
         if (event.type === 'run-start') {
           setLiveRun({ startedAt: event.at, nodes: [], tokens: {} })
@@ -1204,7 +1220,7 @@ function StudioPage({ locale }: StudioPageProps) {
         }
       }, 600_000)
       if (!final.result) throw new StudioApiError('运行流意外结束（未收到 run-end）', 'STREAM_INCOMPLETE')
-      setStatus(t('status.done'))
+      setStatus(preview ? `${t('status.ranTo')}「${preview.title}」` : t('status.done'))
       setLiveRun(null)
     } catch (reason) {
       setError(errorText(reason))
@@ -1212,13 +1228,23 @@ function StudioPage({ locale }: StudioPageProps) {
       setLiveRun(null)
     } finally {
       setBusy(null)
-      void refreshHistory()
+      if (!preview) void refreshHistory()
     }
   }, [busy, currentId, errorText, refreshHistory, t, toWorkflow])
+
+  const handleRun = useCallback(() => {
+    void executeRun()
+  }, [executeRun])
+
+  const handleRunToSelected = useCallback(() => {
+    if (!selectedNode || !selectedData || busy !== null) return
+    void executeRun({ nodeId: selectedNode.id, title: selectedData.title || selectedNode.id })
+  }, [busy, executeRun, selectedData, selectedNode])
 
   const viewHistoryRecord = useCallback((record: StudioRunRecord) => {
     setHistoryOpen(false)
     setLiveRun(null)
+    setPreviewTarget(null)
     setViewingHistoryId(record.id)
     setStatus(`${t('run.historyView')} · ${formatRunTime(record.startedAt)}`)
     if (record.status === 'success' && record.result) {
@@ -1685,7 +1711,18 @@ function StudioPage({ locale }: StudioPageProps) {
             <>
               <div className="dify-inspector-head">
                 <span className={`dify-kind-pill dify-kind-${selectedData.kind}`}>{selectedData.kind.toUpperCase()}</span>
-                <button className="dify-link-danger" type="button" onClick={deleteSelected}>{t('inspector.delete')}</button>
+                <span className="dify-inspector-head-actions">
+                  <button
+                    className="dify-btn dify-btn-run-to"
+                    type="button"
+                    onClick={handleRunToSelected}
+                    disabled={busy !== null || !hydrated}
+                    title={t('inspector.runToHint')}
+                  >
+                    ▶ {t('inspector.runTo')}
+                  </button>
+                  <button className="dify-link-danger" type="button" onClick={deleteSelected}>{t('inspector.delete')}</button>
+                </span>
               </div>
               <label className="dify-field">
                 <span>{t('inspector.titleField')}</span>
@@ -2181,7 +2218,7 @@ function StudioPage({ locale }: StudioPageProps) {
               <button
                 className="dify-btn is-ghost"
                 type="button"
-                onClick={() => { setRunResult(null); setStatus(''); setViewingHistoryId(null) }}
+                onClick={() => { setRunResult(null); setStatus(''); setViewingHistoryId(null); setPreviewTarget(null) }}
               >
                 {t('run.clear')}
               </button>
@@ -2217,7 +2254,10 @@ function StudioPage({ locale }: StudioPageProps) {
             )
           ) : runResult ? (
             <>
-              <div className="dify-run-output-label">{t('run.output')}</div>
+              <div className="dify-run-output-label">
+                {previewTarget ? `${t('run.previewOutput')} · ${previewTarget.title}` : t('run.output')}
+              </div>
+              {previewTarget && <div className="dify-preview-note">{t('run.previewHint')}</div>}
               <div className="dify-run-output">{runResult.output || t('run.empty')}</div>
               <div className="dify-steps">
                 {runResult.steps.map((step, index) => (

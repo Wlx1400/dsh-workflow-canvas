@@ -2,7 +2,7 @@
 
 DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH 内原生运行 Dify 风格的工作流画布与节点（TypeScript 引擎），**不依赖 Docker**，并与 `dsh-visual-workflow` 完全隔离。
 
-> 当前状态：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 首批节点已落地**（模板、条件分支、变量赋值、变量引用与分支运行），见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点/知识库/发布/监控。
+> 当前状态：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 节点与画布能力已基本落地**（10 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试等），并已启动 **P2 运行监控**；见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点/知识库/发布。
 
 ## P1 首批进展（2026-12-28）
 
@@ -61,6 +61,13 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ![Dify Studio 取消运行](docs/screenshot-cancel.jpg)
 
 ![Dify Studio Answer 节点](docs/screenshot-answer.jpg)
+
+## P2 进展（2026-12-29）
+
+- **运行监控**：工具栏「监控」打开只读聚合面板——总运行次数、成功率、平均耗时、Token 总量（输入/输出）；按工作流统计（运行数、成功率、平均耗时、Token、最近运行）；跨工作流最近运行（状态、应用、时间、耗时、输出/错误预览）。数据来自保留的运行历史（每工作流最近 20 次）；支持刷新与 `Esc`/遮罩关闭。详见 [docs/MONITOR.md](docs/MONITOR.md)。
+- 真实 GUI 验证：4 条真实历史（1 条 LLM 成功 3022 ms / 464 tokens、2 条 Answer 成功、1 条 Answer 失败）→ 监控面板显示 总运行 4、成功率 75.0%、平均耗时 757 ms、Token 464（53 in / 411 out）；按工作流 1 行；最近运行 4 行按新→旧含失败记录；`Esc` 关闭。之后清理测试历史并恢复默认工作流。
+
+![Dify Studio 运行监控](docs/screenshot-monitor.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

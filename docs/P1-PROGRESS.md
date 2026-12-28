@@ -232,4 +232,12 @@
 
 ## 4. 下一步
 
-按 [P1-PLAN.md](./P1-PLAN.md) 继续：仅运行单节点、tool 节点、Agent 节点的审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。
+按 [P1-PLAN.md](./P1-PLAN.md) 继续：仅运行单节点、tool 节点、Agent 节点的审批路径验证。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。P2 运行监控基础版已完成，见下节。
+
+## 5. P2 启动：运行监控基础版（2026-12-29）
+
+- Host（子代理 `monitor-dev` 实现，lead 审阅）：`StudioStore.monitorStats(limit?)` 聚合所有应用保留的运行历史（每应用最近 20 条）与 index 应用列表；`POST /dify-studio/monitor`（`args.limit?` 默认 20、clamp 1–50）返回 `MonitorStats`（totals / apps / recent / retention）；**严格只读**（不迁移、不隔离、不写任何文件；损坏/缺失 runs 按空处理）。指标口径：cancelled 包含于 error（success+error=runs）、successRate/avgMs 空值 null、tokens 缺 totalTokens 用 input+output 补齐、无 usage 记 0；apps 按 runs 降序→appName→appId；recent 按 startedAt 新→旧、preview 空白归一+140 字截断；详见 [MONITOR.md](./MONITOR.md)。
+- Client（lead）：工具栏新增「监控」按钮（busy 时禁用）；打开面板模态框（遮罩/关闭/Esc 可关，刷新重拉）：4 张统计卡（总运行、成功率、平均耗时、Token 总量）、按工作流表格（运行/成功率/平均耗时/Token/最近运行）、最近运行列表（状态/应用/时间·耗时/预览）；无写请求；空数据/加载/失败有对应状态。
+- 真实 GUI 验证：用 4 条真实运行（默认 LLM 成功 3022 ms / 464 tokens；Answer 成功 ×2；Answer 无效引用失败 ×1）打开监控 → 总运行 4（成功 3/失败 1/取消 0）、成功率 75.0%、平均耗时 757 ms（总耗时 3.03 s）、Token 464（输入 53/输出 411）；按工作流 `新工作流` 行 4 / 75.0% / 757 ms / 464 / 02:03:10；最近运行 4 行新→旧含失败记录；`Esc` 关闭；截图 `docs/screenshot-monitor.jpg`。验证后恢复默认工作流与 index（SHA-256 `B147…CB0FF` 一致）、移除测试历史并在界面刷新确认无残留历史按钮。
+- 测试：新增 `tests/monitor-smoke.mjs`（空数据形状、limit clamp、聚合口径/取消计入 error、token 兜底、排序、preview、runs-only app、损坏容忍、只读保证、删除清理）通过；`run-history`、`host`、`stream`、`cancel`、`node-debug`、`answer`、`dify-dsl`、`agent-node`、`client` 冒烟、tsc、构建全部通过。
+- 限制/未覆盖：监控仅统计保留历史（20/应用），无时间序列/趋势/持久聚合；`apps` 用当前应用名、`recent` 用运行当时 appName；真实 GUI 未单独验证多应用行、空数据/失败/刷新中状态与窄窗口（Host 测试覆盖空数据/多应用）。知识库、发布尚未开始；Tool 节点、仅运行单节点、Agent 审批路径仍待做。

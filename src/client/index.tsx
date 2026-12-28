@@ -34,6 +34,7 @@ import {
 } from '../shared/workflow'
 import type { StudioRunEvent } from '../shared/run-events'
 import type { RunHistoryPayload, StudioRunRecord } from '../shared/run-history'
+import type { MonitorStats } from '../shared/monitor'
 
 const NS = 'difyStudio'
 const PANEL_ID = 'dify-studio'
@@ -49,6 +50,7 @@ const zh = {
   'toolbar.save': '保存',
   'toolbar.run': '运行',
   'toolbar.stop': '停止',
+  'toolbar.monitor': '监控',
   'toolbar.reload': '重新加载',
   'toolbar.untitled': '新工作流',
   'toolbar.dirty': '未保存',
@@ -112,6 +114,33 @@ const zh = {
   'run.previewHint': '仅执行到该节点（未执行后续节点，不记录运行历史）',
   'run.stop': '停止运行',
   'run.cancelled': '运行已取消',
+  'monitor.title': '运行监控',
+  'monitor.subtitle': '基于保留的运行历史',
+  'monitor.retention': '每工作流保留最近 20 次运行',
+  'monitor.refresh': '刷新',
+  'monitor.close': '关闭',
+  'monitor.loading': '正在加载监控数据…',
+  'monitor.error': '监控数据加载失败',
+  'monitor.empty': '暂无运行数据',
+  'monitor.totalRuns': '总运行次数',
+  'monitor.successRate': '成功率',
+  'monitor.avgDuration': '平均耗时',
+  'monitor.totalTokens': 'Token 总量',
+  'monitor.success': '成功',
+  'monitor.failed': '失败',
+  'monitor.cancelled': '已取消',
+  'monitor.appsWithRuns': '有运行的工作流',
+  'monitor.totalDuration': '总耗时',
+  'monitor.inputTokens': '输入',
+  'monitor.outputTokens': '输出',
+  'monitor.byWorkflow': '按工作流',
+  'monitor.recentRuns': '最近运行',
+  'monitor.appColumn': '工作流',
+  'monitor.runs': '运行',
+  'monitor.rate': '成功率',
+  'monitor.avg': '平均耗时',
+  'monitor.tokens': 'Token',
+  'monitor.lastRun': '最近运行',
   'run.step': '节点',
   'run.output': '最终输出',
   'run.live': '实时输出',
@@ -217,6 +246,7 @@ const en: Record<keyof typeof zh, string> = {
   'toolbar.save': 'Save',
   'toolbar.run': 'Run',
   'toolbar.stop': 'Stop',
+  'toolbar.monitor': 'Monitor',
   'toolbar.reload': 'Reload',
   'toolbar.untitled': 'New workflow',
   'toolbar.dirty': 'Unsaved',
@@ -280,6 +310,33 @@ const en: Record<keyof typeof zh, string> = {
   'run.previewHint': 'Executed only up to this node (later nodes skipped; no run-history entry)',
   'run.stop': 'Stop run',
   'run.cancelled': 'Run cancelled',
+  'monitor.title': 'Run monitoring',
+  'monitor.subtitle': 'Based on retained run history',
+  'monitor.retention': 'Most recent 20 runs per workflow',
+  'monitor.refresh': 'Refresh',
+  'monitor.close': 'Close',
+  'monitor.loading': 'Loading monitoring data…',
+  'monitor.error': 'Failed to load monitoring data',
+  'monitor.empty': 'No run data yet',
+  'monitor.totalRuns': 'Total runs',
+  'monitor.successRate': 'Success rate',
+  'monitor.avgDuration': 'Avg duration',
+  'monitor.totalTokens': 'Total tokens',
+  'monitor.success': 'success',
+  'monitor.failed': 'failed',
+  'monitor.cancelled': 'cancelled',
+  'monitor.appsWithRuns': 'workflows with runs',
+  'monitor.totalDuration': 'total time',
+  'monitor.inputTokens': 'in',
+  'monitor.outputTokens': 'out',
+  'monitor.byWorkflow': 'By workflow',
+  'monitor.recentRuns': 'Recent runs',
+  'monitor.appColumn': 'Workflow',
+  'monitor.runs': 'Runs',
+  'monitor.rate': 'Success',
+  'monitor.avg': 'Avg',
+  'monitor.tokens': 'Tokens',
+  'monitor.lastRun': 'Last run',
   'run.step': 'Node',
   'run.output': 'Final output',
   'run.live': 'Streaming',
@@ -603,6 +660,20 @@ function formatRunTime(value: string): string {
   }
 }
 
+function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '—'
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`
+}
+
+function formatRate(rate: number | null): string {
+  return rate === null || !Number.isFinite(rate) ? '—' : `${(rate * 100).toFixed(1)}%`
+}
+
+function formatTokens(count: number): string {
+  return new Intl.NumberFormat().format(Number.isFinite(count) ? count : 0)
+}
+
 function runPreview(run: StudioRunRecord): string {
   const raw = run.status === 'success'
     ? (run.result?.output || run.input || '')
@@ -876,6 +947,10 @@ function StudioPage({ locale }: StudioPageProps) {
   const [viewingHistoryId, setViewingHistoryId] = useState<string | null>(null)
   const [previewTarget, setPreviewTarget] = useState<{ nodeId: string; title: string } | null>(null)
   const [runMarks, setRunMarks] = useState<Record<string, RunMark>>({})
+  const [monitorOpen, setMonitorOpen] = useState(false)
+  const [monitor, setMonitor] = useState<MonitorStats | null>(null)
+  const [monitorLoading, setMonitorLoading] = useState(false)
+  const [monitorError, setMonitorError] = useState<string | null>(null)
   const [status, setStatus] = useState('')
   const { fitView, screenToFlowPosition } = useReactFlow()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -1368,6 +1443,37 @@ function StudioPage({ locale }: StudioPageProps) {
     runAbortRef.current?.abort()
   }, [])
 
+  const refreshMonitor = useCallback(async () => {
+    setMonitorLoading(true)
+    setMonitorError(null)
+    try {
+      const stats = await callStudio<MonitorStats>('monitor', { limit: 20 }, 30_000)
+      setMonitor(stats)
+    } catch (reason) {
+      setMonitorError(errorText(reason))
+    } finally {
+      setMonitorLoading(false)
+    }
+  }, [errorText])
+
+  const openMonitor = useCallback(() => {
+    setMonitorOpen(true)
+    void refreshMonitor()
+  }, [refreshMonitor])
+
+  const closeMonitor = useCallback(() => {
+    setMonitorOpen(false)
+  }, [])
+
+  useEffect(() => {
+    if (!monitorOpen) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setMonitorOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [monitorOpen])
+
   const viewHistoryRecord = useCallback((record: StudioRunRecord) => {
     setHistoryOpen(false)
     setLiveRun(null)
@@ -1765,6 +1871,9 @@ function StudioPage({ locale }: StudioPageProps) {
           </button>
           <button className="dify-btn" type="button" onClick={handleSave} disabled={busy !== null || !hydrated}>
             {t('toolbar.save')}
+          </button>
+          <button className="dify-btn" type="button" onClick={openMonitor} disabled={busy !== null || !hydrated}>
+            {t('toolbar.monitor')}
           </button>
           {busy === 'run' ? (
             <button className="dify-btn is-danger" type="button" onClick={handleCancelRun}>
@@ -2448,6 +2557,116 @@ function StudioPage({ locale }: StudioPageProps) {
           )}
         </div>
       </footer>
+
+      {monitorOpen && (
+        <div className="dify-monitor-backdrop" role="presentation" onClick={closeMonitor}>
+          <div
+            className="dify-monitor"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('monitor.title')}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="dify-monitor-head">
+              <div className="dify-monitor-titles">
+                <strong>{t('monitor.title')}</strong>
+                <span>{t('monitor.subtitle')} · {t('monitor.retention')}</span>
+              </div>
+              <span className="dify-monitor-head-actions">
+                <button className="dify-btn" type="button" onClick={() => { void refreshMonitor() }} disabled={monitorLoading}>
+                  {t('monitor.refresh')}
+                </button>
+                <button className="dify-btn is-ghost" type="button" onClick={closeMonitor}>
+                  {t('monitor.close')}
+                </button>
+              </span>
+            </div>
+            <div className="dify-monitor-scroll">
+              {monitorError && (
+                <div className="dify-banner is-error" role="alert">{`${t('monitor.error')}：${monitorError}`}</div>
+              )}
+              {monitorLoading && !monitor ? (
+                <div className="dify-run-empty">{t('monitor.loading')}</div>
+              ) : monitor ? (
+                <>
+                  <div className="dify-monitor-cards">
+                    <div className="dify-monitor-card">
+                      <span>{t('monitor.totalRuns')}</span>
+                      <strong>{monitor.totals.runs}</strong>
+                      <small>
+                        {t('monitor.success')} {monitor.totals.success} · {t('monitor.failed')} {monitor.totals.error} · {t('monitor.cancelled')} {monitor.totals.cancelled}
+                      </small>
+                    </div>
+                    <div className="dify-monitor-card">
+                      <span>{t('monitor.successRate')}</span>
+                      <strong>{formatRate(monitor.totals.successRate)}</strong>
+                      <small>{monitor.totals.appsWithRuns} / {monitor.totals.apps} {t('monitor.appsWithRuns')}</small>
+                    </div>
+                    <div className="dify-monitor-card">
+                      <span>{t('monitor.avgDuration')}</span>
+                      <strong>{monitor.totals.avgMs === null ? '—' : formatDuration(monitor.totals.avgMs)}</strong>
+                      <small>{t('monitor.totalDuration')} {formatDuration(monitor.totals.totalMs)}</small>
+                    </div>
+                    <div className="dify-monitor-card">
+                      <span>{t('monitor.totalTokens')}</span>
+                      <strong>{formatTokens(monitor.totals.totalTokens)}</strong>
+                      <small>
+                        {t('monitor.inputTokens')} {formatTokens(monitor.totals.inputTokens)} · {t('monitor.outputTokens')} {formatTokens(monitor.totals.outputTokens)}
+                      </small>
+                    </div>
+                  </div>
+
+                  <div className="dify-monitor-section-title">{t('monitor.byWorkflow')} ({monitor.apps.length})</div>
+                  <div className="dify-monitor-apps">
+                    <div className="dify-monitor-app-row is-head">
+                      <span>{t('monitor.appColumn')}</span>
+                      <span>{t('monitor.runs')}</span>
+                      <span>{t('monitor.rate')}</span>
+                      <span>{t('monitor.avg')}</span>
+                      <span>{t('monitor.tokens')}</span>
+                      <span>{t('monitor.lastRun')}</span>
+                    </div>
+                    {monitor.apps.map((app) => (
+                      <div key={app.appId} className="dify-monitor-app-row" title={app.appId}>
+                        <span className="dify-monitor-app-name">{app.appName}</span>
+                        <span>{app.runs}</span>
+                        <span>{formatRate(app.successRate)}</span>
+                        <span>{app.avgMs === null ? '—' : formatDuration(app.avgMs)}</span>
+                        <span>{formatTokens(app.totalTokens)}</span>
+                        <span>{app.lastRunAt ? formatRunTime(app.lastRunAt) : '—'}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="dify-monitor-section-title">{t('monitor.recentRuns')} ({monitor.recent.length})</div>
+                  {monitor.recent.length === 0 ? (
+                    <div className="dify-run-empty">{t('monitor.empty')}</div>
+                  ) : (
+                    <div className="dify-monitor-recent">
+                      {monitor.recent.map((run) => (
+                        <div key={`${run.appId}-${run.id}`} className="dify-monitor-recent-row">
+                          <span className={`dify-history-status is-${run.status}`}>
+                            {run.status === 'success' ? t('monitor.success') : run.cancelled ? t('monitor.cancelled') : t('monitor.failed')}
+                          </span>
+                          <span className="dify-monitor-recent-app">{run.appName}</span>
+                          <span className="dify-monitor-recent-time">
+                            {formatRunTime(run.startedAt)} · {formatDuration(run.ms)}
+                          </span>
+                          <span className="dify-monitor-recent-preview" title={run.preview || undefined}>
+                            {run.preview || t('monitor.empty')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="dify-run-empty">{t('monitor.empty')}</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

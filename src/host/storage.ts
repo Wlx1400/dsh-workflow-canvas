@@ -10,6 +10,7 @@ import {
 } from '../shared/workflow'
 import type { StudioRunRecord, StudioRunSource } from '../shared/run-history'
 import type { StudioRunResult, StudioRunStep } from '../shared/workflow'
+import type { MonitorAppStats, MonitorRecentRun, MonitorStats, MonitorTotals } from '../shared/monitor'
 
 export interface StudioHostConfig {
   /** Data directory configured through cordis.patch.yml (`dshHomePath('dify-studio')`). */
@@ -99,6 +100,12 @@ export interface StudioStore {
   recordRun(input: RunRecordInput): Promise<StudioRunRecord>
   listRuns(appId: string, limit?: number): Promise<RunHistoryList>
   clearRuns(appId: string): Promise<void>
+  /**
+   * Aggregated run-monitor statistics across every app (P2). Strictly
+   * read-only: never migrates, quarantines or writes any data file.
+   * `limit` bounds the `recent` list (invalid values fall back to 20, clamped 1..50).
+   */
+  monitorStats(limit?: number): Promise<MonitorStats>
 }
 
 interface AppIndex {
@@ -459,7 +466,187 @@ export function createStore(dataDir: string): StudioStore {
     await writeAtomic(runsPath(appId), JSON.stringify({ version: 1, runs: [] }, null, 2))
   }
 
-  return { dataDir, legacyWorkflowPath, workflowsDir, loadApp, saveApp, createApp, deleteApp, recordRun, listRuns, clearRuns }
+  /**
+   * Read index.json without ever writing or quarantining it (monitor is
+   * strictly read-only); missing/corrupt content is treated as an empty index.
+   */
+  async function readIndexReadOnly(): Promise<AppIndex> {
+    try {
+      const text = (await fs.readFile(indexPath, 'utf8')).replace(/^\uFEFF/, '')
+      const parsed: unknown = JSON.parse(text)
+      if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.apps)) {
+        return { version: 1, activeId: null, apps: [] }
+      }
+      const apps = parsed.apps.map(cleanAppSummary).filter((entry): entry is AppSummary => entry !== null)
+      const activeId = isValidAppId(parsed.activeId) && apps.some((entry) => entry.id === parsed.activeId)
+        ? parsed.activeId as string
+        : apps[0]?.id ?? null
+      return { version: 1, activeId, apps }
+    } catch {
+      return { version: 1, activeId: null, apps: [] }
+    }
+  }
+
+  /** Valid app ids that have a runs file (quarantined `.invalid-` files never match). */
+  async function listRunsAppIdsReadOnly(): Promise<string[]> {
+    try {
+      const names = await fs.readdir(runsDir)
+      const ids: string[] = []
+      for (const name of names) {
+        if (!name.endsWith('.json')) continue
+        const id = name.slice(0, -5)
+        if (isValidAppId(id)) ids.push(id)
+      }
+      return ids
+    } catch {
+      return []
+    }
+  }
+
+  /**
+   * Read one app's history without quarantine (unlike readRunsRaw): corrupt or
+   * missing content is treated as [] so /monitor never fails and never touches disk.
+   */
+  async function readRunsReadOnly(appId: string): Promise<StudioRunRecord[]> {
+    try {
+      const text = (await fs.readFile(runsPath(appId), 'utf8')).replace(/^\uFEFF/, '')
+      const parsed: unknown = JSON.parse(text)
+      if (!isRecord(parsed) || !Array.isArray(parsed.runs)) return []
+      return parsed.runs.filter(isValidRunRecord)
+    } catch {
+      return []
+    }
+  }
+
+  /**
+   * Aggregated monitor statistics across every app (P2).
+   *
+   * Sources: index.json (app list) plus every `runs/<appId>.json` history file
+   * (up to MAX_RUN_HISTORY records per app, newest-first). Index apps with no
+   * history still appear (runs=0, successRate/avgMs/lastRunAt null); runs-only
+   * apps outside the index appear too (appName from the newest record, falling
+   * back to the appId). An empty index additionally yields the virtual
+   * 'default' app (name from defaultWorkflow), mirroring loadApp's behaviour.
+   *
+   * Counting rules: cancelled runs are errors with code RUN_CANCELLED and are
+   * counted inside `error` (success + error === runs, cancelled <= error).
+   * Tokens come from each record's result.usage; a missing totalTokens falls
+   * back to input+output; records without usage contribute 0.
+   *
+   * Ordering (deterministic): apps by runs desc then appName asc then appId asc;
+   * recent merged newest-first by startedAt desc with an id-asc tie-break.
+   */
+  async function monitorStats(limit?: number): Promise<MonitorStats> {
+    const recentLimit = clampRunHistoryLimit(limit)
+    const index = await readIndexReadOnly()
+    const runsOnlyIds = (await listRunsAppIdsReadOnly())
+      .filter((id) => !index.apps.some((app) => app.id === id))
+    const appIds = [...index.apps.map((app) => app.id), ...runsOnlyIds]
+    // Virtual default app when the index is empty (mirrors loadApp's virtualDefault).
+    if (index.apps.length === 0 && !appIds.includes(DEFAULT_APP_ID)) appIds.push(DEFAULT_APP_ID)
+    const indexIdSet = new Set(index.apps.map((app) => app.id))
+
+    const apps: MonitorAppStats[] = []
+    const recentAll: MonitorRecentRun[] = []
+    for (const appId of appIds) {
+      const records = await readRunsReadOnly(appId)
+      // A runs-only app whose file is missing/corrupt/empty contributes nothing
+      // (treated as empty per the fault-tolerance rule); index apps and the
+      // virtual default always appear.
+      if (!indexIdSet.has(appId) && appId !== DEFAULT_APP_ID && records.length === 0) continue
+      let success = 0
+      let error = 0
+      let cancelled = 0
+      let totalMs = 0
+      let inputTokens = 0
+      let outputTokens = 0
+      let totalTokens = 0
+      let lastRunAt: string | null = null
+      let latest: StudioRunRecord | undefined
+      for (const record of records) {
+        if (record.status === 'success') success += 1
+        else {
+          error += 1
+          if (isCancelledRun(record)) cancelled += 1
+        }
+        totalMs += record.ms
+        if (lastRunAt === null || record.startedAt > lastRunAt) lastRunAt = record.startedAt
+        if (latest === undefined || record.startedAt >= latest.startedAt) latest = record
+        const tokens = recordTokens(record)
+        inputTokens += tokens.input
+        outputTokens += tokens.output
+        totalTokens += tokens.total
+        recentAll.push({
+          id: record.id,
+          appId: record.appId,
+          appName: record.appName,
+          status: record.status,
+          cancelled: isCancelledRun(record),
+          startedAt: record.startedAt,
+          ms: record.ms,
+          preview: previewOf(record),
+          ...(record.status === 'error' && typeof record.error?.code === 'string' && record.error.code !== ''
+            ? { errorCode: record.error.code }
+            : {}),
+        })
+      }
+      const runs = records.length
+      const indexName = index.apps.find((app) => app.id === appId)?.name
+      const appName = indexName
+        ?? (latest !== undefined && latest.appName !== '' ? latest.appName : undefined)
+        ?? (appId === DEFAULT_APP_ID ? defaultWorkflow().app.name : appId)
+      apps.push({
+        appId,
+        appName,
+        runs,
+        success,
+        error,
+        cancelled,
+        successRate: runs > 0 ? success / runs : null,
+        totalMs,
+        avgMs: runs > 0 ? totalMs / runs : null,
+        lastRunAt,
+        inputTokens,
+        outputTokens,
+        totalTokens,
+      })
+    }
+
+    // Deterministic ordering: runs desc, then appName asc, then appId asc.
+    apps.sort((a, b) => b.runs - a.runs
+      || (a.appName < b.appName ? -1 : a.appName > b.appName ? 1 : 0)
+      || (a.appId < b.appId ? -1 : a.appId > b.appId ? 1 : 0))
+    // Newest first; ties broken by id ascending for determinism.
+    recentAll.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0)
+      || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+
+    const totalRuns = apps.reduce((sum, app) => sum + app.runs, 0)
+    const totalSuccess = apps.reduce((sum, app) => sum + app.success, 0)
+    const totalMs = apps.reduce((sum, app) => sum + app.totalMs, 0)
+    const totals: MonitorTotals = {
+      apps: apps.length,
+      appsWithRuns: apps.filter((app) => app.runs > 0).length,
+      runs: totalRuns,
+      success: totalSuccess,
+      error: apps.reduce((sum, app) => sum + app.error, 0),
+      cancelled: apps.reduce((sum, app) => sum + app.cancelled, 0),
+      successRate: totalRuns > 0 ? totalSuccess / totalRuns : null,
+      totalMs,
+      avgMs: totalRuns > 0 ? totalMs / totalRuns : null,
+      inputTokens: apps.reduce((sum, app) => sum + app.inputTokens, 0),
+      outputTokens: apps.reduce((sum, app) => sum + app.outputTokens, 0),
+      totalTokens: apps.reduce((sum, app) => sum + app.totalTokens, 0),
+    }
+    return {
+      generatedAt: new Date().toISOString(),
+      totals,
+      apps,
+      recent: recentAll.slice(0, recentLimit),
+      retention: { perAppLimit: MAX_RUN_HISTORY },
+    }
+  }
+
+  return { dataDir, legacyWorkflowPath, workflowsDir, loadApp, saveApp, createApp, deleteApp, recordRun, listRuns, clearRuns, monitorStats }
 }
 
 /** Clamp a requested history limit into 1..50; anything non-finite falls back to 20. */
@@ -518,4 +705,35 @@ function isValidRunRecord(value: unknown): value is StudioRunRecord {
   if (typeof value.startedAt !== 'string' || typeof value.finishedAt !== 'string') return false
   if (typeof value.ms !== 'number' || !Number.isFinite(value.ms)) return false
   return true
+}
+
+function finiteNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
+/** Token contribution of one record; missing/invalid usage counts as zero. */
+function recordTokens(record: StudioRunRecord): { input: number; output: number; total: number } {
+  const usage = isRecord(record.result?.usage) ? record.result?.usage as Record<string, unknown> : undefined
+  if (!usage) return { input: 0, output: 0, total: 0 }
+  const input = finiteNumber(usage.inputTokens)
+  const output = finiteNumber(usage.outputTokens)
+  // totalTokens falls back to input+output when absent.
+  const total = typeof usage.totalTokens === 'number' && Number.isFinite(usage.totalTokens) ? usage.totalTokens : input + output
+  return { input, output, total }
+}
+
+const PREVIEW_MAX = 140
+
+/** Preview text for one recent run: whitespace-flattened, trimmed, truncated to 140 chars + '…'. */
+function previewOf(record: StudioRunRecord): string {
+  const raw = record.status === 'success'
+    ? (typeof record.result?.output === 'string' ? record.result.output : '')
+    : (typeof record.error?.message === 'string' ? record.error.message : '')
+  const flat = raw.replace(/\s+/g, ' ').trim()
+  return flat.length > PREVIEW_MAX ? `${flat.slice(0, PREVIEW_MAX)}…` : flat
+}
+
+/** A cancelled run is an error record whose error code is RUN_CANCELLED. */
+function isCancelledRun(record: StudioRunRecord): boolean {
+  return record.status === 'error' && record.error?.code === 'RUN_CANCELLED'
 }

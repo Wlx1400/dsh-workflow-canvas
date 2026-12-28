@@ -18,6 +18,7 @@
   min-width: 0;
   max-width: 100%;
   container-type: inline-size;
+  position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1210,5 +1211,203 @@
 
   .dify-brand-sub {
     display: none;
+  }
+}
+
+.dify-monitor-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(4, 6, 10, 0.68);
+  backdrop-filter: blur(2px);
+}
+
+.dify-monitor {
+  width: min(900px, 96%);
+  max-height: 90%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--dify-border-strong);
+  border-radius: 14px;
+  background: var(--dify-surface);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+
+.dify-monitor-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--dify-border);
+}
+
+.dify-monitor-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dify-monitor-titles strong {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.dify-monitor-titles span {
+  color: var(--dify-muted);
+  font-size: 11px;
+}
+
+.dify-monitor-head-actions {
+  display: flex;
+  flex: none;
+  gap: 7px;
+}
+
+.dify-monitor-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 18px;
+}
+
+.dify-monitor-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.dify-monitor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--dify-border);
+  border-radius: 10px;
+  background: var(--dify-surface-2);
+}
+
+.dify-monitor-card > span {
+  color: var(--dify-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.dify-monitor-card > strong {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.dify-monitor-card > small {
+  color: var(--dify-muted);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dify-monitor-section-title {
+  margin-top: 4px;
+  color: var(--dify-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.dify-monitor-apps,
+.dify-monitor-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dify-monitor-app-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) 52px 62px 74px 78px minmax(0, 1.2fr);
+  gap: 8px;
+  align-items: center;
+  padding: 5px 8px;
+  border: 1px solid var(--dify-border);
+  border-radius: 6px;
+  background: var(--dify-surface-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dify-monitor-app-row.is-head {
+  padding-top: 0;
+  padding-bottom: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--dify-muted);
+  font-size: 10px;
+}
+
+.dify-monitor-app-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.dify-monitor-recent-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 0.9fr) auto minmax(0, 1.8fr);
+  gap: 8px;
+  align-items: center;
+  padding: 5px 8px;
+  border: 1px solid var(--dify-border);
+  border-radius: 6px;
+  background: var(--dify-surface-2);
+  font-size: 11px;
+}
+
+.dify-monitor-recent-app {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.dify-monitor-recent-time {
+  color: var(--dify-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.dify-monitor-recent-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dify-muted);
+}
+
+@container (max-width: 760px) {
+  .dify-monitor {
+    width: 98%;
+  }
+
+  .dify-monitor-app-row {
+    grid-template-columns: minmax(0, 1.4fr) 40px 56px 64px 64px minmax(0, 1fr);
+    gap: 6px;
   }
 }

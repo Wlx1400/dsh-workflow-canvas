@@ -206,6 +206,7 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  *   POST /dify-studio/run       -> StudioRunResult        body { args: { workflow?, id?, input?, stopAtNodeId? } }
  *   POST /dify-studio/run-stream -> NDJSON StudioRunEvent stream; same body as /run
  *   POST /dify-studio/run-history -> RunHistoryPayload    body { args: { id?, limit?, clear? } }
+ *   POST /dify-studio/monitor   -> MonitorStats             body { args: { limit? } }
  *   POST /dify-studio/create    -> { id, workflow, savedAt, apps }   args: { name? }
  *   POST /dify-studio/delete    -> { activeId, apps, workflow, savedAt, isDefault }  args: { id }
  *   POST /dify-studio/import-dsl -> { workflow, warnings, skippedNodes? }  args: { dsl }
@@ -228,6 +229,11 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  * is aborted through an AbortSignal and fails with RUN_CANCELLED (499). A
  * cancelled stream run is recorded into history as status:'error' with
  * code RUN_CANCELLED (previews stay unrecorded). /run has no cancellation.
+ *
+ * /monitor aggregates the per-app run history into MonitorStats (totals,
+ * per-app stats, newest-first recent runs). It is strictly read-only and never
+ * touches run-history behaviour. `args.limit` (optional) bounds the `recent`
+ * list: non-numeric/invalid values fall back to 20 and clamp into 1..50.
  */
 export function registerStudioRoutes(
   ctx: { get(name: string): unknown; logger?: { warn?(message: string): void } },
@@ -430,6 +436,13 @@ export function registerStudioRoutes(
           }
           const payload = await store.listRuns(appId, limit)
           sendJson(res, 200, { ok: true, value: { appId, runs: payload.runs, total: payload.total, limit: payload.limit } })
+          return
+        }
+        if (endpoint === 'monitor') {
+          // Aggregated run-monitor stats (P2): read-only across every app;
+          // an invalid/missing limit falls back to 20 and clamps into 1..50.
+          const stats = await store.monitorStats(clampRunHistoryLimit(args.limit))
+          sendJson(res, 200, { ok: true, value: stats })
           return
         }
         if (endpoint === 'import-dsl') {

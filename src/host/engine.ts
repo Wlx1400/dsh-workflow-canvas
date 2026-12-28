@@ -1,6 +1,7 @@
 import { StudioError } from './errors'
 import { executeNode, type NodeExecutionOutcome } from './nodes'
 import type { StudioHostConfig } from './storage'
+import type { StudioRunEvent } from '../shared/run-events'
 import type {
   StudioEdge,
   StudioNode,
@@ -131,7 +132,12 @@ export async function runWorkflow(
   config: StudioHostConfig,
   workflow: StudioWorkflow,
   requestedInput?: string,
+  onEvent?: (event: StudioRunEvent) => void,
 ): Promise<StudioRunResult> {
+  const emit = (event: StudioRunEvent): void => {
+    onEvent?.(event)
+  }
+  emit({ type: 'run-start', at: Date.now() })
   let index: GraphIndex
   try {
     index = buildIndex(workflow)
@@ -150,15 +156,18 @@ export async function runWorkflow(
   let outputTokens = 0
   let totalTokens = 0
   let hasUsage = false
+  let order = 0
 
   while (current) {
     if (visited.has(current.id)) throw invalid('工作流存在环')
     visited.add(current.id)
     const node = current
+    order += 1
+    emit({ type: 'node-start', at: Date.now(), nodeId: node.id, nodeType: node.type, title: node.data.title, index: order })
     const startedAt = Date.now()
     let outcome: NodeExecutionOutcome
     try {
-      outcome = await executeNode(node.type, { node, input, variables, outputs, config, ctx })
+      outcome = await executeNode(node.type, { node, input, variables, outputs, config, ctx, ...(onEvent ? { emit } : {}) })
     } catch (error) {
       if (error instanceof StudioError) {
         throw new StudioError(`节点「${node.data.title}」失败：${error.message}`, error.code, error.status)
@@ -181,6 +190,7 @@ export async function runWorkflow(
     if (outcome.provider) step.provider = outcome.provider
     if (outcome.model) step.model = outcome.model
     steps.push(step)
+    emit({ type: 'node-end', at: Date.now(), nodeId: node.id, step })
 
     if (outcome.usage) {
       hasUsage = true
@@ -190,12 +200,14 @@ export async function runWorkflow(
     }
 
     if (node.type === 'end') {
-      return {
+      const result: StudioRunResult = {
         output: outcome.text,
         steps,
         variables,
         ...(hasUsage ? { usage: { inputTokens, outputTokens, totalTokens } } : {}),
       }
+      emit({ type: 'run-end', at: Date.now(), result })
+      return result
     }
 
     const handle = node.type === 'if-else'

@@ -1,6 +1,6 @@
 # P1 计划：从单链路 P0 到多节点工作流 MVP
 
-> 状态：**进行中**（2026-12-29：P1.0 完成；9 类节点（含真实 DSH Agent）、多工作流、Dify DSL 子集导入导出、撤销/重做已落地并实测，见 [P1-PROGRESS.md](./P1-PROGRESS.md)）
+> 状态：**进行中**（2026-12-29：P1.0 完成；9 类节点（含真实 DSH Agent）、多工作流、Dify DSL 子集导入导出、撤销/重做、流式运行已落地并实测，见 [P1-PROGRESS.md](./P1-PROGRESS.md)）
 > 目标：在 DSH 内以原生插件形式提供可用的 Dify 风格工作流编辑器与执行器；无需 Docker/Python 服务。
 > 量级：约 4–6 周（一名熟悉 React/TS 与 DSH 插件的开发者 + AI 辅助）；以 P1.0 细化后的清单为准。
 
@@ -14,13 +14,13 @@
   - 分支（if-else）与显式条件边；
   - 节点级输入/输出/耗时/用量/错误记录；运行历史。
 - 从 P0 的 `StudioWorkflow` 平滑迁移；保存旧 `workflow.json` 仍可加载。
-- 运行协议：P1 先做 HTTP 一次性返回 + 步骤明细；同时把执行事件设计成可流式（为 P2 流式做准备）。
+- 运行协议：保留 HTTP 一次性 `/run` + 步骤明细；新增 NDJSON `/run-stream` 事件流（节点事件 + LLM token），运行面板实时显示（2026-12-29 已落地）。
 
 ### 1.2 节点（Batch A 精简版，按优先级）
 
 | 优先级 | 节点 | 说明 |
 |---|---|---|
-| P1 | `llm`（增强） | 变量选择器、模型覆盖 UI（provider/model/reasoningEffort）、temperature、流式输出（P1 后段） |
+| P1 | `llm`（增强） | 变量选择器、模型覆盖 UI（provider/model/reasoningEffort）、temperature、流式输出（已落地） |
 | P1 | `if-else` | 条件表达式/比较运算；显式分支；DSH 变量引用 |
 | P1 | `code` | 执行 Python/JS 片段：经 DSH 沙箱/受控本机进程，不走 Dify sandbox；明确禁止网络或按策略控制 |
 | P1 | `http` | 带 SSRF 防护的 HTTP 请求（或先复用 DSH web fetch 能力）；超时/错误处理 |
@@ -57,9 +57,9 @@
 | 里程碑 | 内容 | 验收 |
 |---|---|---|
 | P1.0（2–3 天） | 节点/变量/图模型设计定稿；拆分 `engine/`、`nodes/`、`shared/schema`；向后兼容 P0 数据；制定节点 I/O 契约 | **已完成**（2026-12-28）：[P1.0-DESIGN.md](./P1.0-DESIGN.md)；P0 测试通过 |
-| P1.1（1 周） | 节点注册表；start/end/answer/llm（增强）/template；变量池；多工作流/保存 | **基本完成**：start/end/llm/template/if-else/variable-assigner 已落地；多工作流与 LLM 模型覆盖 UI 已完成；answer 待做 |
+| P1.1（1 周） | 节点注册表；start/end/answer/llm（增强）/template；变量池；多工作流/保存 | **基本完成**：start/end/llm/template/if-else/variable-assigner 已落地；多工作流、LLM 模型覆盖 UI、流式输出已完成；answer 待做 |
 | P1.2（1–1.5 周） | if-else 显式分支；code（DSH 沙箱）；http；variable-assigner | **基本完成**：if-else / variable-assigner / code / http 已落地并实测；tool 等后续节点待做 |
-| P1.3（1–1.5 周） | 画布体验：分类面板、变量选择器、节点状态/运行历史、撤销重做、连线校验、多工作流 | **部分完成**：分类面板、多工作流（新建/切换/删除/命名）、撤销/重做已落地并实测；变量选择器/运行历史/连线校验待做 |
+| P1.3（1–1.5 周） | 画布体验：分类面板、变量选择器、节点状态/运行历史、撤销重做、连线校验、多工作流 | **部分完成**：分类面板、多工作流（新建/切换/删除/命名）、撤销/重做、流式节点状态已落地并实测；变量选择器/运行历史/连线校验待做 |
 | P1.4（1 周） | Dify DSL 子集导入导出；测试与文档；性能/大小检查 | **已完成（2026-12-28）**：适配器 + API + 导入/导出按钮；真实 GUI 导入样例并运行输出 `Imported: hello from dify`；测试全绿；有损项见 [DIFY-DSL.md](./DIFY-DSL.md) |
 
 ## 3. 验收标准（P1 完成）

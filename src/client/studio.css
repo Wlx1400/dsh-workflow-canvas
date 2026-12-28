@@ -880,6 +880,74 @@
   word-break: break-word;
 }
 
+.dify-run-live {
+  min-height: 34px;
+}
+
+.dify-run-waiting {
+  color: var(--dify-muted);
+}
+
+.dify-caret {
+  display: inline-block;
+  width: 7px;
+  height: 13px;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--dify-text);
+  animation: dify-blink 1s steps(2, start) infinite;
+}
+
+@keyframes dify-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+.dify-run-live-node {
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--dify-muted);
+}
+
+.dify-live-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.dify-live-node {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 8px;
+  border: 1px solid var(--dify-border);
+  border-radius: 6px;
+  background: var(--dify-surface-2);
+  font-size: 11px;
+}
+
+.dify-live-state {
+  margin-left: auto;
+  color: var(--dify-muted);
+  font-size: 10px;
+}
+
+.dify-live-node.is-running .dify-live-state {
+  color: var(--dify-accent);
+}
+
+.dify-live-node.is-running .dify-step-dot {
+  animation: dify-pulse 1s ease-in-out infinite;
+}
+
+@keyframes dify-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
 .dify-steps {
   display: flex;
   flex-direction: column;

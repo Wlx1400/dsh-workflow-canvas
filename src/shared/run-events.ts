@@ -1,0 +1,27 @@
+import type { StudioNodeKind, StudioRunResult, StudioRunStep } from './workflow'
+
+/**
+ * Streaming run events emitted by the Host NDJSON endpoint
+ * `POST /dify-studio/run-stream` (one JSON object per line).
+ *
+ * Event order for a successful run:
+ *   run-start -> (node-start -> node-token* -> node-end)* -> run-end
+ * Any failure after the stream starts is reported as a single `run-error`;
+ * pre-flight failures (bad request, untrusted origin) use the normal JSON error
+ * envelope with a non-2xx status instead.
+ */
+export type StudioRunEvent =
+  | { type: 'run-start'; at: number }
+  | {
+    type: 'node-start'
+    at: number
+    nodeId: string
+    nodeType: StudioNodeKind
+    title: string
+    /** 1-based execution order along the active path. */
+    index: number
+  }
+  | { type: 'node-token'; at: number; nodeId: string; delta: string }
+  | { type: 'node-end'; at: number; nodeId: string; step: StudioRunStep }
+  | { type: 'run-end'; at: number; result: StudioRunResult }
+  | { type: 'run-error'; at: number; error: { message: string; code: string } }

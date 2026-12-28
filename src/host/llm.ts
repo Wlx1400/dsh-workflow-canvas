@@ -51,6 +51,8 @@ export interface ModelCallRequest {
   model?: string
   reasoningEffort?: string
   temperature?: number
+  /** Optional sink for visible text deltas, invoked synchronously per `text-delta` chunk. */
+  onTextDelta?: (delta: string) => void
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -227,6 +229,13 @@ export async function callModel(
       const type = rawChunk.type
       if (type === 'text-delta' && typeof rawChunk.text === 'string') {
         text += rawChunk.text
+        if (request.onTextDelta) {
+          try {
+            request.onTextDelta(rawChunk.text)
+          } catch {
+            // A failing delta sink must never interrupt the model call.
+          }
+        }
       } else if (type === 'block-end' && isRecord(rawChunk.block) && rawChunk.block.type === 'text' && typeof rawChunk.block.text === 'string') {
         blockTexts.push(rawChunk.block.text)
       } else if (type === 'usage' && isRecord(rawChunk.usage)) {

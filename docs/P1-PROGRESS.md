@@ -1,6 +1,6 @@
 # P1 进度记录（2026-12-28）
 
-状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点、撤销/重做已完成**（9 类节点 + 多工作流 + DSL + 画布历史）。Tool / Answer、流式输出仍在后续批次。
+状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点、撤销/重做、流式运行已完成**（9 类节点 + 多工作流 + DSL + 画布历史 + 流式事件）。Tool / Answer、运行历史仍在后续批次。
 
 ## 1. 本轮完成
 
@@ -144,6 +144,18 @@
 - 测试：`tsc --noEmit`、构建、`host-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke` 全部通过（本轮仅 Client 改动）。
 - 未覆盖/限制：拖拽节点与连线、节点属性编辑后的撤销未逐一手工验证（与删除/重命名共用同一快照路径）；历史逻辑在组件内，暂无独立单元测试（GUI 实测 + tsc）；切换应用/重新加载会清空历史；撤销回已保存内容后仍标「未保存」（不做自动比对）；截图见 `docs/screenshot-undo.jpg`。
 
+### 1.12 流式运行（NDJSON 事件 + 实时输出面板，2026-12-29 追加）
+
+- Host（子代理 `stream-dev` 实现，lead 审阅）：新增共享契约 `src/shared/run-events.ts`（`run-start / node-start / node-token / node-end / run-end / run-error`）与 `POST /dify-studio/run-stream` NDJSON 端点；`runWorkflow` 增加可选 `onEvent` 第 5 参数，`node-start/node-end` 与最终 result 步骤一致；`callModel` 增加可选 `onTextDelta`，仅 LLM 节点发出 `node-token`；流已开始后的错误由 HTTP 层以 `run-error` 带内发出（不重复写 JSON）；`/run` 保持兼容。详见 [STREAMING.md](./STREAMING.md)。
+- Client（lead）：`callStudioStream` 以 `fetch` 流 + `TextDecoder` 按行解析 NDJSON；`handleRun` 切换到 `/run-stream`，维护 `liveRun`（节点进度 + 每节点 token 累积）；运行面板新增「实时输出 · 当前节点」、流式文本 + 光标、等待占位与节点状态列表，完成后无缝切换到最终输出/步骤；`run-error`/断流会清空实时态并显示错误。
+- 真实 GUI 验证（临时 `开始 → LLM → 结束`，prompt 要求约 1500 字文章，默认模型 `qwen-token-plan-cn/deepseek-v4.1-flash`）：
+  - 运行开始约 1.8–2.1 s：工具栏按钮「运行中…」、运行面板「正在运行…」「实时输出 · LLM」「等待模型输出…」，节点列表「开始 完成 / LLM 执行中…」；
+  - 运行中截图（`docs/screenshot-streaming.jpg`）已显示部分输出文本，同时按钮仍为「运行中…」，证明边生成边渲染；
+  - 完成后「运行完成」+「最终输出」+ 步骤明细；LLM 步骤 **25915 ms**，输出长度与实时预览开头一致；
+  - 验证后恢复 `workflows/default.json`（1468 字节，SHA-256 `B147…CB0FF` 与备份一致）。
+- 测试：`tests/stream-smoke.mjs`（fake LLM）覆盖事件顺序、token 拼接=最终文本、node-end.step 与 result.steps 一致、流中 run-error（含无效图）、前置 JSON 错误、`STREAM_UNAVAILABLE`、`/run` 兼容；`host-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke`、tsc、构建全部通过。
+- 限制/未覆盖：无取消（客户端断开不会中止 Host 运行）；仅 LLM 发 token，Agent/HTTP/Code 只显示节点进度；无事件重放；真实 GUI 未单独验证流中错误/超时（fake 测试与错误事件契约覆盖）；长输出时实时节点列表位于滚动区下方（短输出时可同时看到）；Client 不降级到 `/run`。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -152,11 +164,11 @@
 
 - P1 后续节点：`answer`、`tool`、`question-classifier` / `parameter-extractor`；
 - 变量选择器目前为「可用变量面板 + 点击复制」，尚未做成自动插入当前输入框的光标位置；单节点调试、边缘校验 UI 待做；
-- 流式输出、运行历史（多工作流与命名、撤销重做已具备并实测）；
+- 运行历史（多工作流与命名、撤销重做、流式输出已具备并实测）；
 - Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
 - 视觉回归：浅色主题、拖拽新增节点/连线的自动 UI 测试（窄容器已在约 175% 界面缩放实测；本轮真实 GUI 验证为手工点击 + 临时工作流文件）；
 - Agent 节点的审批/取消/超时真实路径与 cwd 工具边界待补测。
 
 ## 4. 下一步
 
-按 [P1-PLAN.md](./P1-PLAN.md) 继续：流式输出/运行历史、answer/tool 节点、Agent 节点的模型覆盖 UI 与审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。
+按 [P1-PLAN.md](./P1-PLAN.md) 继续：运行历史/单节点调试、answer/tool 节点、Agent 节点的模型覆盖 UI 与审批路径验证；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。

@@ -6,6 +6,7 @@ import { executeAgentNode } from './agent-node'
 import { compareValues, resolveTemplate, type TemplateContext } from './template'
 import type { StudioHostConfig } from './storage'
 import type { StudioNode, StudioNodeKind } from '../shared/workflow'
+import type { StudioRunEvent } from '../shared/run-events'
 
 /** State visible to a node executor. `variables` and `outputs` are live maps. */
 export interface NodeExecutionInput {
@@ -15,6 +16,8 @@ export interface NodeExecutionInput {
   outputs: Record<string, Record<string, string>>
   config: StudioHostConfig
   ctx: { get(name: string): unknown }
+  /** Optional event sink for streaming runs; only set when the caller passes one. */
+  emit?: (event: StudioRunEvent) => void
 }
 
 export interface NodeExecutionOutcome {
@@ -59,6 +62,13 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       ...(data.model ? { model: data.model } : {}),
       ...(data.reasoningEffort ? { reasoningEffort: data.reasoningEffort } : {}),
       ...(typeof data.temperature === 'number' ? { temperature: data.temperature } : {}),
+      ...(exec.emit
+        ? {
+          onTextDelta: (delta: string) => {
+            exec.emit?.({ type: 'node-token', at: Date.now(), nodeId: exec.node.id, delta })
+          },
+        }
+        : {}),
     })
     return {
       text: result.text,

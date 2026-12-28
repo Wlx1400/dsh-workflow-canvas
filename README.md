@@ -13,6 +13,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 9 类节点映射（Agent 为占位导出/简化导入；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/dify-studio/exports/*.dify.yml`。
 - **Agent 节点**：通过 DSH 官方 `agents.create` + `followup` 运行真实 Agent（带工具循环、权限/审批/沙箱），可使用 preset、工作目录（cwd）、超时与步数软上限；会话按 DSH 正常会话持久化。详见 [docs/AGENT-NODE.md](docs/AGENT-NODE.md)。
 - **撤销/重做**：工具栏 ↶ / ↷ 或 `Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl/Cmd+Y`；覆盖节点/连线增删、移动、属性编辑与重命名（350 ms 防抖、最多 50 步，输入框聚焦时保留原生文本撤销）；窄面板下工具栏自动分组换行。
+- **流式运行**：`POST /dify-studio/run-stream`（NDJSON）逐步推送 `node-start / node-token / node-end / run-end`；运行面板实时显示当前节点、节点进度与 LLM 逐 token 文本，完成后切换到最终输出与步骤明细；`/run` 一次性接口保持兼容。详见 [docs/STREAMING.md](docs/STREAMING.md)。
 - Host 引擎从线性顺序升级为「确定性路径遍历」：if-else true/false 分支、变量赋值、未选分支跳过、环/不可达校验。
 - 画布：分组节点面板、if-else 双出口（true 绿 / false 红）、条件与变量赋值编辑器、变量提示、运行面板分支/变量回显。
 - 真实运行验证：开始 → 条件分支 → 真/假模板 → 结束，输出 `TRUE:ok`，步骤显示 `true 分支`；验证后已恢复原 P0 工作流。
@@ -20,6 +21,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - 真实 GUI 验证：多工作流「新建 → 删除」；导出默认工作流到 `exports/…dify.yml`；导入 `docs/examples/sample.dify.yml` 后运行输出 `Imported: hello from dify`。
 - 真实 GUI 验证：`开始 → Agent → 结束` 任务“列当前目录 3 项并总结”，Agent 用 `pwsh` 工具完成（3269 ms，会话日志含 tool/call + tool/result）；默认 cwd 为 DSH profile 目录，编程任务请填写 cwd。
 - 真实 GUI 验证：删除 LLM 节点后工具栏/快捷键撤销、重做恢复（撤销后 LLM 与两条边复原）；重命名防抖后撤销恢复原名；全程未保存，`workflows/default.json` 前后 SHA-256 一致。
+- 真实 GUI 验证：临时 `开始 → LLM → 结束`（约 1500 字文章 prompt）运行时，界面先显示「实时输出 · LLM / 等待模型输出… / 开始 完成 / LLM 执行中…」，运行中已渲染部分文本且按钮仍为「运行中…」；完成后显示最终输出，LLM 步骤 **25915 ms**；随后恢复默认工作流。
 - 测试：Host 冒烟覆盖模板/分支/变量/缺失变量/无效图/旧版迁移/BOM 容忍；tsc、构建、client smoke 通过。
 
 ![Dify Studio P1 分支工作流](docs/screenshot-p1.jpg)
@@ -33,6 +35,8 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ![Dify Studio Agent 节点](docs/screenshot-agent.jpg)
 
 ![Dify Studio 撤销/重做](docs/screenshot-undo.jpg)
+
+![Dify Studio 流式输出](docs/screenshot-streaming.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

@@ -32,6 +32,7 @@ import {
   type StudioWorkflow,
   type VariableAssignment,
 } from '../shared/workflow'
+import type { StudioRunEvent } from '../shared/run-events'
 
 const NS = 'difyStudio'
 const PANEL_ID = 'dify-studio'
@@ -89,6 +90,10 @@ const zh = {
   'run.clear': '清空',
   'run.step': '节点',
   'run.output': '最终输出',
+  'run.live': '实时输出',
+  'run.liveWaiting': '等待模型输出…',
+  'run.nodeRunning': '执行中…',
+  'run.nodeDone': '完成',
   'run.defaultInput': '请输入要处理的内容',
   'run.confirmReload': '有未保存的修改，确定重新加载？',
   'status.loading': '正在加载工作流…',
@@ -231,6 +236,10 @@ const en: Record<keyof typeof zh, string> = {
   'run.clear': 'Clear',
   'run.step': 'Node',
   'run.output': 'Final output',
+  'run.live': 'Streaming',
+  'run.liveWaiting': 'Waiting for model output…',
+  'run.nodeRunning': 'running…',
+  'run.nodeDone': 'done',
   'run.defaultInput': 'Enter the text to process',
   'run.confirmReload': 'There are unsaved changes. Reload anyway?',
   'status.loading': 'Loading workflow…',
@@ -352,6 +361,20 @@ interface AppSummary {
   updatedAt: string | null
 }
 
+interface LiveRunNode {
+  nodeId: string
+  nodeType: StudioNodeKind
+  title: string
+  index: number
+  status: 'running' | 'done'
+}
+
+interface LiveRunState {
+  startedAt: number
+  nodes: LiveRunNode[]
+  tokens: Record<string, string>
+}
+
 interface SavePayload {
   id: string
   savedAt: string
@@ -414,6 +437,99 @@ async function callStudio<T>(endpoint: string, args: Record<string, unknown> = {
     }
     if (!('value' in record)) throw new StudioApiError('响应缺少 value', 'PARSE')
     return record.value as T
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Consume the Host NDJSON run stream. Every line is one StudioRunEvent; a
+ * run-error event is surfaced as StudioApiError so callers can reuse errorText.
+ */
+async function callStudioStream(
+  endpoint: string,
+  args: Record<string, unknown>,
+  onEvent: (event: StudioRunEvent) => void,
+  timeoutMs = 600_000,
+): Promise<void> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    let response: Response
+    try {
+      response = await fetch(studioPath(endpoint), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ args }),
+        signal: controller.signal,
+        credentials: 'same-origin',
+      })
+    } catch (error) {
+      if (controller.signal.aborted) throw new StudioApiError('请求超时', 'TIMEOUT')
+      throw new StudioApiError(`无法连接插件后端：${error instanceof Error ? error.message : String(error)}`, 'CONNECTION')
+    }
+    if (!response.ok) {
+      let message = `HTTP ${response.status}`
+      let code: string | undefined
+      try {
+        const payload = await response.json() as { error?: { message?: unknown; code?: unknown } }
+        if (typeof payload.error?.message === 'string') message = payload.error.message
+        if (typeof payload.error?.code === 'string') code = payload.error.code
+      } catch { /* keep HTTP fallback */ }
+      throw new StudioApiError(message, code)
+    }
+    const contentType = response.headers.get('content-type') ?? ''
+    if (!contentType.includes('ndjson')) {
+      let message = '运行接口未返回事件流'
+      let code: string | undefined
+      try {
+        const payload = await response.json() as { error?: { message?: unknown; code?: unknown } }
+        if (typeof payload.error?.message === 'string') message = payload.error.message
+        if (typeof payload.error?.code === 'string') code = payload.error.code
+      } catch { /* keep fallback */ }
+      throw new StudioApiError(message, code ?? 'PARSE')
+    }
+    if (!response.body) throw new StudioApiError('响应没有可读流', 'PARSE')
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    const handleLine = (line: string): void => {
+      const trimmed = line.trim()
+      if (trimmed === '') return
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(trimmed)
+      } catch {
+        throw new StudioApiError('事件流包含非法 JSON', 'PARSE')
+      }
+      if (parsed !== null && typeof parsed === 'object' && (parsed as { type?: unknown }).type === 'run-error') {
+        const failure = (parsed as { error?: { message?: unknown; code?: unknown } }).error
+        throw new StudioApiError(
+          typeof failure?.message === 'string' ? failure.message : '运行失败',
+          typeof failure?.code === 'string' ? failure.code : 'RUN_ERROR',
+        )
+      }
+      onEvent(parsed as StudioRunEvent)
+    }
+
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let newline = buffer.indexOf('\n')
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline)
+        buffer = buffer.slice(newline + 1)
+        handleLine(line)
+        newline = buffer.indexOf('\n')
+      }
+    }
+    buffer += decoder.decode()
+    if (buffer.trim() !== '') handleLine(buffer)
+  } catch (error) {
+    if (controller.signal.aborted) throw new StudioApiError('请求超时', 'TIMEOUT')
+    throw error
   } finally {
     clearTimeout(timer)
   }
@@ -663,6 +779,7 @@ function StudioPage({ locale }: StudioPageProps) {
   const [warning, setWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [runResult, setRunResult] = useState<StudioRunResult | null>(null)
+  const [liveRun, setLiveRun] = useState<LiveRunState | null>(null)
   const [status, setStatus] = useState('')
   const { fitView, screenToFlowPosition } = useReactFlow()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -701,6 +818,7 @@ function StudioPage({ locale }: StudioPageProps) {
     setHistoryVersion((value) => value + 1)
     setSelectedId(null)
     setRunResult(null)
+    setLiveRun(null)
     setError(null)
     window.setTimeout(() => {
       try { fitView({ padding: 0.25, duration: 200 }) } catch { /* node not mounted yet */ }
@@ -842,6 +960,13 @@ function StudioPage({ locale }: StudioPageProps) {
     return refs
   }, [nodes, selectedData, selectedId, t])
 
+  const liveActiveNode = liveRun
+    ? [...liveRun.nodes].reverse().find((node) => node.status === 'running') ?? null
+    : null
+  const liveText = liveRun
+    ? liveRun.nodes.map((node) => liveRun.tokens[node.nodeId] ?? '').join('')
+    : ''
+
   const updateSelectedData = useCallback((patch: Partial<StudioNodeData>) => {
     if (selectedId === null) return
     setNodes((nds) => nds.map((node) => node.id === selectedId ? { ...node, data: { ...node.data, ...patch } } : node))
@@ -964,19 +1089,60 @@ function StudioPage({ locale }: StudioPageProps) {
     setBusy('run')
     setError(null)
     setRunResult(null)
+    setLiveRun(null)
     setStatus(t('status.running'))
     try {
       const workflow = toWorkflow()
       const startNode = workflow.workflow.graph.nodes.find((node) => node.type === 'start')
-      const result = await callStudio<StudioRunResult>('run', {
+      const final: { result: StudioRunResult | null } = { result: null }
+      await callStudioStream('run-stream', {
         workflow,
         input: startNode?.data.input ?? '',
+      }, (event) => {
+        if (event.type === 'run-start') {
+          setLiveRun({ startedAt: event.at, nodes: [], tokens: {} })
+        } else if (event.type === 'node-start') {
+          setLiveRun((current) => {
+            const base = current ?? { startedAt: Date.now(), nodes: [], tokens: {} }
+            return {
+              ...base,
+              nodes: [...base.nodes, {
+                nodeId: event.nodeId,
+                nodeType: event.nodeType,
+                title: event.title,
+                index: event.index,
+                status: 'running',
+              }],
+            }
+          })
+        } else if (event.type === 'node-token') {
+          setLiveRun((current) => {
+            if (!current) return current
+            return {
+              ...current,
+              tokens: { ...current.tokens, [event.nodeId]: (current.tokens[event.nodeId] ?? '') + event.delta },
+            }
+          })
+        } else if (event.type === 'node-end') {
+          setLiveRun((current) => {
+            if (!current) return current
+            return {
+              ...current,
+              nodes: current.nodes.map((node) => node.nodeId === event.nodeId ? { ...node, status: 'done' } : node),
+            }
+          })
+        } else if (event.type === 'run-end') {
+          final.result = event.result
+          setRunResult(event.result)
+        }
       }, 600_000)
-      setRunResult(result)
+      if (!final.result) throw new StudioApiError('运行流意外结束（未收到 run-end）', 'STREAM_INCOMPLETE')
       setStatus(t('status.done'))
+      setLiveRun(null)
     } catch (reason) {
       setError(errorText(reason))
       setStatus('')
+      setLiveRun(null)
     } finally {
       setBusy(null)
     }
@@ -1941,6 +2107,29 @@ function StudioPage({ locale }: StudioPageProps) {
                   tokens: {runResult.usage.inputTokens ?? 0} in / {runResult.usage.outputTokens ?? 0} out
                 </div>
               )}
+            </>
+          ) : liveRun ? (
+            <>
+              <div className="dify-run-output-label">
+                {t('run.live')}
+                {liveActiveNode && <span className="dify-run-live-node"> · {liveActiveNode.title}</span>}
+              </div>
+              <div className="dify-run-output dify-run-live" aria-live="polite">
+                {liveText
+                  ? <>{liveText}<span className="dify-caret" aria-hidden="true" /></>
+                  : <span className="dify-run-waiting">{t('run.liveWaiting')}</span>}
+              </div>
+              <div className="dify-live-nodes">
+                {liveRun.nodes.map((node) => (
+                  <div key={`${node.nodeId}-${node.index}`} className={`dify-live-node is-${node.status}`}>
+                    <span className={`dify-step-dot dify-step-${node.nodeType}`} />
+                    <span>{node.title}</span>
+                    <span className="dify-live-state">
+                      {node.status === 'running' ? t('run.nodeRunning') : t('run.nodeDone')}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </>
           ) : (
             <div className="dify-run-empty">{error ? '' : status || t('run.hint')}</div>

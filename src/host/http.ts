@@ -8,6 +8,7 @@ import { modelSummary } from './llm'
 import { resolveDataDir, type StudioHostConfig, type StudioStore } from './storage'
 import { normalizeWorkflow, StudioValidationError } from '../shared/workflow'
 import { DifyDslError, exportDifyDsl, importDifyDsl } from '../shared/dify-dsl'
+import type { StudioRunEvent } from '../shared/run-events'
 
 /**
  * Minimal req/res shapes used here; the official webServer hands the plugin
@@ -24,6 +25,7 @@ interface StudioRequest {
 
 interface StudioResponse {
   writeHead(status: number, headers: Record<string, string>): unknown
+  write?(chunk: string): unknown
   end(body?: string): unknown
 }
 
@@ -131,6 +133,7 @@ function optionalAppId(args: Record<string, unknown>): string | undefined {
  *        args: { id? }  (loads that app and makes it active; defaults to the active app)
  *   POST /dify-studio/save      -> { id, savedAt, apps }   body { args: { workflow, id? } }
  *   POST /dify-studio/run       -> StudioRunResult        body { args: { workflow?, id?, input? } }
+ *   POST /dify-studio/run-stream -> NDJSON StudioRunEvent stream; same body as /run
  *   POST /dify-studio/create    -> { id, workflow, savedAt, apps }   args: { name? }
  *   POST /dify-studio/delete    -> { activeId, apps, workflow, savedAt, isDefault }  args: { id }
  *   POST /dify-studio/import-dsl -> { workflow, warnings, skippedNodes? }  args: { dsl }
@@ -152,6 +155,7 @@ export function registerStudioRoutes(
     async handler(rawReq, rawRes) {
       const req = rawReq as StudioRequest
       const res = rawRes as StudioResponse
+      let streamStarted = false
       try {
         if (req.method !== 'POST') {
           sendJson(res, 405, { ok: false, error: { message: '仅支持 POST', code: 'METHOD_NOT_ALLOWED' } })
@@ -224,6 +228,37 @@ export function registerStudioRoutes(
           sendJson(res, 200, { ok: true, value: result })
           return
         }
+        if (endpoint === 'run-stream') {
+          let workflow
+          if (args.workflow !== undefined) {
+            try {
+              workflow = normalizeWorkflow(args.workflow)
+            } catch (error) {
+              if (error instanceof StudioValidationError) throw new StudioError(error.message, error.code, 400)
+              throw error
+            }
+          } else {
+            const loaded = await store.loadApp(optionalAppId(args))
+            workflow = loaded.workflow
+          }
+          const input = typeof args.input === 'string' ? args.input : undefined
+          if (typeof res.write !== 'function') {
+            sendJson(res, 500, { ok: false, error: { message: '流式响应不可用（res.write 缺失）', code: 'STREAM_UNAVAILABLE' } })
+            return
+          }
+          streamStarted = true
+          res.writeHead(200, {
+            'Content-Type': 'application/x-ndjson; charset=utf-8',
+            'Cache-Control': 'no-store',
+          })
+          // Invoke res.write as a method (never extract-and-call unbound):
+          // Node's ServerResponse.write requires its receiver.
+          await runWorkflow(ctx, config, workflow, input, (event: StudioRunEvent) => {
+            res.write?.(`${JSON.stringify(event)}\n`)
+          })
+          res.end()
+          return
+        }
         if (endpoint === 'import-dsl') {
           if (args.dsl === undefined) throw new StudioError('缺少 args.dsl', 'INVALID_REQUEST', 400)
           try {
@@ -281,6 +316,16 @@ export function registerStudioRoutes(
           message = error.message
         } else {
           message = error instanceof Error ? error.message : String(error)
+        }
+        if (streamStarted) {
+          // The NDJSON headers are already on the wire: report in-band, never as JSON.
+          try {
+            res.write?.(`${JSON.stringify({ type: 'run-error', at: Date.now(), error: { message, code } })}\n`)
+            res.end()
+          } catch {
+            // The connection is already gone; nothing recoverable here.
+          }
+          return
         }
         sendJson(res, status, { ok: false, error: { message, code } })
       }

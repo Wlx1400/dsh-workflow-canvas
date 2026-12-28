@@ -1,0 +1,89 @@
+# 流式运行（NDJSON）— `/dify-studio/run-stream`
+
+本文档记录 dsh-dify-studio Host 侧流式运行的事件契约、端点行为、兼容性承诺与已知限制。
+事件类型定义位于 `src/shared/run-events.ts`（Host 与 Client 共享的唯一契约来源）。
+
+## 端点
+
+`POST /dify-studio/run-stream`
+
+- 请求体与 `/dify-studio/run` 完全相同：`{ args: { workflow?, id?, input? } }`。
+  - `args.workflow` 提供时先经 `normalizeWorkflow` 校验；否则按 `args.id` 从存储加载应用。
+- 成功响应头：
+  - `Content-Type: application/x-ndjson; charset=utf-8`
+  - `Cache-Control: no-store`
+- 响应体为 NDJSON：每行一个 JSON 事件对象，以 `\n` 结尾，每个事件产生后立即写入（`res.write`），不做聚合缓冲。
+- 前置校验（方法、跨站、请求体 JSON、工作流归一化、应用加载）在发送流头**之前**完成，失败时仍按现有 JSON 错误信封返回（非 2xx 状态码），不会发出任何 NDJSON 事件。
+- 若运行环境提供的响应对象没有 `write` 方法，返回 JSON 错误 `{ ok: false, error: { message, code: 'STREAM_UNAVAILABLE' } }`（500）。
+
+## 事件契约
+
+成功运行的事件顺序（`Start -> LLM -> End` 为例）：
+
+```
+run-start
+node-start(index=1, start)   node-end
+node-start(index=2, llm)     node-token*   node-end
+node-start(index=3, end)     node-end
+run-end
+```
+
+| 事件 | 字段 | 发出时机 |
+| --- | --- | --- |
+| `run-start` | `at` | `runWorkflow` 开始执行时（图校验之前）发出的第一个事件 |
+| `node-start` | `at`, `nodeId`, `nodeType`, `title`, `index` | 在实际执行某节点**之前**发出；`index` 为沿活跃路径的执行顺序，从 1 开始 |
+| `node-token` | `at`, `nodeId`, `delta` | 仅 LLM 节点：每个 `text-delta` 增量同步发出一次；`delta` 为该次增量的文本。所有 `node-token.delta` 按顺序拼接等于该节点最终输出文本 |
+| `node-end` | `at`, `nodeId`, `step` | 节点完成、`StudioRunStep` 构造并发出；`step` 与最终 `run-end.result.steps` 中对应元素内容一致 |
+| `run-end` | `at`, `result` | 成功到达结束节点后发出；`result` 与 `/dify-studio/run` 返回的 `StudioRunResult` 一致 |
+| `run-error` | `at`, `error: { message, code }` | 流已开始后发生任何运行期错误（图校验、节点失败、LLM 超时等）时，由 HTTP 端点发出**恰好一次**，随后结束流；不会再有 `run-end` |
+
+要点：
+
+- 节点执行抛错时**没有**对应的 `node-end`；错误消息保留引擎原有包装（如「节点「标题」失败：…」），`code` 为稳定机器码（`FAKE_ERROR`、`INVALID_GRAPH`、`LLM_TIMEOUT` 等，与 `/run` 一致）。
+- 引擎（`runWorkflow`）本身仍然抛出原有 `StudioError`，不吞错；`run-error` 事件仅由 HTTP 层在流已开始的前提下转换产生。
+- 事件中的 `at` 为 Host 侧毫秒时间戳（`Date.now()`）。
+
+## 兼容性
+
+- `POST /dify-studio/run` 行为完全不变：无事件、返回 `{ ok: true, value: StudioRunResult }` JSON。
+- `runWorkflow(ctx, config, workflow, requestedInput?, onEvent?)`：新增的 `onEvent` 为可选参数，旧签名调用（4 参）不受影响；不传 `onEvent` 时引擎行为与之前完全一致。
+- `ModelCallRequest.onTextDelta` 为可选回调；回调内部异常被 try/catch 忽略，绝不中断模型调用。
+- `NodeExecutionInput.emit` 为可选事件通道，仅在流式运行时由引擎注入。
+- 跨站防护、请求体大小限制、错误码等安全与错误语义与 `/run` 相同。
+
+## Client 集成（lead，2026-12-29）
+
+- `src/client/index.tsx`：新增 `callStudioStream(endpoint, args, onEvent, timeoutMs)`，用 `fetch` + `ReadableStream` + `TextDecoder` 按 `\n` 分帧解析 NDJSON；非 2xx/非 `ndjson` 响应按现有 JSON 错误信封解析；收到 `run-error` 转为 `StudioApiError(message, code)`。
+- `handleRun` 改为调用 `/run-stream`；维护 `liveRun = { startedAt, nodes[{nodeId,nodeType,title,index,status}], tokens }`：`node-start` 追加执行中节点，`node-token` 按 nodeId 累加，`node-end` 标记完成，`run-end` 设置最终结果并退出实时态；`run-error`/断流/超时清空实时态并显示错误。
+- 运行面板新增实时分支：显示「正在运行…」、`实时输出 · <当前节点>`、流式文本 + 光标、「等待模型输出…」占位，以及节点进度列表（执行中/完成）；完成后无缝切换到现有最终输出 + 步骤明细。
+- 仅当流正常结束时才进入完成态；若流在 `run-end` 前结束，客户端报 `STREAM_INCOMPLETE`。
+- 未实现 `/run` 降级：Client 与服务端同版本发布；若旧 Host 不支持 `/run-stream`，会显示错误而非回退。
+
+## 限制（当前版本）
+
+- **无取消机制**：客户端断开后，运行中的节点不会被中断（LLM 调用仍受其自身超时约束）。
+- **仅 LLM 节点产生 `node-token`**：Agent、HTTP、Code、模板、分支等节点不发出文本增量；它们的进度只体现为 `node-start` / `node-end`。
+- 引擎沿单一活跃路径执行（if-else 只走 true/false 之一），事件顺序即该路径的执行顺序。
+- 无断点续传 / 事件重放：流断开后需重新发起运行。
+- `run-error` 之后流立即结束；不存在「部分成功」的 `run-end`。
+
+## 验证状态
+
+- ✅ `tsc -p tsconfig.json --noEmit` 通过。
+- ✅ `tests/host-smoke.mjs` 通过（`/run` 及全部既有用例未破坏）。
+- ✅ `tests/stream-smoke.mjs` 通过（fake LLM，覆盖：正常事件顺序与 token 拼接、`node-end.step` 与 `result.steps` 一致、流中 `run-error`、无效图 `run-error`、前置 JSON 错误、`STREAM_UNAVAILABLE`、`/run` 兼容）。
+- ✅ 真实 DSH 0.4.0-rc.1 GUI 验证（2026-12-29 00:54，临时工作流 `开始 → LLM → 结束`，prompt 约 1500 字文章，DSH 默认模型 `qwen-token-plan-cn/deepseek-v4.1-flash`）：
+  - 点击运行后约 1.8–2.1 s：按钮变为「运行中…」，运行面板显示「正在运行…」「实时输出 · LLM」「等待模型输出…」，节点列表显示「开始 完成 / LLM 执行中…」；
+  - 运行中截图（`docs/screenshot-streaming.jpg`）显示实时面板已渲染部分输出文本，同时按钮仍为「运行中…」，证明不是等待最终 JSON 后一次性渲染；
+  - 完成后状态「运行完成」，显示「最终输出」与完整步骤；LLM 步骤耗时 **25915 ms**（模型 `qwen-token-plan-cn/deepseek-v4.1-flash`），最终文本与实时预览开头一致；
+  - 验证后已恢复默认工作流（`workflows/default.json` 1468 字节，SHA-256 `B147…CB0FF` 与备份一致）。
+- ⏳ 未在真实 GUI 验证：流中错误（run-error）展示、流中断/超时、Agent/HTTP/Code 节点在实时列表中的表现（fake 测试覆盖前两者的事件路径；实际节点事件由同一 `node-start/node-end` 路径驱动）。真实流式期间节点列表在输出较长时位于滚动区下方（截图只看到实时文本），短输出时可同时看到节点进度。
+
+测试命令（仓库根目录）：
+
+```
+node node_modules\typescript\bin\tsc -p tsconfig.json --noEmit
+node scripts\build.mjs
+node tests\host-smoke.mjs
+node tests\stream-smoke.mjs
+```

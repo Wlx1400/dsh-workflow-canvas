@@ -261,4 +261,14 @@
   - 运行：`运行完成`，步骤「开始 0 ms / 知识检索 4 ms / 回答 0 ms」，输出以 `检索结果：[1] 工作流引擎说明 (chunk 1, score 3.811)` 开头并接完整块文本；三节点绿色 ✓；「历史 (1)」出现；截图 `docs/screenshot-knowledge-node.jpg`；
   - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致），移除 `knowledge/` 与测试历史目录；重新加载并刷新空历史。
 - 测试：新增 `tests/knowledge-node-smoke.mjs`（节点运行/fields/Answer 透传、查询模板、错误码 KNOWLEDGE_BASE_REQUIRED/KB_NOT_FOUND/空查询、归一化 clamp、流式+预览、Dify DSL 导入导出/roundtrip、旧节点回归）通过；`knowledge`、`host`、`answer`、`stream`、`cancel`、`run-history`、`node-debug`、`monitor`、`dify-dsl`、`agent-node`、`client` 冒烟、tsc、构建全部通过。
-- 限制/未覆盖：检索为本地 BM25 词法检索（无 embedding/向量/reranking）；Dify 数据集不互通（导入后需重选本地知识库；导出 dataset_ids 需 Dify 重绑、自定义查询模板不保留）；真实 GUI 未验证节点面板拖拽新建、DSL 导入导出界面流程与错误展示（Host 测试覆盖错误/DSL）；发布尚未开始；Tool 节点、仅运行单节点、Agent 审批路径仍待做。
+- 限制/未覆盖：检索为本地 BM25 词法检索（无 embedding/向量/reranking）；Dify 数据集不互通（导入后需重选本地知识库；导出 dataset_ids 需 Dify 重绑、自定义查询模板不保留）；真实 GUI 未验证节点面板拖拽新建、DSL 导入导出界面流程与错误展示（Host 测试覆盖错误/DSL）；Tool 节点、仅运行单节点、Agent 审批路径仍待做。
+
+### P2.4 发布：注册为 DSH 工具 `dify_studio_run`
+
+- Host（子代理 `tool-dev` 实现，lead 审阅）：新建 `src/host/tool.ts`（`registerWorkflowTool`）；`index.ts` 经 `ctx.effect` 注册，tools 服务缺失/不支持/注册抛错时 warn+noop，不阻断插件；`storage.ts` 新增只读 `resolveSavedApp(reference?)`（id 优先→精确 name；省略=active；BOM 容忍；index 缺失/损坏从 workflows 重建内存视图；不写盘、不改 activeId；空库回退虚拟 default；损坏文件报 WORKFLOW_FILE_CORRUPT）。
+- 工具：`dify_studio_run`，参数 `workflow?`（id 或精确名称；省略=当前激活）、`input?`；调用 `runWorkflow(..., { signal: exec.signal })`；返回 `{workflowId, workflowName, output, steps, ms, usage?}`；`output.render` 生成有界文本（输出 >4000 字截断，结构化 output 保留完整）；`timeoutMs:600000`；成功/失败/取消均 best-effort 写入运行历史（source 记为 `'run'`，preview 不涉及）；参数非法/未知工作流不记录。
+- 真实验证：
+  - `cordis_inspect` 的 Tool.listTools 确认当前 Agent 可调用工具包含 `dify_studio_run`（描述/参数/输出契约符合设计）；
+  - 真实 Agent 端到端：两个应用（`default`=`开始→Agent→回答`，任务要求调用工具运行 `wf-toolquick` input `agent-tool-ok`；`wf-toolquick`=`开始→回答` 输出 `答复：{{input}}`，activeId 保持 default）。运行 default → Agent **2344 ms** 完成，最终输出 `答复：agent-tool-ok`；`runs/default.json`：source=stream, output=答复：agent-tool-ok, ms=2346；`runs/wf-toolquick.json`：source=run, input=agent-tool-ok, output=答复：agent-tool-ok, ms=1；activeId 仍为 default；截图 `docs/screenshot-publish-tool.jpg`；验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致）、移除测试应用/runs/临时脚本。
+- 测试：新增 `tests/tool-smoke.mjs`（注册形状/注销、active+按 id+按名运行且 active 不变、input 覆盖、空输出渲染、非法参数/未知工作流 reject、取消 RUN_CANCELLED、历史成功/失败/取消 source run、usage、tools 缺失/不支持/register 抛错降级、本地 API 回归）通过；`host`、`run-history`、`monitor`、`stream`、`cancel`、`answer`、`dify-dsl`、`knowledge-node`、`client` 冒烟、tsc、构建全部通过。
+- 限制/未覆盖：单工具覆盖所有应用（无按应用启停/鉴权）；工具结果不含完整步骤明细、不支持 preview/stopAt；工具调用历史 source 记为 run（无法与本地 /run 区分）；Agent 工具根/preset 需可见该工具；外部 Web/API 发布未做（受 DSH Web 外层鉴权边界约束）；真实 Agent 工具取消/按名称解析未单独验证（tool-smoke 覆盖）。发布文档见 [PUBLISH.md](./PUBLISH.md)。

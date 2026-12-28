@@ -89,6 +89,13 @@ export interface RunHistoryList {
   limit: number
 }
 
+/** Read-only resolution result for tool runs (P2 publish; see docs/PUBLISH.md). */
+export interface ResolvedSavedApp {
+  appId: string
+  appName: string
+  workflow: StudioWorkflow
+}
+
 export interface StudioStore {
   readonly dataDir: string
   readonly legacyWorkflowPath: string
@@ -106,6 +113,15 @@ export interface StudioStore {
    * `limit` bounds the `recent` list (invalid values fall back to 20, clamped 1..50).
    */
   monitorStats(limit?: number): Promise<MonitorStats>
+  /**
+   * Resolve a saved workflow read-only for tool runs (P2): match by app id or
+   * exact app name; an omitted reference resolves to the active app (the
+   * virtual default app when nothing is saved). Strictly read-only: never
+   * writes index.json or any workflow file and never changes activeId.
+   * A missing/corrupt index falls back to an in-memory view rebuilt from
+   * workflows/*.json (nothing is written to disk).
+   */
+  resolveSavedApp(reference?: string): Promise<ResolvedSavedApp>
 }
 
 interface AppIndex {
@@ -646,7 +662,72 @@ export function createStore(dataDir: string): StudioStore {
     }
   }
 
-  return { dataDir, legacyWorkflowPath, workflowsDir, loadApp, saveApp, createApp, deleteApp, recordRun, listRuns, clearRuns, monitorStats }
+  /**
+   * In-memory app index rebuilt from workflows/*.json without writing anything
+   * (resolveSavedApp must stay read-only). Unreadable files still appear as
+   * entries so a referenced corrupt id reports WORKFLOW_FILE_CORRUPT instead of
+   * a misleading APP_NOT_FOUND. Files are scanned in sorted order; the first
+   * entry becomes the fallback active app when no index exists.
+   */
+  async function rebuildIndexFromFilesReadOnly(): Promise<AppIndex> {
+    let names: string[] = []
+    try {
+      names = await fs.readdir(workflowsDir)
+    } catch {
+      names = []
+    }
+    const apps: AppSummary[] = []
+    for (const file of names.sort()) {
+      if (!file.endsWith('.json')) continue
+      const id = file.slice(0, -5)
+      if (!isValidAppId(id)) continue
+      try {
+        const { workflow, savedAt } = await readAppFile(id)
+        apps.push({ id, name: workflow.app.name, createdAt: savedAt, updatedAt: savedAt })
+      } catch {
+        apps.push({ id, name: '', createdAt: null, updatedAt: null })
+      }
+    }
+    return { version: 1, activeId: apps[0]?.id ?? null, apps }
+  }
+
+  /** Load one app's workflow file; a corrupt/missing file fails the tool run clearly. */
+  async function resolveOne(app: AppSummary): Promise<ResolvedSavedApp> {
+    try {
+      const { workflow } = await readAppFile(app.id)
+      return { appId: app.id, appName: workflow.app.name, workflow }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new StudioError(`工作流文件损坏，无法运行「${app.name || app.id}」：${reason}`, 'WORKFLOW_FILE_CORRUPT', 500)
+    }
+  }
+
+  async function resolveSavedApp(reference?: string): Promise<ResolvedSavedApp> {
+    let index = await readIndexReadOnly()
+    if (index.apps.length === 0) index = await rebuildIndexFromFilesReadOnly()
+    if (reference === undefined || reference === null) {
+      const targetId = index.activeId && index.apps.some((app) => app.id === index.activeId)
+        ? index.activeId
+        : (index.apps[0]?.id ?? null)
+      if (targetId === null) {
+        // Nothing saved at all: mirror loadApp's virtual default app (read-only).
+        const workflow = defaultWorkflow()
+        return { appId: DEFAULT_APP_ID, appName: workflow.app.name, workflow }
+      }
+      return resolveOne(index.apps.find((app) => app.id === targetId) as AppSummary)
+    }
+    if (typeof reference !== 'string') {
+      throw new StudioError('工作流引用必须是非空字符串', 'INVALID_REQUEST', 400)
+    }
+    const ref = reference.trim()
+    if (ref === '') throw new StudioError('工作流引用必须是非空字符串', 'INVALID_REQUEST', 400)
+    const app = index.apps.find((entry) => entry.id === ref)
+      ?? index.apps.find((entry) => entry.name === ref && entry.name !== '')
+    if (!app) throw new StudioError(`工作流不存在：${ref}`, 'APP_NOT_FOUND', 404)
+    return resolveOne(app)
+  }
+
+  return { dataDir, legacyWorkflowPath, workflowsDir, loadApp, saveApp, createApp, deleteApp, recordRun, listRuns, clearRuns, monitorStats, resolveSavedApp }
 }
 
 /** Clamp a requested history limit into 1..50; anything non-finite falls back to 20. */

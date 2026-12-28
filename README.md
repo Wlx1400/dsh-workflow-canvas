@@ -2,7 +2,7 @@
 
 DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH 内原生运行 Dify 风格的工作流画布与节点（TypeScript 引擎），**不依赖 Docker**，并与 `dsh-visual-workflow` 完全隔离。
 
-> 当前状态：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 节点与画布能力已基本落地**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试等），并已启动 **P2 运行监控、本地知识库与知识检索节点**；见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点与发布。
+> 当前状态：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 节点与画布能力已基本落地**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试等），并已启动 **P2 运行监控、本地知识库、知识检索节点与 DSH 工具发布**；见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点与外部 Web/API 发布。
 
 ## P1 首批进展（2026-12-28）
 
@@ -67,10 +67,12 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - **运行监控**：工具栏「监控」打开只读聚合面板——总运行次数、成功率、平均耗时、Token 总量（输入/输出）；按工作流统计（运行数、成功率、平均耗时、Token、最近运行）；跨工作流最近运行（状态、应用、时间、耗时、输出/错误预览）。数据来自保留的运行历史（每工作流最近 20 次）；支持刷新与 `Esc`/遮罩关闭。详见 [docs/MONITOR.md](docs/MONITOR.md)。
 - **本地知识库（基础版）**：工具栏「知识库」管理本地知识库——创建/删除知识库、添加/删除文档（粘贴或读取 `.txt/.md/.json/.csv/.log` 文本文件，≤300k 字符；约 450 字分块、80 字重叠）、检索测试（BM25 词法检索，Top K 1–10，展示命中块、chunk 序号与得分）；数据存 `knowledge/index.json` 与 `knowledge/<kbId>.json`，与工作流/运行数据隔离。v1 为纯词法检索（无 embedding/向量），无 PDF/DOCX 解析。详见 [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md)。
 - **知识检索节点（knowledge-retrieval）**：节点面板「知识库」分组新增知识检索节点——Inspector 选择本地知识库、查询模板（默认 `{{input}}`）、Top K（1–10）、得分阈值；运行时调用本地 BM25 检索，输出 `[n] 标题 (chunk, score)` + 命中块文本，fields 提供 kbId/kbName/count/totalChunks/topK/tookMs/sources；可接 LLM/Answer/模板下游。Dify DSL 支持有损映射（需在 Dify 侧重绑数据集）。详见 [docs/KNOWLEDGE-NODE.md](docs/KNOWLEDGE-NODE.md)。
+- **发布为 DSH 工具 `dify_studio_run`**：插件加载时自动把「运行已保存工作流」注册为 DSH Agent 工具（`ctx.tools.register`）；Agent 可按 id/精确名称/当前激活应用运行并传入 input，返回最终输出、步数、耗时与 token；工具运行写入运行历史/监控（source 记为 run）；只读解析、不切换 active 应用；尊重取消 signal。不新增外部 HTTP 接口，鉴权沿用 DSH 工具管线。详见 [docs/PUBLISH.md](docs/PUBLISH.md)。
 - 真实 GUI 验证：4 条真实历史（1 条 LLM 成功 3022 ms / 464 tokens、2 条 Answer 成功、1 条 Answer 失败）→ 监控面板显示 总运行 4、成功率 75.0%、平均耗时 757 ms、Token 464（53 in / 411 out）；按工作流 1 行；最近运行 4 行按新→旧含失败记录；`Esc` 关闭。之后清理测试历史并恢复默认工作流。
 - 真实 GUI 验证（知识库）：创建「产品手册」→ 添加 450 字文档「工作流引擎说明」（1 块）→ 查询「取消运行时如何标记？运行历史会记录什么？」得到 `#1 工作流引擎说明 chunk 1 · 得分 3.811`（`1 总块数 · Top 3 · 1 ms`）→ 删除知识库并确认；验证中发现并修复「末尾窗口继续重叠产生 81 个尾部块」的分块 bug，补充回归测试。
 - 真实 GUI 验证（知识库文件读取）：创建「文件导入验证」→「读取文本文件」选择 `kb-sample.md`（342 字符）→ 标题自动为 `kb-sample`、正文填入 → 添加文档后 `1 docs · 1 块`、`342 chars · 1 块`；截图 `docs/screenshot-knowledge-file.jpg`。
 - 真实 GUI 验证（知识检索节点）：临时工作流 `开始 → 知识检索 → 回答`（知识库「产品手册」，query `{{input}}`，Top K 3）运行成功：最终输出 `检索结果：[1] 工作流引擎说明 (chunk 1, score 3.811)` + 完整块文本；步骤「开始 0 ms / 知识检索 4 ms / 回答 0 ms」，三节点绿色 ✓，历史 (1)；截图 `docs/screenshot-knowledge-node.jpg`。
+- 真实 Agent 端到端验证（工具发布）：`cordis_inspect` 确认当前 Agent 工具列表包含 `dify_studio_run`；运行 `开始 → Agent → 回答`（任务要求调用工具运行 `wf-toolquick`，input=`agent-tool-ok`）→ Agent 2344 ms 完成，输出 `答复：agent-tool-ok`；`runs/wf-toolquick.json` 新增 `source=run, input=agent-tool-ok, output=答复：agent-tool-ok`；activeId 保持 default。截图 `docs/screenshot-publish-tool.jpg`。
 
 ![Dify Studio 运行监控](docs/screenshot-monitor.jpg)
 
@@ -79,6 +81,8 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ![Dify Studio 知识检索节点](docs/screenshot-knowledge-node.jpg)
 
 ![Dify Studio 知识库文件读取](docs/screenshot-knowledge-file.jpg)
+
+![Dify Studio 工作流发布为 DSH 工具](docs/screenshot-publish-tool.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

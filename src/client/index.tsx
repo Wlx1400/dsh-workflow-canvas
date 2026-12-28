@@ -35,6 +35,7 @@ import {
 import type { StudioRunEvent } from '../shared/run-events'
 import type { RunHistoryPayload, StudioRunRecord } from '../shared/run-history'
 import type { MonitorStats } from '../shared/monitor'
+import type { KnowledgeBaseDetail, KnowledgeBaseSummary, KnowledgeQueryResult } from '../shared/knowledge'
 
 const NS = 'difyStudio'
 const PANEL_ID = 'dify-studio'
@@ -51,6 +52,7 @@ const zh = {
   'toolbar.run': '运行',
   'toolbar.stop': '停止',
   'toolbar.monitor': '监控',
+  'toolbar.knowledge': '知识库',
   'toolbar.reload': '重新加载',
   'toolbar.untitled': '新工作流',
   'toolbar.dirty': '未保存',
@@ -141,6 +143,41 @@ const zh = {
   'monitor.avg': '平均耗时',
   'monitor.tokens': 'Token',
   'monitor.lastRun': '最近运行',
+  'kb.title': '知识库',
+  'kb.subtitle': '本地文档 · 分块 · BM25 词法检索（v1）',
+  'kb.refresh': '刷新',
+  'kb.close': '关闭',
+  'kb.name': '名称',
+  'kb.description': '描述（可选）',
+  'kb.create': '新建知识库',
+  'kb.empty': '还没有知识库，先创建一个。',
+  'kb.selectHint': '选择左侧的知识库查看文档与检索测试。',
+  'kb.documents': '文档',
+  'kb.addDoc': '添加文档',
+  'kb.docTitle': '文档标题（可选）',
+  'kb.docText': '文档内容（纯文本）',
+  'kb.docTitlePlaceholder': '例如：产品说明',
+  'kb.docTextPlaceholder': '粘贴要入库的纯文本内容…',
+  'kb.docAdd': '添加文档',
+  'kb.docDelete': '删除',
+  'kb.docDeleteConfirm': '确定删除该文档？',
+  'kb.kbDelete': '删除知识库',
+  'kb.kbDeleteConfirm': '确定删除该知识库及其全部文档？此操作不可撤销。',
+  'kb.chunks': '块',
+  'kb.noDocs': '暂无文档',
+  'kb.testTitle': '检索测试',
+  'kb.query': '查询',
+  'kb.queryPlaceholder': '输入要检索的问题或关键词…',
+  'kb.topK': 'Top K',
+  'kb.search': '检索',
+  'kb.searching': '检索中…',
+  'kb.noHits': '没有命中结果',
+  'kb.score': '得分',
+  'kb.totalChunks': '总块数',
+  'kb.loading': '加载中…',
+  'kb.nameRequired': '请输入知识库名称',
+  'kb.textRequired': '请输入文档内容',
+  'kb.queryRequired': '请输入查询内容',
   'run.step': '节点',
   'run.output': '最终输出',
   'run.live': '实时输出',
@@ -247,6 +284,7 @@ const en: Record<keyof typeof zh, string> = {
   'toolbar.run': 'Run',
   'toolbar.stop': 'Stop',
   'toolbar.monitor': 'Monitor',
+  'toolbar.knowledge': 'Knowledge',
   'toolbar.reload': 'Reload',
   'toolbar.untitled': 'New workflow',
   'toolbar.dirty': 'Unsaved',
@@ -337,6 +375,41 @@ const en: Record<keyof typeof zh, string> = {
   'monitor.avg': 'Avg',
   'monitor.tokens': 'Tokens',
   'monitor.lastRun': 'Last run',
+  'kb.title': 'Knowledge base',
+  'kb.subtitle': 'Local documents · chunking · BM25 lexical retrieval (v1)',
+  'kb.refresh': 'Refresh',
+  'kb.close': 'Close',
+  'kb.name': 'Name',
+  'kb.description': 'Description (optional)',
+  'kb.create': 'Create knowledge base',
+  'kb.empty': 'No knowledge bases yet. Create one first.',
+  'kb.selectHint': 'Select a knowledge base on the left to manage documents and test retrieval.',
+  'kb.documents': 'Documents',
+  'kb.addDoc': 'Add document',
+  'kb.docTitle': 'Document title (optional)',
+  'kb.docText': 'Document text (plain text)',
+  'kb.docTitlePlaceholder': 'e.g. Product notes',
+  'kb.docTextPlaceholder': 'Paste plain text to ingest…',
+  'kb.docAdd': 'Add document',
+  'kb.docDelete': 'Delete',
+  'kb.docDeleteConfirm': 'Delete this document?',
+  'kb.kbDelete': 'Delete knowledge base',
+  'kb.kbDeleteConfirm': 'Delete this knowledge base and all its documents? This cannot be undone.',
+  'kb.chunks': 'chunks',
+  'kb.noDocs': 'No documents yet',
+  'kb.testTitle': 'Retrieval test',
+  'kb.query': 'Query',
+  'kb.queryPlaceholder': 'Enter a question or keywords…',
+  'kb.topK': 'Top K',
+  'kb.search': 'Search',
+  'kb.searching': 'Searching…',
+  'kb.noHits': 'No hits',
+  'kb.score': 'score',
+  'kb.totalChunks': 'total chunks',
+  'kb.loading': 'Loading…',
+  'kb.nameRequired': 'Enter a knowledge base name.',
+  'kb.textRequired': 'Enter document text.',
+  'kb.queryRequired': 'Enter a query.',
   'run.step': 'Node',
   'run.output': 'Final output',
   'run.live': 'Streaming',
@@ -951,6 +1024,22 @@ function StudioPage({ locale }: StudioPageProps) {
   const [monitor, setMonitor] = useState<MonitorStats | null>(null)
   const [monitorLoading, setMonitorLoading] = useState(false)
   const [monitorError, setMonitorError] = useState<string | null>(null)
+  const [kbOpen, setKbOpen] = useState(false)
+  const [kbBases, setKbBases] = useState<KnowledgeBaseSummary[]>([])
+  const [kbSelectedId, setKbSelectedId] = useState<string | null>(null)
+  const [kbDetail, setKbDetail] = useState<KnowledgeBaseDetail | null>(null)
+  const [kbLoading, setKbLoading] = useState(false)
+  const [kbDetailLoading, setKbDetailLoading] = useState(false)
+  const [kbBusy, setKbBusy] = useState<string | null>(null)
+  const [kbError, setKbError] = useState<string | null>(null)
+  const [kbNewName, setKbNewName] = useState('')
+  const [kbNewDesc, setKbNewDesc] = useState('')
+  const [kbDocTitle, setKbDocTitle] = useState('')
+  const [kbDocText, setKbDocText] = useState('')
+  const [kbQuery, setKbQuery] = useState('')
+  const [kbTopK, setKbTopK] = useState(3)
+  const [kbResult, setKbResult] = useState<KnowledgeQueryResult | null>(null)
+  const kbResultRef = useRef<HTMLDivElement | null>(null)
   const [status, setStatus] = useState('')
   const { fitView, screenToFlowPosition } = useReactFlow()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -1474,6 +1563,181 @@ function StudioPage({ locale }: StudioPageProps) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [monitorOpen])
 
+  const loadKbDetail = useCallback(async (id: string) => {
+    setKbDetailLoading(true)
+    setKbError(null)
+    try {
+      const payload = await callStudio<{ base: KnowledgeBaseDetail }>('knowledge-get', { id }, 30_000)
+      setKbDetail(payload.base)
+    } catch (reason) {
+      setKbError(errorText(reason))
+      setKbDetail(null)
+    } finally {
+      setKbDetailLoading(false)
+    }
+  }, [errorText])
+
+  const loadKbList = useCallback(async (preferredId?: string) => {
+    setKbLoading(true)
+    setKbError(null)
+    try {
+      const payload = await callStudio<{ bases: KnowledgeBaseSummary[] }>('knowledge-list', {}, 30_000)
+      const bases = payload.bases ?? []
+      setKbBases(bases)
+      const target = preferredId && bases.some((base) => base.id === preferredId)
+        ? preferredId
+        : (bases[0]?.id ?? null)
+      setKbSelectedId(target)
+      setKbResult(null)
+      if (target) {
+        await loadKbDetail(target)
+      } else {
+        setKbDetail(null)
+        setKbDetailLoading(false)
+      }
+    } catch (reason) {
+      setKbError(errorText(reason))
+    } finally {
+      setKbLoading(false)
+    }
+  }, [errorText, loadKbDetail])
+
+  const openKb = useCallback(() => {
+    setKbOpen(true)
+    setKbError(null)
+    setKbResult(null)
+    void loadKbList()
+  }, [loadKbList])
+
+  const closeKb = useCallback(() => setKbOpen(false), [])
+
+  const selectKb = useCallback((id: string) => {
+    setKbSelectedId(id)
+    setKbResult(null)
+    setKbError(null)
+    void loadKbDetail(id)
+  }, [loadKbDetail])
+
+  useEffect(() => {
+    if (!kbOpen) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setKbOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [kbOpen])
+
+  const handleKbCreate = useCallback(async () => {
+    if (kbBusy) return
+    const name = kbNewName.trim()
+    if (name === '') {
+      setKbError(t('kb.nameRequired'))
+      return
+    }
+    setKbBusy('create')
+    setKbError(null)
+    try {
+      const payload = await callStudio<{ base: KnowledgeBaseSummary }>(
+        'knowledge-create',
+        { name, description: kbNewDesc.trim() },
+        30_000,
+      )
+      setKbNewName('')
+      setKbNewDesc('')
+      await loadKbList(payload.base.id)
+    } catch (reason) {
+      setKbError(errorText(reason))
+    } finally {
+      setKbBusy(null)
+    }
+  }, [errorText, kbBusy, kbNewDesc, kbNewName, loadKbList, t])
+
+  const handleKbDelete = useCallback(async () => {
+    if (!kbDetail || kbBusy) return
+    if (!window.confirm(t('kb.kbDeleteConfirm'))) return
+    setKbBusy('delete-kb')
+    setKbError(null)
+    try {
+      await callStudio('knowledge-delete', { id: kbDetail.id }, 30_000)
+      setKbDetail(null)
+      setKbResult(null)
+      await loadKbList()
+    } catch (reason) {
+      setKbError(errorText(reason))
+    } finally {
+      setKbBusy(null)
+    }
+  }, [errorText, kbBusy, kbDetail, loadKbList, t])
+
+  const handleKbDocAdd = useCallback(async () => {
+    if (!kbDetail || kbBusy) return
+    const text = kbDocText.trim()
+    if (text === '') {
+      setKbError(t('kb.textRequired'))
+      return
+    }
+    setKbBusy('add-doc')
+    setKbError(null)
+    try {
+      await callStudio('knowledge-add-doc', {
+        kbId: kbDetail.id,
+        title: kbDocTitle.trim(),
+        text,
+      }, 60_000)
+      setKbDocTitle('')
+      setKbDocText('')
+      await loadKbList(kbDetail.id)
+    } catch (reason) {
+      setKbError(errorText(reason))
+    } finally {
+      setKbBusy(null)
+    }
+  }, [errorText, kbBusy, kbDetail, kbDocText, kbDocTitle, loadKbList, t])
+
+  const handleKbDocDelete = useCallback(async (docId: string) => {
+    if (!kbDetail || kbBusy) return
+    if (!window.confirm(t('kb.docDeleteConfirm'))) return
+    setKbBusy('delete-doc')
+    setKbError(null)
+    try {
+      await callStudio('knowledge-delete-doc', { kbId: kbDetail.id, docId }, 30_000)
+      await loadKbList(kbDetail.id)
+    } catch (reason) {
+      setKbError(errorText(reason))
+    } finally {
+      setKbBusy(null)
+    }
+  }, [errorText, kbBusy, kbDetail, loadKbList, t])
+
+  const handleKbQuery = useCallback(async () => {
+    if (!kbDetail || kbBusy) return
+    const query = kbQuery.trim()
+    if (query === '') {
+      setKbError(t('kb.queryRequired'))
+      return
+    }
+    setKbBusy('query')
+    setKbError(null)
+    try {
+      const topK = Math.min(10, Math.max(1, Math.round(Number(kbTopK) || 3)))
+      const payload = await callStudio<{ result: KnowledgeQueryResult }>(
+        'knowledge-query',
+        { kbId: kbDetail.id, query, topK },
+        60_000,
+      )
+      setKbResult(payload.result)
+    } catch (reason) {
+      setKbError(errorText(reason))
+    } finally {
+      setKbBusy(null)
+    }
+  }, [errorText, kbBusy, kbDetail, kbQuery, kbTopK, t])
+
+  useEffect(() => {
+    if (!kbResult) return
+    kbResultRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [kbResult])
+
   const viewHistoryRecord = useCallback((record: StudioRunRecord) => {
     setHistoryOpen(false)
     setLiveRun(null)
@@ -1874,6 +2138,9 @@ function StudioPage({ locale }: StudioPageProps) {
           </button>
           <button className="dify-btn" type="button" onClick={openMonitor} disabled={busy !== null || !hydrated}>
             {t('toolbar.monitor')}
+          </button>
+          <button className="dify-btn" type="button" onClick={openKb} disabled={busy !== null || !hydrated}>
+            {t('toolbar.knowledge')}
           </button>
           {busy === 'run' ? (
             <button className="dify-btn is-danger" type="button" onClick={handleCancelRun}>
@@ -2663,6 +2930,217 @@ function StudioPage({ locale }: StudioPageProps) {
               ) : (
                 <div className="dify-run-empty">{t('monitor.empty')}</div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {kbOpen && (
+        <div className="dify-monitor-backdrop" role="presentation" onClick={closeKb}>
+          <div
+            className="dify-kb"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('kb.title')}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="dify-monitor-head">
+              <div className="dify-monitor-titles">
+                <strong>{t('kb.title')}</strong>
+                <span>{t('kb.subtitle')}</span>
+              </div>
+              <span className="dify-monitor-head-actions">
+                <button
+                  className="dify-btn"
+                  type="button"
+                  onClick={() => { void loadKbList(kbSelectedId ?? undefined) }}
+                  disabled={kbLoading || kbBusy !== null}
+                >
+                  {t('kb.refresh')}
+                </button>
+                <button className="dify-btn is-ghost" type="button" onClick={closeKb}>
+                  {t('kb.close')}
+                </button>
+              </span>
+            </div>
+            <div className="dify-kb-body">
+              {kbError && <div className="dify-banner is-error" role="alert">{kbError}</div>}
+              <div className="dify-kb-layout">
+                <aside className="dify-kb-side">
+                  <div className="dify-kb-section-title">{t('kb.title')} ({kbBases.length})</div>
+                  <div className="dify-kb-create">
+                    <input
+                      value={kbNewName}
+                      onChange={(event) => setKbNewName(event.target.value)}
+                      placeholder={t('kb.name')}
+                      aria-label={t('kb.name')}
+                    />
+                    <input
+                      value={kbNewDesc}
+                      onChange={(event) => setKbNewDesc(event.target.value)}
+                      placeholder={t('kb.description')}
+                      aria-label={t('kb.description')}
+                    />
+                    <button
+                      className="dify-btn is-primary"
+                      type="button"
+                      onClick={() => { void handleKbCreate() }}
+                      disabled={kbBusy !== null}
+                    >
+                      {t('kb.create')}
+                    </button>
+                  </div>
+                  <div className="dify-kb-list">
+                    {kbLoading && kbBases.length === 0 ? (
+                      <div className="dify-run-empty">{t('kb.loading')}</div>
+                    ) : kbBases.length === 0 ? (
+                      <div className="dify-run-empty">{t('kb.empty')}</div>
+                    ) : (
+                      kbBases.map((base) => (
+                        <button
+                          key={base.id}
+                          type="button"
+                          className={`dify-kb-item${base.id === kbSelectedId ? ' is-active' : ''}`}
+                          onClick={() => selectKb(base.id)}
+                          title={base.description || base.name}
+                        >
+                          <span className="dify-kb-item-name">{base.name}</span>
+                          <span className="dify-kb-item-meta">
+                            {base.documentCount} docs · {base.chunkCount} {t('kb.chunks')}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </aside>
+
+                <section className="dify-kb-main">
+                  {kbDetailLoading && !kbDetail ? (
+                    <div className="dify-run-empty">{t('kb.loading')}</div>
+                  ) : kbDetail ? (
+                    <>
+                      <div className="dify-kb-detail-head">
+                        <div className="dify-kb-detail-titles">
+                          <strong>{kbDetail.name}</strong>
+                          {kbDetail.description && <span>{kbDetail.description}</span>}
+                          <small>{kbDetail.documentCount} docs · {kbDetail.chunkCount} {t('kb.chunks')}</small>
+                        </div>
+                        <button
+                          className="dify-btn is-danger"
+                          type="button"
+                          onClick={() => { void handleKbDelete() }}
+                          disabled={kbBusy !== null}
+                        >
+                          {t('kb.kbDelete')}
+                        </button>
+                      </div>
+
+                      <div className="dify-kb-section-title">{t('kb.documents')} ({kbDetail.documents.length})</div>
+                      <div className="dify-kb-docs">
+                        {kbDetail.documents.length === 0 ? (
+                          <div className="dify-run-empty">{t('kb.noDocs')}</div>
+                        ) : (
+                          kbDetail.documents.map((doc) => (
+                            <div key={doc.id} className="dify-kb-doc">
+                              <div className="dify-kb-doc-info">
+                                <strong>{doc.title}</strong>
+                                <small>{doc.chars} chars · {doc.chunks} {t('kb.chunks')}</small>
+                              </div>
+                              <button
+                                className="dify-btn is-ghost"
+                                type="button"
+                                onClick={() => { void handleKbDocDelete(doc.id) }}
+                                disabled={kbBusy !== null}
+                              >
+                                {t('kb.docDelete')}
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+
+                      <div className="dify-kb-section-title">{t('kb.addDoc')}</div>
+                      <div className="dify-kb-form">
+                        <input
+                          value={kbDocTitle}
+                          onChange={(event) => setKbDocTitle(event.target.value)}
+                          placeholder={t('kb.docTitlePlaceholder')}
+                          aria-label={t('kb.docTitle')}
+                        />
+                        <textarea
+                          value={kbDocText}
+                          onChange={(event) => setKbDocText(event.target.value)}
+                          placeholder={t('kb.docTextPlaceholder')}
+                          aria-label={t('kb.docText')}
+                          rows={5}
+                        />
+                        <button
+                          className="dify-btn is-primary"
+                          type="button"
+                          onClick={() => { void handleKbDocAdd() }}
+                          disabled={kbBusy !== null}
+                        >
+                          {t('kb.docAdd')}
+                        </button>
+                      </div>
+
+                      <div className="dify-kb-section-title">{t('kb.testTitle')}</div>
+                      <div className="dify-kb-query">
+                        <input
+                          value={kbQuery}
+                          onChange={(event) => setKbQuery(event.target.value)}
+                          placeholder={t('kb.queryPlaceholder')}
+                          aria-label={t('kb.query')}
+                        />
+                        <label className="dify-kb-topk">
+                          <span>{t('kb.topK')}</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={10}
+                            value={kbTopK}
+                            onChange={(event) => setKbTopK(Number(event.target.value) || 3)}
+                            aria-label={t('kb.topK')}
+                          />
+                        </label>
+                        <button
+                          className="dify-btn is-primary"
+                          type="button"
+                          onClick={() => { void handleKbQuery() }}
+                          disabled={kbBusy !== null}
+                        >
+                          {kbBusy === 'query' ? t('kb.searching') : t('kb.search')}
+                        </button>
+                      </div>
+                      {kbResult && (
+                        <div className="dify-kb-results" ref={kbResultRef}>
+                          <div className="dify-kb-result-meta">
+                            {kbResult.totalChunks} {t('kb.totalChunks')} · Top {kbResult.topK} · {kbResult.tookMs} ms
+                          </div>
+                          {kbResult.hits.length === 0 ? (
+                            <div className="dify-run-empty">{t('kb.noHits')}</div>
+                          ) : (
+                            kbResult.hits.map((hit, index) => (
+                              <div key={`${hit.documentId}-${hit.chunkIndex}-${index}`} className="dify-kb-hit">
+                                <div className="dify-kb-hit-head">
+                                  <span className="dify-kb-hit-rank">#{index + 1}</span>
+                                  <strong>{hit.title}</strong>
+                                  <span className="dify-kb-hit-meta">
+                                    chunk {hit.chunkIndex + 1} · {t('kb.score')} {hit.score.toFixed(3)}
+                                  </span>
+                                </div>
+                                <div className="dify-kb-hit-text">{hit.text}</div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="dify-run-empty">{t('kb.selectHint')}</div>
+                  )}
+                </section>
+              </div>
             </div>
           </div>
         </div>

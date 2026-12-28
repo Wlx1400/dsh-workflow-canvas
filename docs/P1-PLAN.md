@@ -1,6 +1,6 @@
 # P1 计划：从单链路 P0 到多节点工作流 MVP
 
-> 状态：**进行中**（2026-12-29：P1.0 完成；10 类节点（含真实 DSH Agent 与模型覆盖 UI、Answer）、多工作流、Dify DSL 子集导入导出、撤销/重做、流式运行、取消运行、运行历史、单节点调试（运行到此节点）、画布运行态标记已落地并实测；P2 运行监控基础版已启动，见 [P1-PROGRESS.md](./P1-PROGRESS.md)）
+> 状态：**进行中**（2026-12-29：P1.0 完成；10 类节点（含真实 DSH Agent 与模型覆盖 UI、Answer）、多工作流、Dify DSL 子集导入导出、撤销/重做、流式运行、取消运行、运行历史、单节点调试（运行到此节点）、画布运行态标记已落地并实测；P2 运行监控与本地知识库基础版已启动，见 [P1-PROGRESS.md](./P1-PROGRESS.md)）
 > 目标：在 DSH 内以原生插件形式提供可用的 Dify 风格工作流编辑器与执行器；无需 Docker/Python 服务。
 > 量级：约 4–6 周（一名熟悉 React/TS 与 DSH 插件的开发者 + AI 辅助）；以 P1.0 细化后的清单为准。
 
@@ -30,7 +30,7 @@
 | P1 后段 | `tool` | 映射 DSH tools/MCP（先只读/白名单工具） |
 | P1 后段 | `question-classifier` / `parameter-extractor` | 依赖 LLM 的结构化输出；评估 DSH 模型能力后加入 |
 
-**P1 不做**：Dify Agent-v2（策略/工具市场版）、Knowledge base/RAG、Human-input 表单、Trigger 节点、DSL 完整 27 节点、Dify 插件市场、多租户、发布/监控/知识库页面。这些按原总方案 P2/P3 推进；其中 **P2 运行监控基础版已完成**（见 [MONITOR.md](./MONITOR.md)）。（DSH Agent 节点已作为简化实现加入，见 [AGENT-NODE.md](./AGENT-NODE.md)。）
+**P1 不做**：Dify Agent-v2（策略/工具市场版）、Knowledge base/RAG、Human-input 表单、Trigger 节点、DSL 完整 27 节点、Dify 插件市场、多租户、发布/监控/知识库页面。这些按原总方案 P2/P3 推进；其中 **P2 运行监控基础版**（[MONITOR.md](./MONITOR.md)）与 **本地知识库基础版（词法检索）**（[KNOWLEDGE.md](./KNOWLEDGE.md)）已完成，知识检索节点待接入。（DSH Agent 节点已作为简化实现加入，见 [AGENT-NODE.md](./AGENT-NODE.md)。）
 
 ### 1.3 画布与编辑体验
 

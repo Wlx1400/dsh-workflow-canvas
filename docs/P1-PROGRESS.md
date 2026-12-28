@@ -234,10 +234,19 @@
 
 按 [P1-PLAN.md](./P1-PLAN.md) 继续：仅运行单节点、tool 节点、Agent 节点的审批路径验证。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。P2 运行监控基础版已完成，见下节。
 
-## 5. P2 启动：运行监控基础版（2026-12-29）
+## 5. P2 启动：运行监控与本地知识库基础版（2026-12-29）
 
 - Host（子代理 `monitor-dev` 实现，lead 审阅）：`StudioStore.monitorStats(limit?)` 聚合所有应用保留的运行历史（每应用最近 20 条）与 index 应用列表；`POST /dify-studio/monitor`（`args.limit?` 默认 20、clamp 1–50）返回 `MonitorStats`（totals / apps / recent / retention）；**严格只读**（不迁移、不隔离、不写任何文件；损坏/缺失 runs 按空处理）。指标口径：cancelled 包含于 error（success+error=runs）、successRate/avgMs 空值 null、tokens 缺 totalTokens 用 input+output 补齐、无 usage 记 0；apps 按 runs 降序→appName→appId；recent 按 startedAt 新→旧、preview 空白归一+140 字截断；详见 [MONITOR.md](./MONITOR.md)。
 - Client（lead）：工具栏新增「监控」按钮（busy 时禁用）；打开面板模态框（遮罩/关闭/Esc 可关，刷新重拉）：4 张统计卡（总运行、成功率、平均耗时、Token 总量）、按工作流表格（运行/成功率/平均耗时/Token/最近运行）、最近运行列表（状态/应用/时间·耗时/预览）；无写请求；空数据/加载/失败有对应状态。
 - 真实 GUI 验证：用 4 条真实运行（默认 LLM 成功 3022 ms / 464 tokens；Answer 成功 ×2；Answer 无效引用失败 ×1）打开监控 → 总运行 4（成功 3/失败 1/取消 0）、成功率 75.0%、平均耗时 757 ms（总耗时 3.03 s）、Token 464（输入 53/输出 411）；按工作流 `新工作流` 行 4 / 75.0% / 757 ms / 464 / 02:03:10；最近运行 4 行新→旧含失败记录；`Esc` 关闭；截图 `docs/screenshot-monitor.jpg`。验证后恢复默认工作流与 index（SHA-256 `B147…CB0FF` 一致）、移除测试历史并在界面刷新确认无残留历史按钮。
 - 测试：新增 `tests/monitor-smoke.mjs`（空数据形状、limit clamp、聚合口径/取消计入 error、token 兜底、排序、preview、runs-only app、损坏容忍、只读保证、删除清理）通过；`run-history`、`host`、`stream`、`cancel`、`node-debug`、`answer`、`dify-dsl`、`agent-node`、`client` 冒烟、tsc、构建全部通过。
-- 限制/未覆盖：监控仅统计保留历史（20/应用），无时间序列/趋势/持久聚合；`apps` 用当前应用名、`recent` 用运行当时 appName；真实 GUI 未单独验证多应用行、空数据/失败/刷新中状态与窄窗口（Host 测试覆盖空数据/多应用）。知识库、发布尚未开始；Tool 节点、仅运行单节点、Agent 审批路径仍待做。
+- 限制/未覆盖：监控仅统计保留历史（20/应用），无时间序列/趋势/持久聚合；`apps` 用当前应用名、`recent` 用运行当时 appName；真实 GUI 未单独验证多应用行、空数据/失败/刷新中状态与窄窗口（Host 测试覆盖空数据/多应用）。发布尚未开始；Tool 节点、仅运行单节点、Agent 审批路径仍待做。
+
+### P2.2 本地知识库基础版（存储 + 分块 + BM25 + 管理面板）
+
+- Host（子代理 `kb-dev` 实现，lead 审阅）：新建 `src/host/knowledge.ts`（`createKnowledgeStore(dataDir)`，导出 `chunkText`/`tokenize` 供后续节点复用）；数据目录 `knowledge/index.json` 与 `knowledge/<kbId>.json`（与 workflows/runs 隔离）；7 个 API：`knowledge-list/create/get/delete/add-doc/delete-doc/query`。分块目标 450 字、重叠 80 字、断点取窗口内最后换行/句读；BM25 k1=1.5/b=0.75、中文 bigram、query token 去重、topK 1–10（默认 3）、`scoreThreshold` 可选、tie-break 稳定、命中截断 1200 字；损坏索引/库文件隔离容错；详见 [KNOWLEDGE.md](./KNOWLEDGE.md)。
+- Client（lead）：工具栏新增「知识库」按钮（busy 时禁用）；管理模态框（遮罩/关闭/Esc/刷新）：左栏知识库列表 + 新建（名称/描述）；右栏详情、删除知识库（确认）、文档列表（标题/字符数/块数/删除）、添加文档（标题 + 纯文本 textarea）、检索测试（查询/Top K 1–10/检索）与命中结果（排名、标题、chunk 序号、得分、块文本、总块数/TopK/耗时）；查询结果自动滚动到可见位置；操作错误/空态/加载态齐全。
+- **真实 GUI 验证发现并修复分块 bug**：首次粘贴 450 字文档显示 `450 chars · 81 块`；检查存储发现第 1 块 450 字后出现 80/79/78… 递减尾部块，原因是到达末尾的窗口仍按重叠回退起点。修复 `chunkText`（`end >= len` 时 break），新增「正好 450 字 → 1 块」「900 字 → ≤3 块」回归断言；修复后同一文档为 `450 chars · 1 块`。
+- 修复后真实 GUI 验证：创建「产品手册」（描述 Dify Studio 测试知识库）→ 添加 450 字文档「工作流引擎说明」→ `1 docs · 1 块`；查询「取消运行时如何标记？运行历史会记录什么？」Top K=3 → `1 总块数 · Top 3 · 1 ms`，命中 `#1 工作流引擎说明 chunk 1 · 得分 3.811`，结果区自动滚动显示完整块文本；截图 `docs/screenshot-knowledge.jpg`；「删除知识库」原生确认后回到空态，`Esc` 关闭；验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）、移除 `knowledge/` 测试目录。
+- 测试：新增 `tests/knowledge-smoke.mjs`（存储/分块/中英混合 BM25/topK/threshold/tie-break/校验/持久化/损坏容错/完整 HTTP 流程/不触碰 workflows 与 runs/分块回归）通过；`host`、`monitor`、`run-history`、`stream`、`cancel`、`node-debug`、`answer`、`dify-dsl`、`agent-node`、`client` 冒烟、tsc、构建全部通过。
+- 限制/未覆盖：v1 只有 BM25 词法检索（无 embedding/向量/rerank/增量索引）；仅纯文本粘贴/API 传 text（无文件上传解析）；中文依赖 bigram（单字 query 不命中）；每次查询读盘建索引，适合小规模；无权限隔离；真实 GUI 未验证文档删除按钮、多库切换、错误/加载状态与窄窗口（Host 测试覆盖文档删除/多库/错误）；**知识检索工作流节点尚未接入**（下一轮）。发布尚未开始；Tool 节点、仅运行单节点、Agent 审批路径仍待做。

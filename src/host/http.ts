@@ -4,6 +4,7 @@ import { stringify as stringifyYaml } from 'yaml'
 
 import { StudioError } from './errors'
 import { runWorkflow } from './engine'
+import { createKnowledgeStore } from './knowledge'
 import { modelSummary } from './llm'
 import {
   clampRunHistoryLimit,
@@ -151,6 +152,15 @@ function optionalStopAtNodeId(args: Record<string, unknown>): string | undefined
   return args.stopAtNodeId
 }
 
+/** Required non-empty string arg (knowledge endpoints); shape is re-validated by the store. */
+function requiredStringArg(args: Record<string, unknown>, key: string): string {
+  const value = args[key]
+  if (typeof value !== 'string' || value === '') {
+    throw new StudioError(`缺少 args.${key}`, 'INVALID_REQUEST', 400)
+  }
+  return value
+}
+
 /** Stable { message, code } pair for a thrown run error (recording only). */
 function errorInfoOf(error: unknown): { message: string; code: string } {
   const message = error instanceof Error ? error.message : String(error)
@@ -212,6 +222,15 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  *   POST /dify-studio/import-dsl -> { workflow, warnings, skippedNodes? }  args: { dsl }
  *   POST /dify-studio/export-dsl -> { dsl, warnings, path? }  args: { workflow?, id?, saveToFile? }
  *
+ * Local knowledge base (P2, lexical BM25 retrieval; see docs/KNOWLEDGE.md):
+ *   POST /dify-studio/knowledge-list       -> { bases }            args: {}
+ *   POST /dify-studio/knowledge-create     -> { base, bases }      args: { name, description? }
+ *   POST /dify-studio/knowledge-get        -> { base }             args: { id }
+ *   POST /dify-studio/knowledge-delete     -> { bases }            args: { id }
+ *   POST /dify-studio/knowledge-add-doc    -> { base }             args: { kbId, title?, text }
+ *   POST /dify-studio/knowledge-delete-doc -> { base }             args: { kbId, docId }
+ *   POST /dify-studio/knowledge-query      -> { result }           args: { kbId, query, topK?, scoreThreshold? }
+ *
  * /run and /run-stream record each completed or failed run into the per-app
  * history (best effort; pre-flight errors are not recorded).
  *
@@ -245,6 +264,7 @@ export function registerStudioRoutes(
     ctx.logger?.warn?.('[dify-studio] webServer 服务不可用，本地 API 未挂载')
     return () => {}
   }
+  const knowledge = createKnowledgeStore(resolveDataDir(config))
   return webServer.register({
     kind: 'prefix',
     path: '/dify-studio',
@@ -443,6 +463,55 @@ export function registerStudioRoutes(
           // an invalid/missing limit falls back to 20 and clamps into 1..50.
           const stats = await store.monitorStats(clampRunHistoryLimit(args.limit))
           sendJson(res, 200, { ok: true, value: stats })
+          return
+        }
+        if (endpoint === 'knowledge-list') {
+          sendJson(res, 200, { ok: true, value: { bases: await knowledge.listBases() } })
+          return
+        }
+        if (endpoint === 'knowledge-create') {
+          const created = await knowledge.createBase({ name: args.name, description: args.description })
+          sendJson(res, 200, { ok: true, value: created })
+          return
+        }
+        if (endpoint === 'knowledge-get') {
+          const id = requiredStringArg(args, 'id')
+          sendJson(res, 200, { ok: true, value: { base: await knowledge.getBase(id) } })
+          return
+        }
+        if (endpoint === 'knowledge-delete') {
+          const id = requiredStringArg(args, 'id')
+          sendJson(res, 200, { ok: true, value: await knowledge.deleteBase(id) })
+          return
+        }
+        if (endpoint === 'knowledge-add-doc') {
+          const kbId = requiredStringArg(args, 'kbId')
+          if (typeof args.text !== 'string') throw new StudioError('缺少 args.text', 'INVALID_REQUEST', 400)
+          const added = await knowledge.addDocument({
+            kbId,
+            title: typeof args.title === 'string' ? args.title : undefined,
+            text: args.text,
+          })
+          sendJson(res, 200, { ok: true, value: added })
+          return
+        }
+        if (endpoint === 'knowledge-delete-doc') {
+          const kbId = requiredStringArg(args, 'kbId')
+          const docId = requiredStringArg(args, 'docId')
+          const removed = await knowledge.deleteDocument({ kbId, docId })
+          sendJson(res, 200, { ok: true, value: removed })
+          return
+        }
+        if (endpoint === 'knowledge-query') {
+          const kbId = requiredStringArg(args, 'kbId')
+          const query = requiredStringArg(args, 'query')
+          const result = await knowledge.query({
+            kbId,
+            query,
+            topK: args.topK,
+            scoreThreshold: args.scoreThreshold,
+          })
+          sendJson(res, 200, { ok: true, value: { result } })
           return
         }
         if (endpoint === 'import-dsl') {

@@ -264,6 +264,11 @@
   border-color: var(--dify-border-strong);
 }
 
+.dify-palette-item:focus-visible {
+  outline: 2px solid var(--dify-accent);
+  outline-offset: 1px;
+}
+
 .dify-palette-item:active {
   cursor: grabbing;
 }

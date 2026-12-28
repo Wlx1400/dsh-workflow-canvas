@@ -81,7 +81,8 @@ const zh = {
   'palette.llmDesc': '调用 DSH 模型',
   'palette.endDesc': '输出最终结果',
   'palette.answerDesc': '终端输出回答文本（Chatflow 风格）',
-  'palette.hint': '拖拽节点到画布，拖拽圆点连线。选中节点后在右侧编辑。',
+  'palette.hint': '点击或拖拽节点到画布，拖拽圆点连线。选中节点后在右侧编辑。',
+  'palette.clickHint': '点击添加或拖拽到画布',
   'inspector.title': '节点属性',
   'inspector.empty': '选择画布上的节点以编辑属性。也可以用 Backspace / Delete 删除选中的节点或连线。',
   'inspector.titleField': '节点名称',
@@ -342,7 +343,8 @@ const en: Record<keyof typeof zh, string> = {
   'palette.llmDesc': 'Call a DSH model',
   'palette.endDesc': 'Emit the final result',
   'palette.answerDesc': 'Terminal answer output (Chatflow style)',
-  'palette.hint': 'Drag nodes onto the canvas and connect handles. Select a node to edit it on the right.',
+  'palette.hint': 'Click or drag a node onto the canvas, then connect handles. Select a node to edit it on the right.',
+  'palette.clickHint': 'Click to add or drag onto the canvas',
   'inspector.title': 'Node properties',
   'inspector.empty': 'Select a node to edit its properties. Backspace / Delete removes the selected node or edge.',
   'inspector.titleField': 'Node name',
@@ -1238,12 +1240,8 @@ function StudioPage({ locale }: StudioPageProps) {
     markDirty()
   }, [markDirty, setEdges])
 
-  const onDrop = useCallback((event: React.DragEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    const kind = event.dataTransfer.getData(MIME_NODE) as StudioNodeKind
-    if (!STUDIO_NODE_KINDS.includes(kind)) return
-    const position = screenToFlowPosition({ x: event.clientX, y: event.clientY })
-    const node = makeNode(kind, { x: position.x - 100, y: position.y - 36 }, {
+  const addNode = useCallback((kind: StudioNodeKind, position: { x: number; y: number }) => {
+    const node = makeNode(kind, position, {
       start: t('palette.start'),
       llm: t('palette.llm'),
       end: t('palette.end'),
@@ -1260,7 +1258,27 @@ function StudioPage({ locale }: StudioPageProps) {
     setNodes((nds) => [...nds, node])
     setSelectedId(node.id)
     markDirty()
-  }, [markDirty, screenToFlowPosition, setNodes, t])
+  }, [markDirty, setNodes, t])
+
+  const onDrop = useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    const kind = event.dataTransfer.getData(MIME_NODE) as StudioNodeKind
+    if (!STUDIO_NODE_KINDS.includes(kind)) return
+    const position = screenToFlowPosition({ x: event.clientX, y: event.clientY })
+    addNode(kind, { x: position.x - 100, y: position.y - 36 })
+  }, [addNode, screenToFlowPosition])
+
+  const addNodeAtCenter = useCallback((kind: StudioNodeKind) => {
+    const canvas = document.querySelector('.dify-canvas') as HTMLElement | null
+    const rect = canvas?.getBoundingClientRect()
+    const center = rect
+      ? screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+      : { x: 240, y: 200 }
+    addNode(kind, {
+      x: center.x - 110 + Math.round((Math.random() - 0.5) * 40),
+      y: center.y - 40 + Math.round((Math.random() - 0.5) * 30),
+    })
+  }, [addNode, screenToFlowPosition])
 
   const onDragOver = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault()
@@ -2321,11 +2339,20 @@ function StudioPage({ locale }: StudioPageProps) {
                   key={item.kind}
                   className={`dify-palette-item dify-palette-${item.kind}`}
                   draggable
+                  role="button"
+                  tabIndex={0}
                   onDragStart={(event) => {
                     event.dataTransfer.setData(MIME_NODE, item.kind)
                     event.dataTransfer.effectAllowed = 'move'
                   }}
-                  title={item.desc}
+                  onClick={() => addNodeAtCenter(item.kind)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      addNodeAtCenter(item.kind)
+                    }
+                  }}
+                  title={`${item.desc} · ${t('palette.clickHint')}`}
                 >
                   <span className="dify-palette-glyph" aria-hidden="true">{item.glyph}</span>
                   <span className="dify-palette-text">

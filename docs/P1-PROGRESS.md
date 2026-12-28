@@ -225,6 +225,17 @@
 - 测试：新增 `tests/single-node-smoke.mjs`（单节点事件序列/输入覆盖/answer/start/template/未知节点/非法值/互斥/取消/失败/历史跳过/既有回归）通过；`node-debug`、`host`、`stream`、`cancel`、`run-history`、`tool`、`answer`、`client` 冒烟、tsc、构建全部通过。
 - 限制/未覆盖：不支持手动注入 variables/outputs 或上游上下文，引用上游会 `VARIABLE_NOT_FOUND`；不做图校验；仅 `/run-stream`；不写历史；真实 GUI 未验证弹窗取消/停止、错误节点展示与其它节点类型单跑（single-node-smoke 覆盖）；Tool 节点仍未实现；Agent 审批/取消真实路径待补测。
 
+### 1.19 画布点击添加节点 + Agent 取消真实路径验证（2026-12-29 追加）
+
+- 画布交互：节点面板项增加 `role="button"`/`tabIndex`/`onClick`/Enter/Space；`addNodeAtCenter` 通过画布 `getBoundingClientRect()` 中心 + `screenToFlowPosition` 计算落点（±随机小偏移），添加后选中并标脏；`onDrop` 与点击共用 `addNode`；面板提示改为「点击或拖拽节点到画布」。
+  - 真实 GUI 验证：点击面板「回答」→ 画布中心出现 ANSWER 节点并选中、状态「未保存」、撤销可用；`Ctrl+Z` 后节点移除、撤销禁用、重做可用。
+- Agent 取消真实路径（补齐 P1 待验证项）：临时 `开始 → Agent → 回答`，任务要求 shell 执行 `Start-Sleep -Seconds 30`；运行约 16.8 s 后点击「停止运行」。
+  - 界面：错误 banner「运行已取消」，开始绿色 ✓、Agent 红色 `!`、回答无标记，历史 (1)。
+  - 历史：`runs/default.json` → `status=error, source=stream, input="开始长时间任务", ms=16852, error.code=RUN_CANCELLED`，无 result。
+  - DSH 会话 `28acfb48-2d4e-4207-b50d-a6fc8a6ae1a7` 日志：`job/registered` pwsh `Start-Sleep -Seconds 30` → `job/settled status="killed" cause="kill"`；`tool/result isError=true, content="Error: tool call aborted", error=AbortError/ABORTED`；`turn/end reason={kind:'aborted', reason:{kind:'hook', reason:'dify-studio workflow cancelled'}}`。证明取消信号经 Host → `executeAgentNode` 官方 `agent.cancel()` → 工具循环中止并 kill 子进程。截图 `docs/screenshot-agent-cancel.jpg`。
+  - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致）、移除 `runs/` 与临时脚本；该 Agent 会话按设计保留。
+- 未真实验证：Agent 工具审批挂起/批准（本机 danger-full-access 未触发）、Agent `timeoutMs` 超时真实路径、preset 错误（fake 测试覆盖）；真实 GUI 未验证点击「开始/结束/知识检索」等其它面板项（通用逻辑相同）。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -236,7 +247,7 @@
 - Tool 节点（多工作流、撤销重做、流式输出、取消运行、运行历史、运行到此节点、仅运行节点、Agent 模型覆盖 UI、Answer 节点已具备并实测/验证）；
 - Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
 - 视觉回归：浅色主题、拖拽新增节点/连线的自动 UI 测试（窄容器已在约 175% 界面缩放实测；本轮真实 GUI 验证为手工点击 + 临时工作流文件）；
-- Agent 节点的审批/取消/超时真实路径与 cwd 工具边界待补测。
+- Agent 节点的审批/超时真实路径与 cwd 工具边界待补测（取消真实路径已于 1.19 验证）。
 
 ## 4. 下一步
 

@@ -22,7 +22,7 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - **画布运行态标记**：运行时节点实时高亮——执行中为蓝色描边 + 旋转指示，完成为绿色描边 + ✓，失败为红色描边 + `!`；未执行的节点保持不变；与运行面板/流式事件同步，新运行、切换工作流、查看历史或清空结果时重置。
 - **Agent 模型覆盖 UI**：Agent 节点 Inspector 新增 provider/model 分组下拉（留空跟随 DSH 默认模型）、推理强度输入与生效模型提示；Host 已支持 `provider/model/reasoningEffort` 覆盖。
 - Host 引擎从线性顺序升级为「确定性路径遍历」：if-else true/false 分支、变量赋值、未选分支跳过、环/不可达校验。
-- 画布：分组节点面板、if-else 双出口（true 绿 / false 红）、条件与变量赋值编辑器、变量提示、运行面板分支/变量回显。
+- 画布：分组节点面板（**点击或拖拽**添加节点；键盘 Enter/Space 亦可）、if-else 双出口（true 绿 / false 红）、条件与变量赋值编辑器、变量提示、运行面板分支/变量回显。
 - 真实运行验证：开始 → 条件分支 → 真/假模板 → 结束，输出 `TRUE:ok`，步骤显示 `true 分支`；验证后已恢复原 P0 工作流。
 - 真实运行验证：Python → JS 代码节点输出 `js(py:hello)`；HTTP GET `https://example.com` 成功返回页面；验证后均已恢复 P0 工作流。
 - 真实 GUI 验证：多工作流「新建 → 删除」；导出默认工作流到 `exports/…dify.yml`；导入 `docs/examples/sample.dify.yml` 后运行输出 `Imported: hello from dify`。
@@ -35,6 +35,8 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 - 真实 GUI 验证：临时约 1500 字 prompt 的 `开始 → LLM → 结束` 运行约 15.3 s 后点击「停止运行」→ 工具栏恢复「运行」、错误 banner「运行已取消」、「开始」绿色 ✓、「LLM」红色 `!`、「结束」无标记、「历史 (1)」出现；`runs/default.json` 记录 `status=error, source=stream, ms=15346, error.code=RUN_CANCELLED, 无 result`，证明 Host 侧已中止；随后恢复默认工作流并移除测试历史。
 - 真实 GUI 验证：临时 `开始 → 回答`（无 End）工作流，面板显示「回答」节点、画布渲染 `ANSWER`、Inspector 可编辑「回答内容」；运行输出 `答复：hello answer`，步骤「开始 / 回答」，两节点绿色 ✓，「历史 (1)」；随后恢复默认工作流。
 - 真实 GUI 验证：默认工作流选中 LLM →「仅运行节点」→ 输入改写为「请只回答：SINGLE-NODE-OK。不要解释。」→ 输出 `SINGLE-NODE-OK`；步骤仅「LLM」1 步（688 ms，56 in / 47 out tokens）；画布仅 LLM 绿色 ✓；无历史按钮、`runs/` 未创建；截图 `docs/screenshot-single-node.jpg`。
+- 真实 GUI 验证：点击节点面板「回答」→ 节点添加在画布中心并选中（未保存），`Ctrl+Z` 撤销后恢复；撤销禁用、重做可用；证明点击添加与历史集成正常。
+- 真实 GUI 验证（Agent 取消）：`开始 → Agent → 回答` 任务执行 `Start-Sleep -Seconds 30`，运行约 16.8 s 后点击「停止运行」→ 界面「运行已取消」、Agent 红色 `!`、历史 `RUN_CANCELLED`；DSH 会话日志显示 `pwsh` 子进程 `status=killed`、`tool/result` 为 `Error: tool call aborted`（AbortError/ABORTED）、`turn/end` 为 `aborted(hook: dify-studio workflow cancelled)`；截图 `docs/screenshot-agent-cancel.jpg`。
 - 真实 GUI 验证：临时 `开始 → Agent → 结束` 中 Agent Inspector 显示模型下拉（默认「DSH 默认模型（跟随设置）」）、推理强度输入与生效模型；展开下拉列出 22 个模型项；未实际以非默认模型运行 Agent（Host 路由测试覆盖）。
 - 测试：Host 冒烟覆盖模板/分支/变量/缺失变量/无效图/旧版迁移/BOM 容忍；tsc、构建、client smoke 通过。
 
@@ -87,6 +89,8 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ![Dify Studio 工作流发布为 DSH 工具](docs/screenshot-publish-tool.jpg)
 
 ![Dify Studio 仅运行节点](docs/screenshot-single-node.jpg)
+
+![Dify Studio Agent 取消验证](docs/screenshot-agent-cancel.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

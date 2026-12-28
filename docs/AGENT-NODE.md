@@ -205,3 +205,18 @@ export interface AgentNodeResult {
   - 展开模型下拉，无障碍树列出 22 个模型项（如 `DeepSeek-V4.1-Flash (deepseek-flash)`、`DeepSeek-V4-Pro`、`DeepSeek V4 Pro 0813`、`GLM-5.1/5.2/5.3/5.4`、`Kimi K2.6/K2.7 Code/K3.1 Pro`、`Qwen3.6–3.8`、`Qwen4 Max`、`qwen4-35b-a3b` 等），说明选项来自 DSH 当前模型目录；
   - 截图：`docs/screenshot-agent-model.jpg`；验证后恢复默认工作流（数据未保存任何 UI 修改）。
 - 未在 GUI 实际运行：选择非默认模型后运行 Agent（未额外创建 Agent 会话）；Host 模型路由与覆盖参数由 `tests/agent-node-smoke.mjs` 覆盖，默认模型 Agent 端到端已在 §9 验证。
+
+## 11. 真实取消路径验证（2026-12-29 追加）
+
+- 场景：临时工作流 `开始 → Agent → 回答`；Agent 任务「请使用 shell 工具运行命令 Start-Sleep -Seconds 30，等它完成后只回答 DONE。不要执行其他操作」；preset/cwd 留空，timeout 180s。
+- 操作：运行约 16.8 s 后点击运行面板「停止运行」。
+  - 界面：错误 banner「运行已取消」；开始绿色 ✓、Agent 红色描边 + `!`、回答无标记；「历史 (1)」；工具栏恢复「运行」。
+  - 运行历史：`runs/default.json` 记录 `status=error, source=stream, input="开始长时间任务", ms=16852, error.code=RUN_CANCELLED, error.message=运行已取消`，无 `result`。
+  - DSH 会话（`~/.dsh/sessions/_no-cwd/28acfb48-2d4e-4207-b50d-a6fc8a6ae1a7/session.v4.jsonl.zstd`，新建）日志证据：
+    - `job/registered`：`kind=pwsh`, `label="Start-Sleep -Seconds 30"`, `toolCall.callId=call_00_GDwHNzyXegvwxKYrnl1f6130`；
+    - `job/settled`：`status="killed"`, `cause="kill"`（子进程被终止）；
+    - `tool/result`：`content=[{type:'text', text:'Error: tool call aborted'}]`, `isError=true`, `error={name:'AbortError', code:'ABORTED'}`；
+    - `turn/end`：`reason={kind:'aborted', reason:{kind:'hook', reason:'dify-studio workflow cancelled'}}`。
+  - 结论：停止按钮 → `/run-stream` 断连 → Host AbortSignal → `executeAgentNode` 官方 `agent.cancel()` 全链路生效，Agent 工具循环被中止、正在运行的 `pwsh` 子进程被 kill、会话回合以 `aborted(hook)` 收敛，历史记为 `RUN_CANCELLED`。截图：`docs/screenshot-agent-cancel.jpg`。
+- 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致）并移除 `runs/` 与临时脚本；该 Agent 会话按设计保留。
+- 仍未真实验证：工具审批挂起/批准（本机默认 `danger-full-access` 未触发）、Agent 自身 `timeoutMs` 超时真实路径、preset 错误（fake-ctx 覆盖）；本轮只验证了「取消」。

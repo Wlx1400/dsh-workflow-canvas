@@ -18,6 +18,13 @@ export interface StudioHostConfig {
   reasoningEffort?: string
   /** Per-LLM-call timeout; defaults to 180 seconds. */
   requestTimeoutMs?: number
+  /** Optional explicit runtimes for the code node; otherwise DSH runtime candidates are probed. */
+  pythonPath?: string
+  nodePath?: string
+  /** Code node timeout; defaults to 15 seconds, capped at 60 seconds. */
+  codeTimeoutMs?: number
+  /** HTTP node timeout; defaults to 30 seconds, capped at 120 seconds. */
+  httpTimeoutMs?: number
 }
 
 export interface WorkflowLoadResult {

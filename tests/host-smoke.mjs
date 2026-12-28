@@ -8,7 +8,7 @@ import { Readable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const pluginPath = fileURLToPath(new URL('../lib/index.js', import.meta.url))
-const { apply } = await import(pathToFileURL(pluginPath).href)
+const { apply, isPrivateAddress, assertPublicUrl } = await import(pathToFileURL(pluginPath).href)
 
 const dataDir = await mkdtemp(join(tmpdir(), 'dify-studio-smoke-'))
 let route = null
@@ -296,8 +296,44 @@ assert.equal(res.status, 200)
 assert.equal(res.payload.value.isDefault, false)
 assert.equal(res.payload.value.workflow.app.name, 'vars')
 
-// 15. cleanup disposer removes the route and data directory can be removed
+// 15. HTTP SSRF guard: private/reserved addresses and non-http schemes are blocked.
+for (const address of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.1.1', '100.64.0.1', '::1', 'fc00::1', 'fe80::1', '2001:db8::1', '::ffff:127.0.0.1', '::ffff:7f00:1']) {
+  assert.equal(isPrivateAddress(address), true, `expected private: ${address}`)
+}
+for (const address of ['8.8.8.8', '93.184.216.34', '2606:4700:4700::1111']) {
+  assert.equal(isPrivateAddress(address), false, `expected public: ${address}`)
+}
+for (const blocked of ['http://127.0.0.1:58481/', 'http://10.0.0.1/', 'http://localhost/', 'http://[::1]/']) {
+  await assert.rejects(() => assertPublicUrl(blocked), (error) => error.code === 'HTTP_BLOCKED_PRIVATE_NETWORK')
+}
+for (const invalid of ['file:///etc/passwd', 'ftp://example.com/', 'http://user:pass@example.com/', 'not a url']) {
+  await assert.rejects(() => assertPublicUrl(invalid), (error) => error.code === 'HTTP_INVALID_URL')
+}
+
+// HTTP node through the engine: a private URL fails with the stable code and never fetches.
+res = await call('run', {
+  workflow: wf('http-blocked', [
+    node('s', 'start', '开始', { input: 'x' }),
+    node('h', 'http', 'HTTP', { method: 'GET', url: 'http://127.0.0.1:58481/dify-studio/bootstrap' }),
+    node('e', 'end', '结束'),
+  ], [edge('s', 'h'), edge('h', 'e')]),
+})
+assert.equal(res.status, 400)
+assert.equal(res.payload.error.code, 'HTTP_BLOCKED_PRIVATE_NETWORK')
+
+// 16. Code node fails closed when no sandbox is available (never runs unconfined).
+res = await call('run', {
+  workflow: wf('code-no-sandbox', [
+    node('s', 'start', '开始', { input: 'hello' }),
+    node('c', 'code', '代码', { language: 'python', code: 'def main(inputs):\n    return {"text": inputs["input"]}\n' }),
+    node('e', 'end', '结束'),
+  ], [edge('s', 'c'), edge('c', 'e')]),
+})
+assert.equal(res.status, 503)
+assert.equal(res.payload.error.code, 'CODE_SANDBOX_UNAVAILABLE')
+
+// 17. cleanup disposer removes the route and data directory can be removed
 for (const dispose of disposers) dispose()
 assert.equal(route, null)
 await rm(dataDir, { recursive: true, force: true })
-console.log('[host-smoke] OK: P0 + P1 nodes (template/if-else/assigner), legacy migration and errors verified against fake DSH llm')
+console.log('[host-smoke] OK: P0 + P1 nodes (template/if-else/assigner), HTTP SSRF guard, Code fail-closed, legacy migration and errors verified')

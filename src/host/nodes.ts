@@ -1,5 +1,7 @@
 import { StudioError } from './errors'
 import { callModel, type ModelCallUsage } from './llm'
+import { executeCode } from './code-node'
+import { executeHttp } from './http-node'
 import { compareValues, resolveTemplate, type TemplateContext } from './template'
 import type { StudioHostConfig } from './storage'
 import type { StudioNode, StudioNodeKind } from '../shared/workflow'
@@ -93,6 +95,36 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       exec.variables[assignment.name] = value
     }
     return { text: exec.input }
+  },
+
+  async code(exec) {
+    const data = exec.node.data
+    const result = await executeCode({
+      ctx: exec.ctx,
+      config: exec.config,
+      code: data.code ?? '',
+      language: data.language === 'javascript' ? 'javascript' : 'python',
+      input: exec.input,
+      variables: exec.variables,
+      outputs: exec.outputs,
+    })
+    return { text: result.text, fields: result.fields }
+  },
+
+  async http(exec) {
+    const data = exec.node.data
+    const result = await executeHttp({
+      method: data.method ?? 'GET',
+      url: data.url ?? '',
+      headers: data.headers ?? [],
+      body: data.body ?? '',
+      ...(typeof data.timeoutMs === 'number' ? { timeoutMs: data.timeoutMs } : {}),
+      input: exec.input,
+      variables: exec.variables,
+      outputs: exec.outputs,
+      config: exec.config,
+    })
+    return { text: result.text, fields: result.fields }
   },
 }
 

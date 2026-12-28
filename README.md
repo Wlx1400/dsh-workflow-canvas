@@ -7,12 +7,18 @@ DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH
 ## P1 首批进展（2026-12-28）
 
 - 数据模型升级到 **v0.2.0**（兼容 P0 v0.1.0）：新增 `template-transform`、`if-else`、`variable-assigner` 节点，AND/OR 条件与 12 种比较运算符，`{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}` 变量引用。
+- 新增 **Code**（Python / JavaScript，`main(inputs)`；DSH 只读沙箱 + 子进程，fail closed）与 **HTTP**（SSRF 防护、禁止私网/回环、不跟随重定向）节点。
 - Host 引擎从线性顺序升级为「确定性路径遍历」：if-else true/false 分支、变量赋值、未选分支跳过、环/不可达校验。
 - 画布：分组节点面板、if-else 双出口（true 绿 / false 红）、条件与变量赋值编辑器、变量提示、运行面板分支/变量回显。
 - 真实运行验证：开始 → 条件分支 → 真/假模板 → 结束，输出 `TRUE:ok`，步骤显示 `true 分支`；验证后已恢复原 P0 工作流。
+- 真实运行验证：Python → JS 代码节点输出 `js(py:hello)`；HTTP GET `https://example.com` 成功返回页面；验证后均已恢复 P0 工作流。
 - 测试：Host 冒烟覆盖模板/分支/变量/缺失变量/无效图/旧版迁移/BOM 容忍；tsc、构建、client smoke 通过。
 
 ![Dify Studio P1 分支工作流](docs/screenshot-p1.jpg)
+
+![Dify Studio Code 节点](docs/screenshot-code.jpg)
+
+![Dify Studio HTTP 节点](docs/screenshot-http.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 

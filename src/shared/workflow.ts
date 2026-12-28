@@ -15,6 +15,8 @@ export type StudioNodeKind =
   | 'template-transform'
   | 'if-else'
   | 'variable-assigner'
+  | 'code'
+  | 'http'
 
 export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'start',
@@ -23,6 +25,8 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'template-transform',
   'if-else',
   'variable-assigner',
+  'code',
+  'http',
 ]
 
 export type ComparisonOperator =
@@ -87,7 +91,20 @@ export interface StudioNodeData {
   conditions?: IfElseCondition[]
   /** variable-assigner node: ordered workflow variable writes. */
   assignments?: VariableAssignment[]
+  /** code node: python or javascript snippet defining main(inputs). */
+  language?: 'python' | 'javascript'
+  code?: string
+  /** http node: method, URL, headers, body and timeout (ms). */
+  method?: HttpMethod
+  url?: string
+  headers?: VariableAssignment[]
+  body?: string
+  timeoutMs?: number
 }
+
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD'
+
+export const HTTP_METHODS: readonly HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']
 
 export interface StudioNode {
   id: string
@@ -131,6 +148,8 @@ export interface StudioRunStep {
   ms: number
   /** if-else only: which branch was taken. */
   branch?: 'true' | 'false'
+  /** Extra output fields produced by the node (e.g. HTTP status, code result keys). */
+  fields?: Record<string, string>
   provider?: string
   model?: string
 }
@@ -155,6 +174,8 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   'template-transform': '模板',
   'if-else': '条件分支',
   'variable-assigner': '变量赋值',
+  code: '代码',
+  http: 'HTTP',
 }
 
 /** A small, editable workflow used on first load (unchanged from P0). */
@@ -267,6 +288,23 @@ function normalizeAssignments(value: unknown): VariableAssignment[] {
   return out
 }
 
+const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+
+function normalizeHeaders(value: unknown): VariableAssignment[] {
+  if (!Array.isArray(value)) return []
+  const out: VariableAssignment[] = []
+  for (const raw of value.slice(0, 30)) {
+    if (!isRecord(raw)) continue
+    const name = (boundedString(raw.name, 120) ?? '').trim()
+    if (name === '') continue
+    if (!HEADER_NAME.test(name)) {
+      throw new StudioValidationError(`HTTP Header 名不合法：${name}`)
+    }
+    out.push({ name, value: boundedString(raw.value, 4000) ?? '' })
+  }
+  return out
+}
+
 /**
  * Validate and copy an untrusted workflow object into a bounded StudioWorkflow.
  * `version` 0.1.0 (P0) and 0.2.0 are accepted; output is always 0.2.0.
@@ -334,6 +372,19 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
     }
     if (nodeKind === 'variable-assigner') {
       nodeData.assignments = normalizeAssignments(data.assignments)
+    }
+    if (nodeKind === 'code') {
+      nodeData.language = data.language === 'javascript' ? 'javascript' : 'python'
+      nodeData.code = boundedString(data.code, 32_000) ?? ''
+    }
+    if (nodeKind === 'http') {
+      const methodRaw = typeof data.method === 'string' ? data.method.toUpperCase() : 'GET'
+      nodeData.method = (HTTP_METHODS as readonly string[]).includes(methodRaw) ? (methodRaw as HttpMethod) : 'GET'
+      nodeData.url = boundedString(data.url, 4000) ?? ''
+      nodeData.headers = normalizeHeaders(data.headers)
+      nodeData.body = boundedString(data.body, 100_000) ?? ''
+      const timeout = finiteNumber(data.timeoutMs)
+      if (timeout !== undefined && timeout >= 1000 && timeout <= 120_000) nodeData.timeoutMs = Math.floor(timeout)
     }
     nodes.push({ id, type: nodeKind, position: safePosition(rawNode.position), data: nodeData })
   }

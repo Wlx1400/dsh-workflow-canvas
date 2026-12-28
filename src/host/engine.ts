@@ -177,6 +177,7 @@ export async function runWorkflow(
       ms,
     }
     if (typeof outcome.branch === 'boolean') step.branch = outcome.branch ? 'true' : 'false'
+    if (outcome.fields && Object.keys(outcome.fields).length > 0) step.fields = { ...outcome.fields }
     if (outcome.provider) step.provider = outcome.provider
     if (outcome.model) step.model = outcome.model
     steps.push(step)

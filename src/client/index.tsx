@@ -21,6 +21,7 @@ import flowCss from '@xyflow/react/dist/style.css'
 import studioCss from './studio.css'
 import {
   COMPARISON_OPERATORS,
+  HTTP_METHODS,
   STUDIO_NODE_KINDS,
   defaultWorkflow,
   type ComparisonOperator,
@@ -125,6 +126,23 @@ const zh = {
   'run.variables': '变量',
   'run.branchTrue': 'true 分支',
   'run.branchFalse': 'false 分支',
+  'palette.section.code': '代码与网络',
+  'palette.code': '代码',
+  'palette.codeDesc': '运行 Python / JavaScript 片段',
+  'palette.http': 'HTTP',
+  'palette.httpDesc': '发起受控 HTTP 请求',
+  'inspector.language': '语言',
+  'inspector.code': '代码',
+  'inspector.codeHint': '定义 main(inputs) 并返回 JSON 可序列化对象；inputs 含 input（上游文本）、vars（工作流变量）、nodes（已执行节点输出）。',
+  'inspector.method': '方法',
+  'inspector.url': 'URL',
+  'inspector.headers': 'Request Headers',
+  'inspector.headerName': 'Header 名',
+  'inspector.headerValue': '值',
+  'inspector.addHeader': '+ 添加 Header',
+  'inspector.body': '请求体',
+  'inspector.timeout': '超时（毫秒）',
+  'inspector.httpHint': 'URL / Header / Body 支持变量；不跟随重定向；禁止访问本机与内网地址。',
 }
 
 const en: Record<keyof typeof zh, string> = {
@@ -216,6 +234,23 @@ const en: Record<keyof typeof zh, string> = {
   'run.variables': 'Variables',
   'run.branchTrue': 'true branch',
   'run.branchFalse': 'false branch',
+  'palette.section.code': 'Code & network',
+  'palette.code': 'Code',
+  'palette.codeDesc': 'Run a Python / JavaScript snippet',
+  'palette.http': 'HTTP',
+  'palette.httpDesc': 'Make a guarded HTTP request',
+  'inspector.language': 'Language',
+  'inspector.code': 'Code',
+  'inspector.codeHint': 'Define main(inputs) returning a JSON-serializable value; inputs contains input, vars and nodes.',
+  'inspector.method': 'Method',
+  'inspector.url': 'URL',
+  'inspector.headers': 'Request headers',
+  'inspector.headerName': 'Header name',
+  'inspector.headerValue': 'Value',
+  'inspector.addHeader': '+ Add header',
+  'inspector.body': 'Request body',
+  'inspector.timeout': 'Timeout (ms)',
+  'inspector.httpHint': 'Variables work in URL, headers and body; redirects are not followed; private and loopback addresses are blocked.',
 }
 
 interface ModelSelection {
@@ -307,6 +342,8 @@ interface NodeLabels {
   template: string
   ifElse: string
   assigner: string
+  code: string
+  http: string
   input: string
 }
 
@@ -317,6 +354,8 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   'template-transform': 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
   'if-else': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   'variable-assigner': 'var(--dsw-alias-state-success-primary, #3aa675)',
+  code: 'var(--dsw-alias-button-info-fill, #4d7cff)',
+  http: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
 }
 
 const NODE_TAGS: Record<StudioNodeKind, string> = {
@@ -326,6 +365,8 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   'template-transform': 'TPL',
   'if-else': 'IF',
   'variable-assigner': 'VAR',
+  code: 'CODE',
+  http: 'HTTP',
 }
 
 function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labels: NodeLabels): Node {
@@ -347,6 +388,23 @@ function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labe
       title: labels.assigner,
       assignments: [{ name: 'var1', value: '{{input}}' }],
     }
+  } else if (kind === 'code') {
+    data = {
+      kind,
+      title: labels.code,
+      language: 'python',
+      code: 'def main(inputs):\n    return {"text": inputs.get("input", "")}\n',
+    }
+  } else if (kind === 'http') {
+    data = {
+      kind,
+      title: labels.http,
+      method: 'GET',
+      url: 'https://example.com',
+      headers: [],
+      body: '',
+      timeoutMs: 30000,
+    }
   } else {
     data = { kind, title: labels.end }
   }
@@ -366,6 +424,14 @@ function nodePreview(data: StudioNodeData): string {
   if (data.kind === 'variable-assigner') {
     const assignments = data.assignments ?? []
     return assignments.length > 0 ? assignments.map((item) => `${item.name} = ${item.value}`).join('\n') : '—'
+  }
+  if (data.kind === 'code') {
+    const language = data.language === 'javascript' ? 'JavaScript' : 'Python'
+    const firstLine = (data.code ?? '').split('\n').find((line) => line.trim() !== '') ?? ''
+    return firstLine ? `${language} · ${firstLine.trim()}` : language
+  }
+  if (data.kind === 'http') {
+    return `${data.method ?? 'GET'} ${data.url ?? ''}`.trim()
   }
   const model = data.provider && data.model ? `${data.provider} / ${data.model}` : ''
   const prompt = data.prompt?.trim() || '{{input}}'
@@ -420,6 +486,8 @@ const nodeTypes = {
   'template-transform': StudioNodeView,
   'if-else': StudioNodeView,
   'variable-assigner': StudioNodeView,
+  code: StudioNodeView,
+  http: StudioNodeView,
 }
 
 function useLocaleTick(locale: { subscribe?: (listener: () => void) => () => void } | undefined): number {
@@ -561,6 +629,8 @@ function StudioPage({ locale }: StudioPageProps) {
       template: t('palette.template'),
       ifElse: t('palette.ifElse'),
       assigner: t('palette.assigner'),
+      code: t('palette.code'),
+      http: t('palette.http'),
       input: t('run.defaultInput'),
     })
     setNodes((nds) => [...nds, node])
@@ -601,6 +671,16 @@ function StudioPage({ locale }: StudioPageProps) {
       if (node.id !== selectedId) return node
       const data = node.data as unknown as StudioNodeData
       return { ...node, data: { ...node.data, assignments: updater([...(data.assignments ?? [])]) } }
+    }))
+    markDirty()
+  }, [markDirty, selectedId, setNodes])
+
+  const updateHeaders = useCallback((updater: (current: VariableAssignment[]) => VariableAssignment[]) => {
+    if (selectedId === null) return
+    setNodes((nds) => nds.map((node) => {
+      if (node.id !== selectedId) return node
+      const data = node.data as unknown as StudioNodeData
+      return { ...node, data: { ...node.data, headers: updater([...(data.headers ?? [])]) } }
     }))
     markDirty()
   }, [markDirty, selectedId, setNodes])
@@ -733,6 +813,14 @@ function StudioPage({ locale }: StudioPageProps) {
         { kind: 'template-transform' as const, label: t('palette.template'), desc: t('palette.templateDesc'), glyph: '{ }' },
         { kind: 'if-else' as const, label: t('palette.ifElse'), desc: t('palette.ifElseDesc'), glyph: 'IF' },
         { kind: 'variable-assigner' as const, label: t('palette.assigner'), desc: t('palette.assignerDesc'), glyph: 'VAR' },
+      ],
+    },
+    {
+      key: 'code',
+      title: t('palette.section.code'),
+      items: [
+        { kind: 'code' as const, label: t('palette.code'), desc: t('palette.codeDesc'), glyph: '</>' },
+        { kind: 'http' as const, label: t('palette.http'), desc: t('palette.httpDesc'), glyph: 'HTTP' },
       ],
     },
   ]
@@ -1015,6 +1103,119 @@ function StudioPage({ locale }: StudioPageProps) {
                   <p className="dify-inspector-hint">{t('inspector.varHint')}</p>
                 </>
               )}
+              {selectedData.kind === 'code' && (
+                <>
+                  <label className="dify-field">
+                    <span>{t('inspector.language')}</span>
+                    <select
+                      value={selectedData.language ?? 'python'}
+                      onChange={(event) => updateSelectedData({ language: event.target.value === 'javascript' ? 'javascript' : 'python' })}
+                    >
+                      <option value="python">Python</option>
+                      <option value="javascript">JavaScript</option>
+                    </select>
+                  </label>
+                  <label className="dify-field">
+                    <span>{t('inspector.code')}</span>
+                    <textarea
+                      className="dify-code-input"
+                      value={selectedData.code ?? ''}
+                      onChange={(event) => updateSelectedData({ code: event.target.value })}
+                      rows={14}
+                      spellCheck={false}
+                      placeholder={'def main(inputs):\n    return {"text": inputs.get("input", "")}'}
+                    />
+                  </label>
+                  <p className="dify-inspector-hint">{t('inspector.codeHint')}</p>
+                </>
+              )}
+              {selectedData.kind === 'http' && (
+                <>
+                  <label className="dify-field">
+                    <span>{t('inspector.method')}</span>
+                    <select
+                      value={selectedData.method ?? 'GET'}
+                      onChange={(event) => updateSelectedData({ method: event.target.value as StudioNodeData['method'] })}
+                    >
+                      {HTTP_METHODS.map((method) => (
+                        <option key={method} value={method}>{method}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="dify-field">
+                    <span>{t('inspector.url')}</span>
+                    <input
+                      value={selectedData.url ?? ''}
+                      onChange={(event) => updateSelectedData({ url: event.target.value })}
+                      placeholder="https://example.com/api"
+                      spellCheck={false}
+                    />
+                  </label>
+                  {(selectedData.headers ?? []).map((header, index) => (
+                    <div className="dify-condition" key={index}>
+                      <div className="dify-condition-head">
+                        <span>{t('inspector.headers')} {index + 1}</span>
+                        <button
+                          className="dify-link-danger"
+                          type="button"
+                          onClick={() => updateHeaders((list) => list.filter((_, itemIndex) => itemIndex !== index))}
+                        >
+                          {t('inspector.remove')}
+                        </button>
+                      </div>
+                      <label className="dify-field">
+                        <span>{t('inspector.headerName')}</span>
+                        <input
+                          value={header.name}
+                          onChange={(event) => updateHeaders((list) => list.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))}
+                          placeholder="Authorization"
+                          spellCheck={false}
+                        />
+                      </label>
+                      <label className="dify-field">
+                        <span>{t('inspector.headerValue')}</span>
+                        <input
+                          value={header.value}
+                          onChange={(event) => updateHeaders((list) => list.map((item, itemIndex) => itemIndex === index ? { ...item, value: event.target.value } : item))}
+                          placeholder="Bearer {{#vars.token#}}"
+                          spellCheck={false}
+                        />
+                      </label>
+                    </div>
+                  ))}
+                  <button
+                    className="dify-btn"
+                    type="button"
+                    onClick={() => updateHeaders((list) => [...list, { name: '', value: '' }])}
+                  >
+                    {t('inspector.addHeader')}
+                  </button>
+                  {(selectedData.method ?? 'GET') !== 'GET' && (selectedData.method ?? 'GET') !== 'HEAD' && (
+                    <label className="dify-field">
+                      <span>{t('inspector.body')}</span>
+                      <textarea
+                        value={selectedData.body ?? ''}
+                        onChange={(event) => updateSelectedData({ body: event.target.value })}
+                        rows={5}
+                        placeholder={'{"key": "{{input}}"}'}
+                        spellCheck={false}
+                      />
+                    </label>
+                  )}
+                  <label className="dify-field">
+                    <span>{t('inspector.timeout')}</span>
+                    <input
+                      type="number"
+                      min={1000}
+                      max={120000}
+                      step={1000}
+                      value={selectedData.timeoutMs ?? 30000}
+                      onChange={(event) => updateSelectedData({ timeoutMs: Number(event.target.value) || undefined })}
+                    />
+                  </label>
+                  <p className="dify-inspector-hint">{t('inspector.httpHint')}</p>
+                </>
+              )}
               {selectedData.kind === 'end' && <p className="dify-inspector-hint">{t('inspector.endHint')}</p>}
             </>
           ) : (
@@ -1060,6 +1261,12 @@ function StudioPage({ locale }: StudioPageProps) {
                     <div className="dify-step-body">
                       <div><span>input</span><pre>{step.input || '—'}</pre></div>
                       <div><span>output</span><pre>{step.output || '—'}</pre></div>
+                      {step.fields && Object.keys(step.fields).length > 0 && (
+                        <div>
+                          <span>fields</span>
+                          <pre>{Object.entries(step.fields).map(([key, value]) => `${key}=${value}`).join('\n')}</pre>
+                        </div>
+                      )}
                     </div>
                   </details>
                 ))}

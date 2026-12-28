@@ -13,6 +13,8 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
   - `模板`（template-transform）：用模板拼装文本与变量；
   - `条件分支`（if-else）：AND/OR 条件（12 种比较运算符），true / false 两个出口；
   - `变量赋值`（variable-assigner）：写入工作流变量，供下游引用；
+  - `代码`（code）：运行 Python / JavaScript 片段（`main(inputs)`，`inputs = { input, vars, nodes }`）；通过 DSH 沙箱（只读）+ 子进程执行；
+  - `HTTP`：GET/POST/PUT/PATCH/DELETE/HEAD；带 SSRF 防护（禁止本机/内网地址），不跟随重定向；
   - `结束`：汇总上游输出。
 - **变量写法**（LLM prompt / systemPrompt、模板、条件左右值、变量赋值值）：
   - `{{input}}`：上游输出文本；
@@ -41,9 +43,10 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 
 ## 当前限制（后续阶段补充）
 
-- 仅支持上述 6 种节点；Code、HTTP、Tool、Agent、知识库、Human-Input、Trigger 等尚未实现；
+- 仅支持上述 8 种节点；Tool、Agent、知识库、Human-Input、Trigger 等尚未实现；
 - 只支持单工作流（一个 `workflow.json`），尚无应用列表/撤销重做/流式输出/单节点调试；
 - 只使用 DSH 默认模型；节点级模型覆盖仅 Host 支持，UI 尚未暴露；
+- Code 节点运行在 DSH 只读文件沙箱中（不能写文件；不阻断网络）；HTTP 节点不跟随重定向；SSRF 仍存在 DNS rebinding 残余风险；
 - 条件分支为单层 if/else（多条件 AND/OR），不是 Dify 的多 case + else 表单；
 - 暂不支持 Dify DSL 导入导出；
 - 已通过真实 DSH 0.4.0-rc.1 验证 P0 与 P1 分支流程；浅色主题/窄窗口需继续检查。

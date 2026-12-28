@@ -1,0 +1,118 @@
+# dsh-dify-studio — 阶段交付报告
+
+> 日期：2026-12-29 · 环境：DSH Desktop `0.4.0-rc.1`（Windows）· 仓库：`F:\分区2\dsh-plugins\dsh-dify-studio`
+> 约束：从零新建独立插件；**不依赖 Docker / 外部数据库 / 额外 Python 服务**；与 `dsh-visual-workflow` 零代码/零数据/零运行态共享（旧插件与 `~/.dsh/visual-workflow` 全程未修改）。
+
+## 1. 交付结论
+
+- 已作为独立插件安装为 `dify-studio`（DSH 侧栏 **Dify Studio**，主面板工作台），使用 DSH 模型服务与官方 Agent 运行时，数据仅写入 `~/.dsh/dify-studio/`。
+- 完成 P0 技术验证（React Flow 画布、Start→LLM→End、保存/加载/运行、持久化，以及 Dify 画布复用性评估）与 P1 核心阶段（11 类节点、图引擎、分支/变量、DSL 子集、调试/流式/取消/历史等）。
+- 启动并交付 P2 首批能力：运行监控、本地知识库与知识检索节点、工作流复制、**发布为 DSH 工具 `dify_studio_run`**。
+- 最终测试：14 个 Host/端到端 smoke 套件 + Client bundle smoke + `tsc --noEmit` + esbuild 构建**全部通过**（0 失败）。
+- 旧插件 `dsh-Visual-Workflow` 最近 24 小时 0 个文件改动；数据目录恢复为 `exports/ + workflows/default.json + index.json + 旧 workflow.json`。
+
+## 2. 架构
+
+```
+src/shared/    workflow.ts（图模型/归一化/校验约束）、dify-dsl.ts（Dify DSL 子集双向映射）、
+               run-events.ts、run-history.ts、monitor.ts、knowledge.ts
+src/host/      index.ts（插件入口：本地 API + DSH 工具注册）、http.ts（/dify-studio 路由）、
+               engine.ts（确定性路径图执行）、single-node.ts（仅运行节点）、nodes.ts（执行器注册表）、
+               llm.ts（DSH LLM 流式调用）、agent-node.ts（DSH Agent 运行时）、code-node.ts（DSH 只读沙箱 + 子进程）、
+               http-node.ts（SSRF 防护 HTTP）、template.ts、storage.ts（多工作流/历史/监控）、
+               knowledge.ts（知识库存储/分块/BM25）、tool.ts（dify_studio_run 工具）
+src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控/知识库/单节点弹窗）、studio.css
+```
+
+- Host 在 DSH 进程内运行，只通过 `ctx.get(...)` 运行时解析 `webServer`、`llm`、`agents`、`agentPresets`、`tools`、`agentDefaultModel` 等服务；不引入 `@deepseek-ai/*` 编译期依赖。
+- Client 为 DSH 客户端插件：React 19 + `@xyflow/react`（React Flow 12），CSS 使用 DSH 主题 token；通过同源 `POST /dify-studio/*` 访问 Host；不替换 app root、不使用 iframe。
+- 数据目录 `~/.dsh/dify-studio/`：`index.json`（应用索引/activeId）、`workflows/<id>.json`、`runs/<appId>.json`（每应用最近 20 条）、`knowledge/`、`exports/`、以及迁移后保留的旧 `workflow.json`。全部原子写；损坏文件隔离回退。
+
+## 3. 节点矩阵（11 类）
+
+| 节点 | 能力要点 |
+| --- | --- |
+| 开始 start | 默认输入；运行时输入/单节点输入可覆盖 |
+| LLM | DSH 模型流式调用；System/Prompt 模板；节点级 provider/model/温度/推理强度覆盖；`node-token` 流式输出 |
+| Agent | DSH 官方 `agents.create` + `followup`/`whenIdle`；工具循环、权限/审批/沙箱；preset、cwd、超时、步数软上限、模型/推理强度覆盖；取消/超时走官方 `cancel` |
+| 模板 template-transform | 文本拼装与变量引用 |
+| 条件分支 if-else | AND/OR 多条件、12 种比较运算符、true/false 双出口（绿/红边） |
+| 变量赋值 variable-assigner | 写入工作流变量供下游 `{{#vars.x#}}` |
+| 代码 code | Python/JavaScript `main(inputs)`；DSH 只读沙箱 + 子进程；无沙箱 fail closed；超时/取消 |
+| HTTP | GET/POST/PUT/PATCH/DELETE/HEAD；SSRF 防护（私网/回环/全部 DNS 解析）；不跟随重定向；超时/取消 |
+| 知识检索 knowledge-retrieval | 本地知识库 BM25；query 模板、TopK、得分阈值；输出 `[n] 标题 (chunk, score)` + 文本；fields（kbId/kbName/count/totalChunks/topK/tookMs/sources） |
+| 回答 answer | Chatflow 风格终端，回答模板；可替代 End、允许多 Answer 分支；无出线 |
+| 结束 end | 透传上游输出；终端 |
+
+图校验：唯一 Start、至少一个终端（End/Answer，可多终端）、终端无出线/至少一入线、其他节点按出线规则、全图可达且无环。执行沿唯一活跃路径（if-else 真实分支）；非活跃分支不执行。
+
+## 4. 画布与运行体验
+
+- React Flow 画布：分组节点面板（点击 / Enter/Space / 拖拽添加；点击落在画布中心附近）、自定义节点（类型色、if-else 双出口）、MiniMap 已移除以避免窄画布遮挡、minZoom 0.2、容器查询响应式布局（约 175% 界面缩放下验证）。
+- Inspector：全部节点字段编辑；条件/变量赋值列表；LLM/Agent 模型覆盖；知识检索选择知识库/query/TopK/阈值；「可用变量」折叠面板（点击复制引用；排除终端节点；含 knowledge 的 count/sources）。
+- 运行调试：
+  - 流式 `POST /run-stream` NDJSON：节点进度 + LLM token；实时面板 + 画布节点运行态（蓝/绿 ✓/红 `!`）；
+  - 取消：停止按钮/停止运行 → 断连 → AbortSignal → LLM/Agent/HTTP/Code 透传；历史记 `RUN_CANCELLED`；
+  - 运行到此节点（`stopAtNodeId`）：从 Start 按真实路径执行到目标；不写历史；
+  - 仅运行节点（`onlyNodeId`）：只执行单节点、手动输入、上下文为空；不写历史；仅 `/run-stream`；
+  - 运行历史：每应用最近 20 条，成功/失败/取消；历史列表回放输出或错误；清空需确认；
+  - 运行监控：聚合统计卡、按工作流统计、最近运行列表（只读）。
+- 工作流管理：多工作流下拉切换、新建、复制（「X 副本」）、删除（确认）、改名保存、旧单文件自动迁移、导出 DSL 到 `exports/`、导入 DSL。
+- 历史/撤销：Ctrl/Cmd+Z、Ctrl/Cmd+Shift+Z、Ctrl/Cmd+Y；覆盖节点/连线增删、拖动、属性编辑、重命名；350ms 防抖、50 步。
+- 知识库：创建/删除知识库、添加/删除文档（粘贴或读取 `.txt/.md/.json/.csv/.log` ≤300k 字符）、约 450 字块/80 重叠、BM25（k1=1.5/b=0.75，CJK bigram，单字 CJK 查询零命中时字符级回退）、检索测试（TopK 1–10、得分、耗时、命中块）。
+- 发布：自动注册 DSH 工具 `dify_studio_run`（按 id/名称/当前激活运行，可传 input；返回 output/steps/ms/usage；只读解析不改 activeId；写入运行历史 source='run'）。
+
+## 5. Dify DSL 子集
+
+- 支持 11 类节点双向映射：start、end、answer、llm、code、http-request、if-else、template-transform、variable-assigner、agent（占位导出/简化导入）、knowledge-retrieval（占位导出、需重绑 datasets/自定义 query 模板不保留）。
+- 不支持（导入跳过并 warning）：tool、agent-v2、知识库 dataset 语义、迭代、循环、人工输入、trigger、参数提取器、完整 27 节点。
+- 其他有损项：LLM provider/model 不导入；多 case 条件仅首 case；Code 契约差异；HTTP 不跟随重定向/禁私网；Answer 变量声明/流式；Agent/knowledge 的特殊配置。详见 [DIFY-DSL.md](./DIFY-DSL.md)。
+
+## 6. 验证与测试
+
+### 自动化（最终全部通过）
+
+- `tsc -p tsconfig.json --noEmit`、`node scripts/build.mjs`、`node scripts/smoke-client.mjs`。
+- Host/端到端 smoke（14）：`host-smoke`、`duplicate-smoke`、`answer-smoke`、`stream-smoke`、`cancel-smoke`、`run-history-smoke`、`node-debug-smoke`、`single-node-smoke`、`monitor-smoke`、`knowledge-smoke`、`knowledge-node-smoke`、`tool-smoke`、`dify-dsl-smoke`、`agent-node-smoke`。
+- 覆盖：节点执行/分支/变量、DSL 往返与错误码、Code 沙箱 fail-closed、HTTP SSRF、Agent fake-ctx（组合/模型路由/超时/取消/步数/回合分类）、流式事件顺序/取消、历史/监控、知识库分块/BM25/单字回退、知识检索节点、DSH 工具注册/注销/只读/历史、单节点/预览、重复复制、旧版迁移与错误路径。
+
+### 真实 DSH 0.4.0-rc.1 验收（详见各专题文档）
+
+- P0：Start→LLM→End 真实模型运行、保存/加载（`qwen-token-plan-cn/deepseek-v4.1-flash`）。
+- 分支/模板/变量、Code Python→JS、HTTP GET 公网。
+- Agent 真实工具循环：`pwsh` 列目录，会话日志 tool/call=1、tool/result=1。
+- Agent 取消：`Start-Sleep 30` 运行中停止 → 子进程 `killed`、`tool/result aborted`、`turn/end aborted(hook: dify-studio workflow cancelled)`。
+- Agent 超时：`timeoutMs=3000` → `AGENT_TIMEOUT`，子进程 `killed`、`turn/end aborted(hook: dify-studio agent node timeout)`。
+- 流式运行：1500 字 prompt，运行中已渲染部分文本而按钮仍「运行中」；LLM 25915 ms。
+- 取消：LLM 1500 字运行约 15.3 s 停止 → 历史 `RUN_CANCELLED`、无 result。
+- 历史：成功/失败记录回放与清空；运行到此节点不写历史。
+- 监控：4 条历史 → 总运行 4、成功率 75.0%、平均 757 ms、Token 464（53 in/411 out）。
+- 知识库：建库/加 450 字文档（修复分块 bug 后 1 块）/检索命中 `#1 得分 3.811`/删除；文件读取 `.md` 342 字入库。
+- 知识检索节点：输出 `[1] 工作流引擎说明 (chunk 1, score 3.811)`，步骤 开始 0ms / 知识检索 4ms / 回答 0ms。
+- 单节点运行：LLM 688 ms 输出 `SINGLE-NODE-OK`，仅 1 步、无历史。
+- 复制：生成「新工作流 副本」，源文件 SHA-256 不变；删除副本恢复。
+- 工具发布：`cordis_inspect` 确认 Agent 工具列表含 `dify_studio_run`；真实 Agent 调用运行 `wf-toolquick`，`runs/wf-toolquick.json` 记 input `agent-tool-ok`、output `答复：agent-tool-ok`，activeId 不变。
+
+## 7. 已修复的真实缺陷
+
+1. **分块尾部 bug**：到达文本末尾的窗口继续按重叠回退，450 字文档被拆成 81 块；修复 `end >= len` 立即结束；新增 450/900 字回归断言。
+2. **历史空视图卡死**：外部清空历史后若正停留在历史视图，返回按钮消失；空列表时自动关闭历史视图。
+3. **工具栏窄容器溢出**：新增按钮后在约 175% 缩放下面板横向溢出；改为紧凑按钮/图标/分组换行 + 容器查询 + 移除 MiniMap。
+4. **单字查询回退误命中**：初版字符回退对多字 query 生效导致无关短语因「的」命中；限制为仅单字 CJK 查询，多字保持纯 BM25。
+
+## 8. 已知限制与后续路线（未完成）
+
+- **Tool 节点**：尚未实现；直接调用 DSH 工具容易绕过权限/审批管线，需要设计安全映射（复用 `ctx.tools`/Agent 工具管线）。
+- **Agent 审批挂起/批准**：本机默认 `danger-full-access`，真实审批路径未触发；取消与超时已真实验证；preset 错误由 fake 测试覆盖。
+- **外部 Web/API 发布**：未做；DSH Web 外层鉴权使插件路由不能直接对外，当前仅提供 DSH 工具发布。后续需 DSH 认证网关/凭证方案。
+- **知识库**：仅 BM25 词法检索（无 embedding/向量、无 rerank、无增量索引）；DSH `llm` 服务未暴露 embedding 能力；仅文本文件，无 PDF/DOCX/二进制解析；每次查询读盘建索引（小规模）。
+- **监控**：仅基于每应用最近 20 条历史；无时间序列/趋势/持久聚合；`apps` 行当前应用名、`recent` 行运行当时 appName。
+- **Dify DSL**：有损映射，非完整 27 节点；Agent/知识检索为占位/需重绑。
+- **Answer**：终端输出，不做 Chatflow 流式回答/人工输入。
+- **其他**：运行历史上限 20/应用；Code 只读沙箱不阻断网络；HTTP DNS rebinding 残余风险；Agent 单轮任务；LLM 节点不支持工具调用；浅色主题未系统回归；真实 GUI 未逐一验证所有错误分支/拖拽连线自动测试。
+
+## 9. 提交与文档索引
+
+- 共 24 个提交（含本报告提交；自 P0 `a60a3f5` 起累计 80 文件、约 +21.4k 行；最近代码提交 `908ea1e`）。
+- 专题文档：`P0-VERIFICATION.md`、`P1.0-DESIGN.md`、`P1-PLAN.md`、`P1-PROGRESS.md`、`DETAIL.md`、`DIFY-DSL.md`、`NODE-DEBUG.md`、`SINGLE-NODE.md`、`STREAMING.md`、`CANCEL.md`、`RUN-HISTORY.md`、`MONITOR.md`、`KNOWLEDGE.md`、`KNOWLEDGE-NODE.md`、`AGENT-NODE.md`、`PUBLISH.md`、`FINAL-REPORT.md`（本文件）。
+- 截图：`docs/screenshot-*.jpg`（P0、P1 分支、Code、HTTP、导入、Agent、Agent 模型、撤销、流式、历史、运行态、运行到此节点、取消、Agent 取消/超时、Answer、监控、知识库、知识库文件、知识检索、发布工具、单节点、复制）。

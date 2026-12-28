@@ -1,8 +1,8 @@
 # dsh-dify-studio
 
-DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH 内原生运行 Dify 风格的工作流画布与节点（TypeScript 引擎），**不依赖 Docker**，并与 `dsh-visual-workflow` 完全隔离。
+DSH 的独立工作流画布插件。目标是最终在 DSH 内原生运行 Dify 风格的工作流画布与节点（TypeScript 引擎），**不依赖 Docker**，并与 `dsh-visual-workflow` 完全隔离。
 
-> 当前状态：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 节点与画布能力已基本落地**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试等），并已启动 **P2 运行监控、本地知识库、知识检索节点与 DSH 工具发布**；见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点与外部 Web/API 发布。
+> 当前状态（2026-12-29 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `dify_studio_run`）。14 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布。
 
 ## P1 首批进展（2026-12-28）
 

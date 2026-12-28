@@ -365,6 +365,27 @@ assert.ok(regressionLong && regressionLong.chunks <= 3, 'long doc final window s
 res = await call('knowledge-delete', { id: regressionKb.id })
 assert.equal(res.status, 200)
 
+// 8. CJK character-level fallback for single-character / zero-bigram queries.
+res = await call('knowledge-create', { name: '单字回退库' })
+assert.equal(res.status, 200)
+const fallbackKb = res.payload.value.base
+res = await call('knowledge-add-doc', {
+  kbId: fallbackKb.id,
+  title: '回退测试',
+  text: '向量检索与知识库检索测试。单字查询应当能够回退匹配到包含该字符的文档块。',
+})
+assert.equal(res.status, 200)
+res = await call('knowledge-query', { kbId: fallbackKb.id, query: '向' })
+assert.equal(res.status, 200)
+assert.ok(res.payload.value.result.hits.length >= 1, 'single CJK character query falls back to character matching')
+assert.equal(res.payload.value.result.hits[0].title, '回退测试')
+assert.ok(res.payload.value.result.hits[0].score >= 1)
+res = await call('knowledge-query', { kbId: fallbackKb.id, query: '火星' })
+assert.equal(res.status, 200)
+assert.equal(res.payload.value.result.hits.length, 0, 'no CJK character overlap returns no hits')
+res = await call('knowledge-delete', { id: fallbackKb.id })
+assert.equal(res.status, 200)
+
 // Cleanup.
 for (const dispose of disposers) dispose()
 assert.equal(route, null)

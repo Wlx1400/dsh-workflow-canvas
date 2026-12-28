@@ -252,6 +252,14 @@
 - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致）、移除 `runs/` 与临时脚本；该 Agent 会话按设计保留；截图 `docs/screenshot-agent-timeout.jpg`。
 - 仍未真实验证：工具审批挂起/批准（本机 danger-full-access 未触发）、preset 错误（fake 测试覆盖）；错误文本未包含具体毫秒值。
 
+### 1.22 中文单字查询的字符级回退（2026-12-29 追加）
+
+- 问题：BM25 索引仅含 CJK bigram，单字查询（如「向」）token 无法命中；此前文档化为限制。
+- 改进（`src/host/knowledge.ts`）：仅当 query 恰好是**单个 CJK 字符**且 `bm25Search` 返回 0 命中时调用 `cjkFallbackSearch`——按该字符在 chunk 中的出现次数作为 score，仍应用 `scoreThreshold`、topK 与「score 降序→语料顺序」稳定排序；多字 query 不触发回退（保持纯 BM25，避免「不存在的词语甲乙丙」因「的」字重合而误命中——该回归首先由 knowledge-node-smoke 捕获并修正）；无任何字符重叠仍返回空。`tookMs` 包含回退耗时。
+- 测试：`tests/knowledge-smoke.mjs` 新增「单字『向』命中回退测试文档」「『火星』无字符重叠返回空」断言；既有 BM25/topK/threshold/tie-break 用例保持通过。
+- 文档：KNOWLEDGE.md 分词与限制、DETAIL 知识库限制同步更新；真实 GUI 无需界面改动（检索节点/检索测试沿用 API）。
+- 限制：回退为字符级词频匹配（无分词/语义），仅在 BM25 零命中时生效；不改变多字 bigram 排序。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -285,7 +293,7 @@
 - 修复后真实 GUI 验证：创建「产品手册」（描述 Dify Studio 测试知识库）→ 添加 450 字文档「工作流引擎说明」→ `1 docs · 1 块`；查询「取消运行时如何标记？运行历史会记录什么？」Top K=3 → `1 总块数 · Top 3 · 1 ms`，命中 `#1 工作流引擎说明 chunk 1 · 得分 3.811`，结果区自动滚动显示完整块文本；截图 `docs/screenshot-knowledge.jpg`；「删除知识库」原生确认后回到空态，`Esc` 关闭；验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）、移除 `knowledge/` 测试目录。
 - 文件读取补充（2026-12-29，本轮）：知识库添加文档表单新增「读取文本文件」按钮（`.txt/.md/.markdown/.json/.csv/.log`，≤300,000 字符）；客户端 `file.text()` 读取，空文件/超限/失败有错误提示；标题为空时自动取文件名。真实 GUI 验证：创建「文件导入验证」→ 原生打开对话框选择 `kb-sample.md`（342 字符）→ 标题自动 `kb-sample`、正文填入 → 添加文档后 `1 docs · 1 块`、`342 chars · 1 块`；截图 `docs/screenshot-knowledge-file.jpg`；验证后恢复默认工作流并移除 `knowledge/` 与临时文件。
 - 测试：新增 `tests/knowledge-smoke.mjs`（存储/分块/中英混合 BM25/topK/threshold/tie-break/校验/持久化/损坏容错/完整 HTTP 流程/不触碰 workflows 与 runs/分块回归）通过；`host`、`monitor`、`run-history`、`stream`、`cancel`、`node-debug`、`answer`、`dify-dsl`、`agent-node`、`client` 冒烟、tsc、构建全部通过。
-- 限制/未覆盖：v1 只有 BM25 词法检索（无 embedding/向量/rerank/增量索引）；支持粘贴/API 与客户端读取纯文本文件，无 PDF/DOCX/二进制解析；中文依赖 bigram（单字 query 不命中）；每次查询读盘建索引，适合小规模；无权限隔离；真实 GUI 未验证文档删除按钮、多库切换、错误/加载状态与窄窗口（Host 测试覆盖文档删除/多库/错误）。发布尚未开始；Tool 节点、仅运行单节点、Agent 审批路径仍待做。
+- 限制/未覆盖：v1 只有 BM25 词法检索（无 embedding/向量/rerank/增量索引）；支持粘贴/API 与客户端读取纯文本文件，无 PDF/DOCX/二进制解析；中文以 bigram 为主、单字 CJK 查询 BM25 零命中时回退字符级匹配（多字查询保持纯 BM25；无分词/语义）；每次查询读盘建索引，适合小规模；无权限隔离；真实 GUI 未验证文档删除按钮、多库切换、错误/加载状态与窄窗口（Host 测试覆盖文档删除/多库/错误）。发布尚未开始；Tool 节点、仅运行单节点、Agent 审批路径仍待做。
 
 ### P2.3 知识检索工作流节点（knowledge-retrieval）
 

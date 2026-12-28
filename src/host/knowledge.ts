@@ -276,6 +276,47 @@ function bm25Search(
 }
 
 /**
+ * Character-level fallback for CJK queries that produce no BM25 hits — most
+ * notably single-character queries, which cannot match the bigram index.
+ * Scores are the total occurrences of the query's CJK characters per chunk.
+ * Only called when BM25 returned zero hits, so normal bigram ranking is
+ * untouched.
+ */
+function cjkFallbackSearch(
+  documents: { id: string; title: string }[],
+  chunksByDoc: StoredChunk[][],
+  query: string,
+  topK: number,
+  threshold: number,
+): KnowledgeHit[] {
+  // Only a single CJK character query uses the fallback. Multi-character
+  // queries keep pure BM25 semantics (so unrelated phrases still return no
+  // hits even if one character happens to occur in a chunk).
+  const queryChars = Array.from(query.trim())
+  if (queryChars.length !== 1 || !/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(queryChars[0])) return []
+  const chars = queryChars
+  const scored: { hit: KnowledgeHit; order: number }[] = []
+  let order = 0
+  documents.forEach((doc, docOrder) => {
+    for (const chunk of chunksByDoc[docOrder] ?? []) {
+      let score = 0
+      for (const ch of chars) {
+        score += chunk.text.split(ch).length - 1
+      }
+      if (score > 0 && score >= threshold) {
+        scored.push({
+          order,
+          hit: { documentId: doc.id, title: doc.title, chunkIndex: chunk.index, text: truncateHitText(chunk.text), score },
+        })
+      }
+      order += 1
+    }
+  })
+  scored.sort((a, b) => (b.hit.score - a.hit.score) || (a.order - b.order))
+  return scored.slice(0, topK).map((entry) => entry.hit)
+}
+
+/**
  * Create the knowledge store for one data directory. Each call reads/writes
  * `<dataDir>/knowledge/` independently; no workflow/runs data is touched.
  */
@@ -530,13 +571,22 @@ export function createKnowledgeStore(dataDir: string): KnowledgeStore {
       const startedAt = Date.now()
       const base = await loadBase(kbId)
       const queryTokens = [...new Set(tokenize(cleanQuery))]
-      const hits = bm25Search(
+      let hits = bm25Search(
         base.documents.map((doc) => ({ id: doc.id, title: doc.title })),
         base.documents.map((doc) => doc.chunks),
         queryTokens,
         effectiveTopK,
         threshold,
       )
+      if (hits.length === 0) {
+        hits = cjkFallbackSearch(
+          base.documents.map((doc) => ({ id: doc.id, title: doc.title })),
+          base.documents.map((doc) => doc.chunks),
+          cleanQuery,
+          effectiveTopK,
+          threshold,
+        )
+      }
       return {
         kbId: base.id,
         kbName: base.name,

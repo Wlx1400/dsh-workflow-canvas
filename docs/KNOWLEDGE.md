@@ -55,7 +55,7 @@ Client 管理面板（工具栏「知识库」）已实现，见下文 Client �
 - `hits[].text` 为完整 chunk 文本，超过 1200 字符截断并加 `…`（块上限 450，实际很少触发）。
 - `tookMs` 为查询耗时（`Date.now()` 差）；`totalChunks` 为该库全部块数。
 - 无命中返回 `hits: []`（不是错误）；空 query 报 400 `INVALID_REQUEST`。
-- 中文检索依赖 bigram：单字 query token 无法匹配 bigram 索引（v1 已知限制）。
+- 中文检索以 bigram 为主；当 query 恰好是**单个 CJK 字符**且 BM25 零命中时（单字无法匹配 bigram 索引），回退到 **CJK 字符级匹配**：按该字符在块中的出现次数作为得分，仍按得分降序、语料顺序 tie-break、topK 与 `scoreThreshold` 过滤。多字 query 不触发回退（保持纯 BM25 语义，避免无关短语因单个字符重合而误命中）；单字与该库无字符重叠时返回空。
 - 性能：每次查询读盘重建索引；规模小（每库几篇文档、几百块）时可接受。
 
 ## API（POST /dify-studio/...，沿用 `{ok:true,value}` / `{ok:false,error}` 封装）

@@ -1,0 +1,81 @@
+# P1 计划：从单链路 P0 到多节点工作流 MVP
+
+> 状态：待启动（P0 已通过验证，见 [P0-VERIFICATION.md](./P0-VERIFICATION.md)）
+> 目标：在 DSH 内以原生插件形式提供可用的 Dify 风格工作流编辑器与执行器；无需 Docker/Python 服务。
+> 量级：约 4–6 周（一名熟悉 React/TS 与 DSH 插件的开发者 + AI 辅助）；以 P1.0 细化后的清单为准。
+
+## 1. P1 范围（建议先做这些）
+
+### 1.1 引擎与数据模型
+
+- 把 P0 的“单链路线性执行”升级为 Dify 风格图执行：
+  - 节点注册表（type → schema / executor / UI panel）；
+  - 变量池（节点输出路径、`{{#node.variable#}}` 或统一变量选择器—P1 先定一种并写入 DSL 适配器）；
+  - 分支（if-else）与显式条件边；
+  - 节点级输入/输出/耗时/用量/错误记录；运行历史。
+- 从 P0 的 `StudioWorkflow` 平滑迁移；保存旧 `workflow.json` 仍可加载。
+- 运行协议：P1 先做 HTTP 一次性返回 + 步骤明细；同时把执行事件设计成可流式（为 P2 流式做准备）。
+
+### 1.2 节点（Batch A 精简版，按优先级）
+
+| 优先级 | 节点 | 说明 |
+|---|---|---|
+| P1 | `llm`（增强） | 变量选择器、模型覆盖 UI（provider/model/reasoningEffort）、temperature、流式输出（P1 后段） |
+| P1 | `if-else` | 条件表达式/比较运算；显式分支；DSH 变量引用 |
+| P1 | `code` | 执行 Python/JS 片段：经 DSH 沙箱/受控本机进程，不走 Dify sandbox；明确禁止网络或按策略控制 |
+| P1 | `http` | 带 SSRF 防护的 HTTP 请求（或先复用 DSH web fetch 能力）；超时/错误处理 |
+| P1 | `template-transform` | 模板渲染（{{var}}） |
+| P1 | `variable-assigner` | 变量赋值/聚合（与变量池配套） |
+| P1 | `start`/`end`/`answer` | 输入变量定义、输出、回答节点（Chatflow 前置） |
+| P1 后段 | `tool` | 映射 DSH tools/MCP（先只读/白名单工具） |
+| P1 后段 | `question-classifier` / `parameter-extractor` | 依赖 LLM 的结构化输出；评估 DSH 模型能力后加入 |
+
+**P1 不做**：Agent/Agent-v2、Knowledge base/RAG、Human-input 表单、Trigger 节点、DSL 完整 27 节点、Dify 插件市场、多租户、发布/监控/知识库页面。这些按原总方案 P2/P3 推进。
+
+### 1.3 画布与编辑体验
+
+- 节点面板分类（开始/逻辑/数据/模型/工具…）；不同节点颜色/图标，按 DSH 主题 token。
+- 每类节点的 Inspector 表单（复用 P0 的字段样式）；变量选择器（上游节点输出列表）。
+- 连线校验（类型/端口/环检测）；删除节点/连线；撤销重做（先做简单的历史栈）；自动布局（可选）。
+- 运行面板：节点级状态、流式输出（后段）、错误定位、运行历史（最近 N 次）。
+- 可保存多个工作流（App 列表 / 名称 / 最近打开）；为 P2 知识库/发布预留页面入口（tab 或侧栏）。
+
+### 1.4 Dify DSL 兼容（子集）
+
+- 按 `docs/research/dify-canvas-extraction.md`：Dify DSL 当前 `0.7.0`，graph 信封 `{nodes, edges, viewport}`；无独立前端 serializer；节点 data 字段以各节点 schema 为准。
+- 新建 `src/shared/dify-dsl.ts`：Dify DSL 子集 ↔ 本插件 `StudioWorkflow` 双向适配；P1 先支持 start/llm/end/if-else/code/http/template/variable-assigner；无法映射的节点保留提示并拒绝/标记。
+- 提供“导入 Dify 工作流 JSON”入口（P1 后段），导出采用本插件 schema + 兼顾 Dify 字段。
+
+### 1.5 持久化与安全
+
+- 数据目录：`$DSH_HOME/dify-studio/`；每工作流一个 JSON 文件或 SQLite；P1 先 JSON（保持可读），加 revision/updatedAt。
+- `/dify-studio` API：bootstrap/save/run + 新增 list/create/delete/duplicate/runHistory；参数校验/大小限制；保持同源校验。
+- 代码/HTTP 节点的沙箱、SSRF、审批策略：默认保守（禁止外网或按 DSH 配置），写清楚限制。
+
+## 2. P1 里程碑（建议）
+
+| 里程碑 | 内容 | 验收 |
+|---|---|---|
+| P1.0（2–3 天） | 节点/变量/图模型设计定稿；拆分 `engine/`、`nodes/`、`shared/schema`；向后兼容 P0 数据；制定节点 I/O 契约 | 设计文档 + 类型/接口 sketch；现有 P0 测试仍通过 |
+| P1.1（1 周） | 节点注册表；start/end/answer/llm（增强）/template；变量池；多工作流/保存 | 画布可搭多 LLM 模板链路并跑通，保存/加载正常 |
+| P1.2（1–1.5 周） | if-else 显式分支；code（DSH 沙箱）；http；variable-assigner | 能搭带条件分支与代码/HTTP 的真实工作流并运行；错误可定位 |
+| P1.3（1–1.5 周） | 画布体验：分类面板、变量选择器、节点状态/运行历史、撤销重做、连线校验 | 人工 UX 验收；浅色/深色主题检查 |
+| P1.4（1 周） | Dify DSL 子集导入导出；测试与文档；性能/大小检查 | 导入样例 Dify 工作流（支持的节点）并运行；测试全绿 |
+
+## 3. 验收标准（P1 完成）
+
+- 能在 DSH 内不借助 Docker/Python 服务完成：新建多节点工作流（含 LLM、IF-ELSE、Code、HTTP 中至少 3 类）→ 保存 → 重新打开 → 运行 → 查看节点级结果；
+- 已有 P0 的 `workflow.json` 可被读取/迁移；
+- `tsc --noEmit`、构建、client smoke、host smoke、引擎/节点单测全部通过；
+- 旧插件 `dsh-visual-workflow` 仍未被修改/共享；
+- 明确记录 P1 未做的节点/功能，并给出 P2 清单。
+
+## 4. 风险与待确认
+
+- **Code 节点沙箱**：DSH 内执行用户代码需要明确哪一层沙箱/权限；P1 先做受控本机进程 + 超时/资源限制，是否允许网络需确认。
+- **HTTP 节点**：需 SSRF 防护与内网访问策略；可用 DSH `web` 服务或受控 fetch。
+- **变量系统设计**：P1 需一次定清（DSH 变量引用语法、节点输出 schema），否则会返工。
+- **模型能力**：tool/agent 节点需要工具调用循环；P1 后段再评估 `ctx.agents` 路径。
+- **DSH rc 版本**：锁定 0.4.0-rc.1，升级前跑回归。
+- **范围**：P1 只做上述节点；Knowledge/发布/监控/完整 27 节点放 P2/P3，避免一次承诺过大。
+- 参考：`docs/research/dify-canvas-extraction.md`、`docs/research/p0-runtime-api.md`、`docs/research/p0-client-build.md`。

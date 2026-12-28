@@ -1,0 +1,66 @@
+# dsh-dify-studio
+
+DSH 的独立工作流画布插件（P0 技术验证）。目标是最终在 DSH 内原生运行 Dify 风格的工作流画布与节点（TypeScript 引擎），**不依赖 Docker**，并与 `dsh-visual-workflow` 完全隔离。
+
+> 当前状态：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**（Start → LLM → End，画布编辑、保存/加载、运行；真实 DSH 默认模型已跑通）。尚未实现 Dify 全量节点/知识库/发布/监控。
+
+## P0 验证状态（2026-12-28）
+
+- 类型检查、构建、Host 冒烟、Client bundle 冒烟全部通过；
+- 已通过 `plugin_manager install_bundle` 安装为 `dify-studio`，主面板与侧栏入口在真实 GUI 中可见；
+- 真实 GUI 中完成：画布加载 → 保存到 `~/.dsh/dify-studio/workflow.json` → 运行（默认模型 `qwen-token-plan-cn / deepseek-v4.1-flash`，约 6.7 s）；
+- 与 `dsh-visual-workflow` 零共享：旧插件目录与 `~/.dsh/visual-workflow` 未修改，新数据目录 `~/.dsh/dify-studio/` 独立。
+
+![Dify Studio P0](docs/screenshot-p0.jpg)
+
+详见 [P0 验证记录](docs/P0-VERIFICATION.md) 与 [P1 计划](docs/P1-PLAN.md)。Dify 画布可复用性实测见 [docs/research/dify-canvas-extraction.md](docs/research/dify-canvas-extraction.md)：直接抽取约 13.3 万行且深耦 Dify 应用层，结论为自建 React Flow 画布 + 仅复用少量纯类型/解析函数。
+
+## 快速开始（开发）
+
+系统 PATH 可能没有 node/pnpm。本环境使用 DSH 自带运行时：
+
+```powershell
+$nodeDir = 'C:\Users\wlx20\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin'
+$pnpm = 'C:\Users\wlx20\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs'
+$env:PATH = "$nodeDir;$env:PATH"
+& "$nodeDir\node.exe" $pnpm install --dir 'F:\分区2\dsh-plugins\dsh-dify-studio'
+& "$nodeDir\node.exe" 'F:\分区2\dsh-plugins\dsh-dify-studio\scripts\build.mjs'
+& "$nodeDir\node.exe" 'F:\分区2\dsh-plugins\dsh-dify-studio\node_modules\typescript\bin\tsc' -p 'F:\分区2\dsh-plugins\dsh-dify-studio\tsconfig.json' --noEmit
+& "$nodeDir\node.exe" 'F:\分区2\dsh-plugins\dsh-dify-studio\scripts\smoke-client.mjs'
+```
+
+安装到 DSH profile：用 `plugin_manager` 的 `install_bundle`，target 指向本目录绝对路径（或 DSH「插件」页添加本地目录）。插件会注册为 `dify-studio` 行；启用后左侧栏出现 **Dify Studio** 入口。
+
+## 目录
+
+```
+src/shared/workflow.ts   工作流 DSL、节点数据类型、校验、线性执行顺序
+src/host/                Host 半区：HTTP API、持久化、LLM 调用、P0 引擎
+src/client/index.tsx     Client 半区：React Flow 画布、属性面板、运行面板
+src/client/studio.css    画布与控件样式（使用 DSH 主题 token）
+src/client/env.d.ts      CSS 文本模块声明
+scripts/build.mjs        esbuild 构建（Host ESM + Client DSH 模块格式）
+scripts/smoke-client.mjs 客户端 bundle 冒烟检查
+cordis.patch.yml         插件行 + dataDir 配置
+locale/                  插件管理页标题/描述
+icon.svg                 插件图标
+docs/DETAIL.md           插件详情页文档
+```
+
+## 数据流
+
+- Client 通过同源 `POST /dify-studio/{bootstrap,save,run}` 访问 Host（同源来源校验；无 token）。
+- Host 将工作流保存到 `$DSH_HOME/dify-studio/workflow.json`（原子写）。
+- `run`：校验单链路 → Start 输出用户输入 → LLM 节点用 `{{input}}` 渲染 Prompt → 通过 `ctx.llm.stream()` 调用 DSH 默认模型 → End 输出最终文本。
+- Client bundle：React 走宿主模块表，`@xyflow/react` 与 CSS 文本内联；不引入 `@deepseek-ai/*` 运行时代码。
+
+## 独立性与边界
+
+- 不 import/复用 `dsh-visual-workflow` 的任何模块、服务或数据；数据目录为 `~/.dsh/dify-studio/`，与其 `~/.dsh/visual-workflow/` 分离。
+- 不修改 DSH 核心、不替换 app root、不使用 iframe。
+- P0 的 `/dify-studio` 接口采用本机同源信任模型（与现有 DSH 插件一致）；发布给他人使用前需要再加鉴权（P2）。
+
+## 参考
+
+- DSH 插件开发：`dsh-doc` skill（plugin-development / host-plugin / ui-plugin / practices）。
+- Dify 工作流概念与节点类型：本项目为独立实现，未复制 Dify 源码。

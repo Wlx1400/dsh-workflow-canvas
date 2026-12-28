@@ -1,0 +1,706 @@
+/* Dify Studio — client styles. Colors come from DSH theme tokens (--dsw-alias-*). */
+
+.dify-studio {
+  --dify-border: var(--dsw-alias-border-l1, rgba(255, 255, 255, 0.08));
+  --dify-border-strong: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.16));
+  --dify-surface: var(--dsw-alias-bg-layer-1, #171a21);
+  --dify-surface-2: var(--dsw-alias-bg-layer-2, #1f232c);
+  --dify-base: var(--dsw-alias-bg-base, #111418);
+  --dify-text: var(--dsw-alias-label-primary, #e8eaf0);
+  --dify-muted: var(--dsw-alias-label-secondary, #9aa3b2);
+  --dify-accent: var(--dsw-alias-button-info-fill, #4d7cff);
+  --dify-success: var(--dsw-alias-state-success-primary, #3aa675);
+  --dify-warn: var(--dsw-alias-state-warn-primary, #d99a2b);
+  --dify-danger: var(--dsw-alias-state-error-primary, #e5604d);
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--dify-base);
+  color: var(--dify-text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.dify-studio *,
+.dify-studio *::before,
+.dify-studio *::after {
+  box-sizing: border-box;
+}
+
+.dify-toolbar {
+  flex: none;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--dify-surface);
+  border-bottom: 1px solid var(--dify-border);
+}
+
+.dify-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.dify-brand-mark {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--dify-accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dify-brand-sub {
+  color: var(--dify-muted);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding-left: 2px;
+}
+
+.dify-name {
+  width: min(260px, 28vw);
+  min-width: 120px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--dify-border);
+  background: var(--dify-surface-2);
+  color: var(--dify-text);
+  font: inherit;
+  font-weight: 550;
+  outline: none;
+}
+
+.dify-name:focus {
+  border-color: var(--dify-accent);
+}
+
+.dify-toolbar-spacer {
+  flex: 1;
+}
+
+.dify-status {
+  color: var(--dify-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dify-btn {
+  appearance: none;
+  border: 1px solid var(--dify-border-strong);
+  background: var(--dify-surface-2);
+  color: var(--dify-text);
+  border-radius: 7px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dify-btn:hover:not(:disabled) {
+  border-color: var(--dify-accent);
+}
+
+.dify-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.dify-btn.is-primary {
+  background: var(--dsw-alias-button-primary-fill, #e8eaf0);
+  border-color: transparent;
+  color: var(--dsw-alias-label-primary-foreground, #111418);
+  font-weight: 600;
+  padding-inline: 16px;
+}
+
+.dify-btn.is-primary:hover:not(:disabled) {
+  background: var(--dsw-alias-button-primary-hover, #d5d8de);
+  border-color: transparent;
+}
+
+.dify-btn.is-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--dify-muted);
+  padding: 3px 6px;
+}
+
+.dify-main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr) 308px;
+}
+
+.dify-palette {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 10px;
+  background: var(--dify-surface);
+  border-right: 1px solid var(--dify-border);
+}
+
+.dify-section-title {
+  margin: 2px 4px 9px;
+  color: var(--dify-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dify-palette-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 8px;
+  padding: 8px 9px;
+  border: 1px solid var(--dify-border);
+  border-radius: 9px;
+  background: var(--dify-surface-2);
+  cursor: grab;
+  user-select: none;
+}
+
+.dify-palette-item:hover {
+  border-color: var(--dify-border-strong);
+}
+
+.dify-palette-item:active {
+  cursor: grabbing;
+}
+
+.dify-palette-glyph {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.dify-palette-start .dify-palette-glyph {
+  background: var(--dify-success);
+}
+
+.dify-palette-llm .dify-palette-glyph {
+  background: var(--dify-accent);
+}
+
+.dify-palette-end .dify-palette-glyph {
+  background: var(--dsw-alias-state-idle-primary, #8b93a7);
+}
+
+.dify-palette-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.dify-palette-text strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dify-palette-text small {
+  color: var(--dify-muted);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dify-palette-hint {
+  margin: 14px 4px 0;
+  color: var(--dify-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.dify-canvas {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--dify-base);
+}
+
+.dify-canvas .react-flow {
+  width: 100%;
+  height: 100%;
+}
+
+.dify-canvas .react-flow__pane {
+  cursor: grab;
+}
+
+.dify-canvas .react-flow__edge-path {
+  stroke: var(--dify-border-strong);
+  stroke-width: 1.6;
+}
+
+.dify-canvas .react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--dify-accent);
+}
+
+.dify-canvas .react-flow__connection-path {
+  stroke: var(--dify-accent);
+  stroke-width: 1.6;
+}
+
+.dify-canvas .react-flow__controls {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--dify-border);
+}
+
+.dify-canvas .react-flow__controls-button {
+  background: var(--dify-surface);
+  color: var(--dify-text);
+  border-bottom: 1px solid var(--dify-border);
+  fill: currentColor;
+}
+
+.dify-canvas .react-flow__controls-button:hover {
+  background: var(--dify-surface-2);
+}
+
+.dify-canvas .react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.dify-canvas .react-flow__minimap {
+  background: var(--dify-surface);
+  border: 1px solid var(--dify-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.dify-canvas .react-flow__attribution {
+  background: transparent;
+  font-size: 9px;
+  opacity: 0.65;
+}
+
+.dify-canvas .react-flow__attribution a {
+  color: var(--dify-muted);
+}
+
+.dify-node {
+  width: 220px;
+  padding: 9px 10px 10px;
+  border: 1px solid var(--dify-border-strong);
+  border-radius: 12px;
+  background: var(--dify-surface);
+  color: var(--dify-text);
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.18);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.dify-node.is-selected {
+  border-color: var(--dify-accent);
+  box-shadow: 0 0 0 1px var(--dify-accent), 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+.dify-node-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+}
+
+.dify-node-badge {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--node-accent, var(--dify-accent));
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.dify-node-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dify-node-body {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--dify-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-height: 16px;
+}
+
+.dify-studio .react-flow__handle.dify-handle {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--dify-surface);
+  border: 2px solid var(--node-accent, var(--dify-accent));
+}
+
+.dify-studio .react-flow__handle.dify-handle:hover {
+  background: var(--node-accent, var(--dify-accent));
+}
+
+.dify-inspector {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  background: var(--dify-surface);
+  border-left: 1px solid var(--dify-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dify-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dify-kind-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #fff;
+}
+
+.dify-kind-start {
+  background: var(--dify-success);
+}
+
+.dify-kind-llm {
+  background: var(--dify-accent);
+}
+
+.dify-kind-end {
+  background: var(--dsw-alias-state-idle-primary, #8b93a7);
+}
+
+.dify-link-danger {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--dify-danger);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.dify-link-danger:hover {
+  text-decoration: underline;
+}
+
+.dify-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dify-field > span {
+  color: var(--dify-muted);
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.dify-field > small {
+  color: var(--dify-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.dify-field input,
+.dify-field textarea {
+  width: 100%;
+  border: 1px solid var(--dify-border);
+  border-radius: 7px;
+  background: var(--dify-surface-2);
+  color: var(--dify-text);
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  outline: none;
+  resize: vertical;
+}
+
+.dify-field textarea {
+  min-height: 68px;
+}
+
+.dify-field input:focus,
+.dify-field textarea:focus {
+  border-color: var(--dify-accent);
+}
+
+.dify-model-note {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--dify-border);
+  border-radius: 8px;
+  background: var(--dify-surface-2);
+}
+
+.dify-model-note > span {
+  color: var(--dify-muted);
+  font-size: 11px;
+}
+
+.dify-model-note > strong {
+  font-size: 12px;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.dify-model-note > small {
+  color: var(--dify-muted);
+  font-size: 10px;
+}
+
+.dify-inspector-empty,
+.dify-inspector-hint {
+  margin: 4px 0;
+  color: var(--dify-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.dify-banner {
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--dify-border-strong);
+  background: var(--dify-surface-2);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.dify-banner.is-warning {
+  margin: 8px 12px 0;
+  border-color: var(--dify-warn);
+  color: var(--dify-warn);
+}
+
+.dify-banner.is-error {
+  border-color: var(--dify-danger);
+  color: var(--dify-danger);
+  margin-bottom: 8px;
+}
+
+.dify-run {
+  flex: none;
+  height: 196px;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 14px 10px;
+  background: var(--dify-surface);
+  border-top: 1px solid var(--dify-border);
+}
+
+.dify-run-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--dify-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.dify-run-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+
+.dify-run-status {
+  color: var(--dify-muted);
+  font-size: 11px;
+}
+
+.dify-run-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.dify-run-empty {
+  color: var(--dify-muted);
+  font-size: 12px;
+  padding: 8px 2px;
+}
+
+.dify-run-output-label {
+  margin-bottom: 4px;
+  color: var(--dify-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.dify-run-output {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--dify-border);
+  border-radius: 7px;
+  background: var(--dify-surface-2);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dify-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dify-step {
+  border: 1px solid var(--dify-border);
+  border-radius: 6px;
+  background: var(--dify-surface-2);
+}
+
+.dify-step > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--dify-text);
+  list-style: none;
+}
+
+.dify-step > summary::-webkit-details-marker {
+  display: none;
+}
+
+.dify-step-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dify-muted);
+}
+
+.dify-step-start {
+  background: var(--dify-success);
+}
+
+.dify-step-llm {
+  background: var(--dify-accent);
+}
+
+.dify-step-end {
+  background: var(--dsw-alias-state-idle-primary, #8b93a7);
+}
+
+.dify-step-meta {
+  margin-left: auto;
+  color: var(--dify-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.dify-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 8px 8px;
+  border-top: 1px solid var(--dify-border);
+}
+
+.dify-step-body > div > span {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--dify-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.dify-step-body pre {
+  margin: 0;
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: var(--dify-base);
+  color: var(--dify-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dify-usage {
+  margin-top: 6px;
+  color: var(--dify-muted);
+  font-size: 10px;
+}
+
+@media (max-width: 1000px) {
+  .dify-main {
+    grid-template-columns: 150px minmax(0, 1fr) 250px;
+  }
+
+  .dify-brand-sub {
+    display: none;
+  }
+}

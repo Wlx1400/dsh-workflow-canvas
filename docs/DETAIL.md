@@ -24,6 +24,9 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 - **分支**：条件成立走绿色 `true` 边，不成立走红色 `false` 边；未选中的分支不执行。
 - **持久化**：`$DSH_HOME/dify-studio/workflow.json`（原子写；兼容 P0 v0.1.0 工作流并迁移为 v0.2.0；容忍 UTF-8 BOM；损坏文件隔离回退）。
 - **运行**：使用 DSH 默认模型（LLM 节点）；`{{#nodes.<id>.text#}}` 与 `{{#vars.<name>#}}` 可用于 LLM 提示词；步骤明细显示分支、耗时、模型与 token 用量（如有）。
+- **多工作流**：顶部应用下拉切换、可编辑名称、新建、删除（确认后）；
+  存储为 `$DSH_HOME/dify-studio/index.json`（activeId + apps）与 `workflows/<id>.json`；旧的单文件 `workflow.json` 首次打开时自动迁移为 `workflows/default.json`（旧文件保留备份）。
+- **Dify DSL 导入/导出**：顶部「导入 DSL」选择 `.yml/.yaml/.json`（YAML 解析后经 Host 适配为当前画布，未保存状态）；「导出 DSL」由 Host 生成 Dify 0.7.0 子集 YAML 并写入 `$DSH_HOME/dify-studio/exports/<name>-<timestamp>.dify.yml`，底部状态显示路径；有损项在顶部 banner 提示。支持范围与限制见 [DIFY-DSL.md](./DIFY-DSL.md)。
 
 ## 怎么打开
 
@@ -40,22 +43,23 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
    - 变量赋值：变量名与值。
 4. 点击 **保存** 持久化；点击 **运行** 执行；底部显示最终输出、每个执行步骤、分支、变量与 token 用量；
 5. 点击 **重新加载** 可恢复已保存版本。
+6. 顶部应用下拉切换工作流；**新建** / **删除** 管理应用；改名称后 **保存** 即重命名；**导入 DSL** / **导出 DSL** 处理 Dify 0.7.0 子集。
 
 ## 当前限制（后续阶段补充）
 
 - 仅支持上述 8 种节点；Tool、Agent、知识库、Human-Input、Trigger 等尚未实现；
-- 只支持单工作流（一个 `workflow.json`），尚无应用列表/撤销重做/流式输出/单节点调试；
+- 尚无撤销重做/流式输出/运行历史/单节点调试；
 - 只使用 DSH 默认模型；节点级模型覆盖仅 Host 支持，UI 尚未暴露；
 - Code 节点运行在 DSH 只读文件沙箱中（不能写文件；不阻断网络）；HTTP 节点不跟随重定向；SSRF 仍存在 DNS rebinding 残余风险；
 - 条件分支为单层 if/else（多条件 AND/OR），不是 Dify 的多 case + else 表单；
-- 暂不支持 Dify DSL 导入导出；
+- Dify DSL 仅支持 8 类节点的子集映射，存在有损项（多 case、LLM 模型、Dify Code 契约、HTTP 重定向/私网限制等），详见 DIFY-DSL.md；
 - 已通过真实 DSH 0.4.0-rc.1 验证 P0 与 P1 分支流程；浅色主题/窄窗口需继续检查。
 
 ## 设计说明
 
 - Host：Node/TypeScript，在 DSH 进程内运行；`webServer` 注册 `/dify-studio` 本地 API；`ctx.get('llm')` 调用 DSH LLM 流式接口；图模型与变量解析在 `src/shared/workflow.ts`、`src/host/template.ts`、`src/host/nodes.ts`、`src/host/engine.ts`。
 - Client：React 19 + `@xyflow/react`（React Flow 12）；CSS 使用 DSH 主题 token（`--dsw-alias-*`）；文案走 Client locale 服务。
-- 数据：`$DSH_HOME/dify-studio/`；不写 DSH session log。
+- 数据：`$DSH_HOME/dify-studio/`（`index.json`、`workflows/`、`exports/`、迁移前遗留的 `workflow.json`）；不写 DSH session log。
 - 本插件当前使用 `ctx.get(...)` 运行时解析服务，不引入 `@deepseek-ai/*` 编译期依赖。
 
 ## 免责声明

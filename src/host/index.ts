@@ -24,3 +24,4 @@ export function apply(ctx: { get(name: string): unknown; effect(fn: () => (() =>
 
 // Exported for host tests (the plugin loader only needs apply/Config).
 export { assertPublicUrl, isPrivateAddress } from './http-node'
+export { createStore, isValidAppId } from './storage'

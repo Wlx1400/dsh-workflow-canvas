@@ -8,7 +8,7 @@ import { Readable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const pluginPath = fileURLToPath(new URL('../lib/index.js', import.meta.url))
-const { apply, isPrivateAddress, assertPublicUrl } = await import(pathToFileURL(pluginPath).href)
+const { apply, isPrivateAddress, assertPublicUrl, createStore } = await import(pathToFileURL(pluginPath).href)
 
 const dataDir = await mkdtemp(join(tmpdir(), 'dify-studio-smoke-'))
 let route = null
@@ -118,7 +118,7 @@ llmNode.data.systemPrompt = 'be brief'
 res = await call('save', { workflow: edited })
 assert.equal(res.status, 200)
 assert.ok(res.payload.value.savedAt)
-const saved = JSON.parse(await readFile(join(dataDir, 'workflow.json'), 'utf8'))
+const saved = JSON.parse(await readFile(join(dataDir, 'workflows', 'default.json'), 'utf8'))
 assert.equal(saved.app.name, 'smoke')
 res = await call('bootstrap')
 assert.equal(res.payload.value.isDefault, false)
@@ -127,6 +127,78 @@ res = await call('run', { workflow: edited, input: 'abc' })
 assert.equal(res.status, 200)
 assert.equal(lastStreamOptions.messages[0].content[0].text, 'Echo: abc')
 assert.equal(lastStreamOptions.system, 'be brief')
+
+// 3b. multi-workflow: create, active switch, explicit load, delete and error codes.
+res = await call('create', { name: 'Second' })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+const secondId = res.payload.value.id
+assert.match(secondId, /^wf-/)
+assert.equal(res.payload.value.apps.length, 2)
+assert.equal(res.payload.value.workflow.app.name, 'Second')
+res = await call('bootstrap')
+assert.equal(res.payload.value.appId, secondId)
+assert.equal(res.payload.value.workflow.app.name, 'Second')
+res = await call('bootstrap', { id: 'default' })
+assert.equal(res.status, 200)
+assert.equal(res.payload.value.appId, 'default')
+assert.equal(res.payload.value.workflow.app.name, 'smoke')
+assert.equal(res.payload.value.apps.length, 2)
+res = await call('delete', { id: secondId })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+assert.equal(res.payload.value.activeId, 'default')
+assert.equal(res.payload.value.apps.length, 1)
+assert.equal(res.payload.value.workflow.app.name, 'smoke')
+res = await call('bootstrap', { id: 'does-not-exist' })
+assert.equal(res.status, 404)
+assert.equal(res.payload.error.code, 'APP_NOT_FOUND')
+res = await call('bootstrap', { id: 'bad id!' })
+assert.equal(res.status, 400)
+assert.equal(res.payload.error.code, 'INVALID_APP_ID')
+
+// 3c. Dify DSL import/export endpoints (adapter integration through the public API).
+const difyDsl = {
+  version: '0.7.0',
+  kind: 'app',
+  app: { name: 'Imported from Dify', mode: 'workflow' },
+  workflow: {
+    graph: {
+      nodes: [
+        { id: 'dify_start', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'start', title: 'Start', variables: [{ variable: 'question', label: 'Question', type: 'text-input', default: 'hello' }] } },
+        { id: 'dify_tpl', type: 'custom', position: { x: 240, y: 0 }, data: { type: 'template-transform', title: 'Template', template: 'Echo {{#dify_start.question#}}' } },
+        { id: 'dify_end', type: 'custom', position: { x: 480, y: 0 }, data: { type: 'end', title: 'End' } },
+      ],
+      edges: [
+        { id: 'de1', source: 'dify_start', target: 'dify_tpl', sourceHandle: 'source', targetHandle: 'target' },
+        { id: 'de2', source: 'dify_tpl', target: 'dify_end', sourceHandle: 'source', targetHandle: 'target' },
+      ],
+    },
+  },
+}
+res = await call('import-dsl', { dsl: difyDsl })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+const importedWorkflow = res.payload.value.workflow
+assert.equal(importedWorkflow.app.name, 'Imported from Dify')
+assert.deepEqual(importedWorkflow.workflow.graph.nodes.map((node) => node.type), ['start', 'template-transform', 'end'])
+assert.equal(importedWorkflow.workflow.graph.nodes[0].data.input, 'hello')
+assert.equal(importedWorkflow.workflow.graph.nodes[1].data.template, 'Echo {{input}}')
+res = await call('run', { workflow: importedWorkflow, input: 'hi' })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+assert.equal(res.payload.value.output, 'Echo hi')
+res = await call('export-dsl', { workflow: importedWorkflow })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+assert.equal(res.payload.value.dsl.version, '0.7.0')
+assert.equal(res.payload.value.dsl.kind, 'app')
+assert.equal(res.payload.value.dsl.workflow.graph.nodes.length, 3)
+assert.equal(res.payload.value.dsl.app.name, 'Imported from Dify')
+res = await call('export-dsl', { workflow: importedWorkflow, saveToFile: true })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+assert.ok(res.payload.value.path, 'export should return the saved path')
+assert.match(res.payload.value.path, /exports/)
+const exportedText = await readFile(res.payload.value.path, 'utf8')
+assert.match(exportedText, /0\.7\.0/)
+res = await call('import-dsl', { dsl: {} })
+assert.equal(res.status, 400)
+assert.match(res.payload.error.code, /^DIFY_DSL_/)
 
 // 4. invalid workflow -> 400 INVALID_WORKFLOW
 const broken = JSON.parse(JSON.stringify(edited))
@@ -283,18 +355,39 @@ assert.match(res.payload.error.message, /环/)
 const legacy = { ...varsWorkflow, version: '0.1.0' }
 res = await call('save', { workflow: legacy })
 assert.equal(res.status, 200, JSON.stringify(res.payload))
-const savedLegacy = JSON.parse(await readFile(join(dataDir, 'workflow.json'), 'utf8'))
+const savedLegacy = JSON.parse(await readFile(join(dataDir, 'workflows', 'default.json'), 'utf8'))
 assert.equal(savedLegacy.version, '0.2.0')
 res = await call('run', { workflow: legacy, input: 'legacy' })
 assert.equal(res.status, 200, JSON.stringify(res.payload))
 assert.equal(res.payload.value.output, 'B:A:legacy|legacy|A:legacy')
 
 // 14. a UTF-8 BOM written by Windows tools is tolerated on load.
-await writeFile(join(dataDir, 'workflow.json'), '\uFEFF' + JSON.stringify(varsWorkflow), 'utf8')
+await writeFile(join(dataDir, 'workflows', 'default.json'), '\uFEFF' + JSON.stringify(varsWorkflow), 'utf8')
 res = await call('bootstrap')
 assert.equal(res.status, 200)
 assert.equal(res.payload.value.isDefault, false)
 assert.equal(res.payload.value.workflow.app.name, 'vars')
+
+// 14b. deleting the last app returns a virtual default app.
+res = await call('delete', { id: 'default' })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+assert.equal(res.payload.value.isDefault, true)
+assert.equal(res.payload.value.activeId, 'default')
+assert.equal(res.payload.value.apps.length, 1)
+
+// 14c. legacy single workflow.json is migrated to workflows/default.json by a fresh store.
+const legacyDir = await mkdtemp(join(tmpdir(), 'dify-studio-legacy-'))
+await writeFile(join(legacyDir, 'workflow.json'), JSON.stringify(legacy), 'utf8')
+const legacyStore = createStore(legacyDir)
+const migrated = await legacyStore.loadApp()
+assert.equal(migrated.isDefault, false)
+assert.equal(migrated.appId, 'default')
+assert.equal(migrated.workflow.app.name, 'vars')
+const migratedIndex = JSON.parse(await readFile(join(legacyDir, 'index.json'), 'utf8'))
+assert.equal(migratedIndex.activeId, 'default')
+const migratedWorkflow = JSON.parse(await readFile(join(legacyDir, 'workflows', 'default.json'), 'utf8'))
+assert.equal(migratedWorkflow.version, '0.2.0')
+await rm(legacyDir, { recursive: true, force: true })
 
 // 15. HTTP SSRF guard: private/reserved addresses and non-http schemes are blocked.
 for (const address of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.1.1', '100.64.0.1', '::1', 'fc00::1', 'fe80::1', '2001:db8::1', '::ffff:127.0.0.1', '::ffff:7f00:1']) {
@@ -336,4 +429,4 @@ assert.equal(res.payload.error.code, 'CODE_SANDBOX_UNAVAILABLE')
 for (const dispose of disposers) dispose()
 assert.equal(route, null)
 await rm(dataDir, { recursive: true, force: true })
-console.log('[host-smoke] OK: P0 + P1 nodes (template/if-else/assigner), HTTP SSRF guard, Code fail-closed, legacy migration and errors verified')
+console.log('[host-smoke] OK: nodes, HTTP SSRF guard, Code fail-closed, multi-workflow, Dify DSL import/export and legacy migration verified')

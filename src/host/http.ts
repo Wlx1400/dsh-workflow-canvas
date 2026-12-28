@@ -1,8 +1,13 @@
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { stringify as stringifyYaml } from 'yaml'
+
 import { StudioError } from './errors'
 import { runWorkflow } from './engine'
 import { modelSummary } from './llm'
-import type { StudioHostConfig, StudioStore } from './storage'
+import { resolveDataDir, type StudioHostConfig, type StudioStore } from './storage'
 import { normalizeWorkflow, StudioValidationError } from '../shared/workflow'
+import { DifyDslError, exportDifyDsl, importDifyDsl } from '../shared/dify-dsl'
 
 /**
  * Minimal req/res shapes used here; the official webServer hands the plugin
@@ -114,11 +119,22 @@ function webServerOf(ctx: { get(name: string): unknown }): WebServerLike | null 
   return typeof (service as WebServerLike).register === 'function' ? (service as WebServerLike) : null
 }
 
+function optionalAppId(args: Record<string, unknown>): string | undefined {
+  if (args.id === undefined || args.id === null) return undefined
+  if (typeof args.id !== 'string' || args.id === '') throw new StudioError('应用 id 必须是非空字符串', 'INVALID_APP_ID', 400)
+  return args.id
+}
+
 /**
  * Register the plugin's local HTTP endpoints under /dify-studio:
- *   POST /dify-studio/bootstrap  -> { workflow, savedAt, isDefault, warning?, model, models }
- *   POST /dify-studio/save       -> { savedAt }            body { args: { workflow } }
- *   POST /dify-studio/run        -> StudioRunResult       body { args: { workflow?, input? } }
+ *   POST /dify-studio/bootstrap -> { appId, workflow, savedAt, isDefault, warning?, apps, activeId, model, models }
+ *        args: { id? }  (loads that app and makes it active; defaults to the active app)
+ *   POST /dify-studio/save      -> { id, savedAt, apps }   body { args: { workflow, id? } }
+ *   POST /dify-studio/run       -> StudioRunResult        body { args: { workflow?, id?, input? } }
+ *   POST /dify-studio/create    -> { id, workflow, savedAt, apps }   args: { name? }
+ *   POST /dify-studio/delete    -> { activeId, apps, workflow, savedAt, isDefault }  args: { id }
+ *   POST /dify-studio/import-dsl -> { workflow, warnings, skippedNodes? }  args: { dsl }
+ *   POST /dify-studio/export-dsl -> { dsl, warnings, path? }  args: { workflow?, id?, saveToFile? }
  */
 export function registerStudioRoutes(
   ctx: { get(name: string): unknown; logger?: { warn?(message: string): void } },
@@ -164,7 +180,7 @@ export function registerStudioRoutes(
         }
 
         if (endpoint === 'bootstrap') {
-          const loaded = await store.load()
+          const loaded = await store.loadApp(optionalAppId(args))
           const summary = await modelSummary(ctx, config)
           sendJson(res, 200, {
             ok: true,
@@ -174,8 +190,20 @@ export function registerStudioRoutes(
         }
         if (endpoint === 'save') {
           if (args.workflow === undefined) throw new StudioError('缺少 args.workflow', 'INVALID_REQUEST', 400)
-          const saved = await store.save(args.workflow)
+          const saved = await store.saveApp(args.workflow, optionalAppId(args))
           sendJson(res, 200, { ok: true, value: saved })
+          return
+        }
+        if (endpoint === 'create') {
+          const name = typeof args.name === 'string' ? args.name : undefined
+          const created = await store.createApp(name)
+          sendJson(res, 200, { ok: true, value: created })
+          return
+        }
+        if (endpoint === 'delete') {
+          if (typeof args.id !== 'string' || args.id === '') throw new StudioError('缺少 args.id', 'INVALID_REQUEST', 400)
+          const deleted = await store.deleteApp(args.id)
+          sendJson(res, 200, { ok: true, value: deleted })
           return
         }
         if (endpoint === 'run') {
@@ -188,7 +216,7 @@ export function registerStudioRoutes(
               throw error
             }
           } else {
-            const loaded = await store.load()
+            const loaded = await store.loadApp(optionalAppId(args))
             workflow = loaded.workflow
           }
           const input = typeof args.input === 'string' ? args.input : undefined
@@ -196,11 +224,64 @@ export function registerStudioRoutes(
           sendJson(res, 200, { ok: true, value: result })
           return
         }
+        if (endpoint === 'import-dsl') {
+          if (args.dsl === undefined) throw new StudioError('缺少 args.dsl', 'INVALID_REQUEST', 400)
+          try {
+            const imported = importDifyDsl(args.dsl)
+            sendJson(res, 200, { ok: true, value: imported })
+          } catch (error) {
+            if (error instanceof DifyDslError) throw new StudioError(error.message, error.code, 400)
+            throw error
+          }
+          return
+        }
+        if (endpoint === 'export-dsl') {
+          let workflow
+          if (args.workflow !== undefined) {
+            try {
+              workflow = normalizeWorkflow(args.workflow)
+            } catch (error) {
+              if (error instanceof StudioValidationError) throw new StudioError(error.message, error.code, 400)
+              throw error
+            }
+          } else {
+            const loaded = await store.loadApp(optionalAppId(args))
+            workflow = loaded.workflow
+          }
+          try {
+            const exported = exportDifyDsl(workflow)
+            let savedPath: string | undefined
+            if (args.saveToFile === true) {
+              const exportsDir = path.join(resolveDataDir(config), 'exports')
+              await fs.mkdir(exportsDir, { recursive: true })
+              const base = (workflow.app.name || 'workflow').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60) || 'workflow'
+              const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+              savedPath = path.join(exportsDir, `${base}-${stamp}.dify.yml`)
+              await fs.writeFile(savedPath, stringifyYaml(exported.dsl, { lineWidth: 0 }), 'utf8')
+            }
+            sendJson(res, 200, { ok: true, value: { ...exported, ...(savedPath ? { path: savedPath } : {}) } })
+          } catch (error) {
+            if (error instanceof DifyDslError) throw new StudioError(error.message, error.code, 400)
+            throw error
+          }
+          return
+        }
         throw new StudioError(`未知端点：${endpoint}`, 'UNKNOWN_ENDPOINT', 404)
       } catch (error) {
-        const status = error instanceof StudioError ? error.status : 500
-        const code = error instanceof StudioError ? error.code : 'INTERNAL_ERROR'
-        const message = error instanceof Error ? error.message : String(error)
+        let status = 500
+        let code = 'INTERNAL_ERROR'
+        let message = '内部错误'
+        if (error instanceof StudioError) {
+          status = error.status
+          code = error.code
+          message = error.message
+        } else if (error instanceof StudioValidationError) {
+          status = 400
+          code = error.code
+          message = error.message
+        } else {
+          message = error instanceof Error ? error.message : String(error)
+        }
         sendJson(res, status, { ok: false, error: { message, code } })
       }
     },

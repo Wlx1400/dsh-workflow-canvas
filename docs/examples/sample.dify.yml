@@ -1,0 +1,50 @@
+version: '0.7.0'
+kind: app
+app:
+  name: UI Import Test
+  mode: workflow
+workflow:
+  graph:
+    nodes:
+      - id: start
+        type: custom
+        position:
+          x: 40
+          y: 180
+        data:
+          type: start
+          title: Start
+          variables:
+            - variable: question
+              label: Question
+              type: text-input
+              required: false
+              default: hello from dify
+      - id: tpl
+        type: custom
+        position:
+          x: 320
+          y: 180
+        data:
+          type: template-transform
+          title: Template
+          template: 'Imported: {{#start.question#}}'
+      - id: end
+        type: custom
+        position:
+          x: 620
+          y: 180
+        data:
+          type: end
+          title: End
+    edges:
+      - id: e1
+        source: start
+        target: tpl
+        sourceHandle: source
+        targetHandle: target
+      - id: e2
+        source: tpl
+        target: end
+        sourceHandle: source
+        targetHandle: target

@@ -1,0 +1,467 @@
+// Smoke test for the Dify DSL subset adapter (src/shared/dify-dsl.ts).
+// Bundles the TypeScript module with esbuild (repo devDependency), then drives
+// import/export/roundtrip with handwritten Dify DSL fixtures.
+// Run: node tests/dify-dsl-smoke.mjs   (from the repo root)
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { build } from 'esbuild'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
+const tmpDir = await mkdtemp(join(tmpdir(), 'dify-dsl-smoke-'))
+const bundlePath = join(tmpDir, 'dify-dsl.test.mjs')
+
+await build({
+  entryPoints: [join(ROOT, 'src', 'shared', 'dify-dsl.ts')],
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  target: ['node20'],
+  outfile: bundlePath,
+  logLevel: 'silent',
+})
+
+const { importDifyDsl, exportDifyDsl, DifyDslError, DIFY_DSL_VERSION } =
+  await import(pathToFileURL(bundlePath).href)
+
+function byId(workflow, id) {
+  const node = workflow.workflow.graph.nodes.find((n) => n.id === id)
+  assert.ok(node, `missing node ${id}`)
+  return node
+}
+
+function warningIncluded(warnings, pattern) {
+  return warnings.some((w) => pattern.test(w))
+}
+
+// ---------------------------------------------------------------------------
+// 1. Full fixture: every supported node + one unsupported `tool` node.
+// ---------------------------------------------------------------------------
+const difyDsl = {
+  version: '0.6.0',
+  kind: 'app',
+  app: { name: 'Demo', mode: 'workflow' },
+  workflow: {
+    graph: {
+      nodes: [
+        {
+          id: 'start_node', type: 'custom', position: { x: 0, y: 0 },
+          data: {
+            type: 'start', title: '开始',
+            variables: [
+              { variable: 'query', label: 'query', type: 'text-input', required: true, default: 'hello dify' },
+              { variable: 'extra', label: 'extra', type: 'text-input', required: false, default: 'ignored' },
+            ],
+          },
+        },
+        {
+          id: 'llm_1', type: 'custom', position: { x: 200, y: 0 },
+          data: {
+            type: 'llm', title: 'LLM',
+            prompt_template: [
+              { role: 'system', text: 'You are concise. User: {{#sys.query#}}' },
+              { role: 'user', text: 'Answer: {{#sys.query#}} and {{#start_node.query#}}' },
+            ],
+            model: { provider: 'openai', name: 'gpt-4o', mode: 'chat', completion_params: { temperature: 0.3 } },
+            context: { enabled: false, variable_selector: [] },
+            vision: { enabled: false },
+          },
+        },
+        {
+          id: 'code_1', type: 'custom', position: { x: 400, y: 0 },
+          data: {
+            type: 'code', title: '代码', code_language: 'python3',
+            code: 'def main(inputs):\n    return {"text": inputs["input"].upper()}',
+            variables: [{ variable: 'x', value_selector: ['llm_1', 'text'] }],
+            outputs: { text: { type: 'string', children: null } },
+          },
+        },
+        {
+          id: 'http_1', type: 'custom', position: { x: 600, y: 0 },
+          data: {
+            type: 'http-request', title: 'HTTP', method: 'post',
+            url: 'https://example.com/api',
+            headers: 'X-Token: abc\nAccept: text/plain',
+            params: 'q:hello',
+            body: { type: 'json', data: '{"q": "{{#sys.query#}}"}' },
+            authorization: { type: 'api-key', config: { type: 'bearer', api_key: 'secret123' } },
+            timeout: { connect: 10, read: 30, write: 30, max_connect_timeout: 10, max_read_timeout: 60, max_write_timeout: 60 },
+          },
+        },
+        {
+          id: 'cond_1', type: 'custom', position: { x: 800, y: 0 },
+          data: {
+            type: 'if-else', title: '条件',
+            cases: [
+              {
+                case_id: 'case-1', logical_operator: 'and',
+                conditions: [
+                  { id: 'c1', varType: 'string', variable_selector: ['sys', 'query'], comparison_operator: 'contains', value: 'ok' },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: 'tpl_1', type: 'custom', position: { x: 1000, y: 0 },
+          data: { type: 'template-transform', title: '模板', template: 'Result: {{#code_1.text#}} | {{#sys.query#}}', variables: [] },
+        },
+        {
+          id: 'assign_1', type: 'custom', position: { x: 1200, y: 0 },
+          data: {
+            type: 'variable-assigner', title: '赋值',
+            items: [
+              { variable_selector: ['sys', 'label'], input_type: 'constant', value: 'fixed', value_type: 'string' },
+              { variable_selector: ['sys', 'echo'], input_type: 'variable', value_selector: ['code_1', 'text'], value_type: 'string' },
+              { variable_selector: ['conversation', 'x'], input_type: 'constant', value: 'skip-me', value_type: 'string' },
+            ],
+          },
+        },
+        { id: 'tool_1', type: 'custom', position: { x: 1400, y: 0 }, data: { type: 'tool', title: '工具' } },
+        { id: 'end_1', type: 'custom', position: { x: 1600, y: 0 }, data: { type: 'end', title: '结束', outputs: [] } },
+      ],
+      edges: [
+        { id: 'e1', source: 'start_node', target: 'llm_1', sourceHandle: 'source', targetHandle: 'target' },
+        { id: 'e2', source: 'llm_1', target: 'code_1' },
+        { id: 'e3', source: 'code_1', target: 'http_1' },
+        { id: 'e4', source: 'http_1', target: 'cond_1' },
+        { id: 'e5', source: 'cond_1', target: 'tpl_1', sourceHandle: 'true' },
+        { id: 'e6', source: 'cond_1', target: 'assign_1', sourceHandle: 'false' },
+        { id: 'e7', source: 'tpl_1', target: 'end_1' },
+        { id: 'e8', source: 'assign_1', target: 'end_1' },
+        { id: 'e9', source: 'llm_1', target: 'tool_1' },
+        { id: 'e10', source: 'tool_1', target: 'end_1' },
+      ],
+    },
+  },
+}
+
+// --- import ---
+const imported = importDifyDsl(difyDsl)
+const wf = imported.workflow
+assert.equal(wf.version, '0.2.0')
+assert.equal(wf.kind, 'app')
+assert.equal(wf.app.mode, 'workflow')
+assert.equal(wf.app.name, 'Demo')
+assert.equal(wf.workflow.graph.nodes.length, 8)
+assert.equal(wf.workflow.graph.edges.length, 8)
+
+// unsupported tool node skipped + edges removed + recorded
+assert.deepEqual(imported.skippedNodes, [{ id: 'tool_1', type: 'tool', reason: '不支持的 Dify 节点类型' }])
+assert.ok(warningIncluded(imported.warnings, /tool/), 'warning mentions tool skip')
+assert.ok(!wf.workflow.graph.edges.some((e) => e.source === 'tool_1' || e.target === 'tool_1'))
+
+// start: first text variable default kept, multi-variable warning
+assert.equal(byId(wf, 'start_node').data.input, 'hello dify')
+assert.ok(warningIncluded(imported.warnings, /2 个输入变量/))
+
+// llm: prompt_template -> systemPrompt/prompt, sys.query + start var -> {{input}},
+// temperature kept, provider/model NOT written, model warning
+const llm = byId(wf, 'llm_1').data
+assert.equal(llm.systemPrompt, 'You are concise. User: {{input}}')
+assert.equal(llm.prompt, 'Answer: {{input}} and {{input}}')
+assert.equal(llm.temperature, 0.3)
+assert.equal(llm.provider, undefined)
+assert.equal(llm.model, undefined)
+assert.ok(warningIncluded(imported.warnings, /模型配置.*未导入/))
+
+// code: python3 -> python, variables dropped with warning
+assert.equal(byId(wf, 'code_1').data.language, 'python')
+assert.equal(byId(wf, 'code_1').data.code, 'def main(inputs):\n    return {"text": inputs["input"].upper()}')
+assert.ok(warningIncluded(imported.warnings, /输入变量已丢弃/))
+
+// http-request -> http
+const http = byId(wf, 'http_1').data
+assert.equal(http.method, 'POST')
+assert.equal(http.url, 'https://example.com/api?q=hello')
+assert.deepEqual(http.headers, [
+  { name: 'X-Token', value: 'abc' },
+  { name: 'Accept', value: 'text/plain' },
+  { name: 'Authorization', value: 'Bearer secret123' },
+])
+assert.equal(http.body, '{"q": "{{input}}"}')
+// max(connect 10, read 30, write 30, max_* 10/60/60) = 60 -> treated as seconds -> 60000ms
+assert.equal(http.timeoutMs, 60_000)
+assert.ok(warningIncluded(imported.warnings, /不跟随重定向/))
+
+// if-else single case
+const cond = byId(wf, 'cond_1').data
+assert.equal(cond.logic, 'and')
+assert.deepEqual(cond.conditions, [{ left: '{{input}}', operator: 'contains', right: 'ok' }])
+
+// template-transform
+assert.equal(byId(wf, 'tpl_1').data.template, 'Result: {{#code_1.text#}} | {{input}}')
+
+// variable-assigner: sys.* kept, conversation.* skipped with warning
+assert.deepEqual(byId(wf, 'assign_1').data.assignments, [
+  { name: 'label', value: 'fixed' },
+  { name: 'echo', value: '{{#code_1.text#}}' },
+])
+assert.ok(warningIncluded(imported.warnings, /conversation/))
+
+// edges: handles normalized, ids kept
+const edges = wf.workflow.graph.edges
+assert.equal(edges.find((e) => e.id === 'e1').sourceHandle, 'out')
+assert.equal(edges.find((e) => e.id === 'e1').targetHandle, 'in')
+assert.equal(edges.find((e) => e.id === 'e5').sourceHandle, 'true')
+assert.equal(edges.find((e) => e.id === 'e6').sourceHandle, 'false')
+
+// --- export ---
+const exported = exportDifyDsl(wf)
+const dsl = exported.dsl
+assert.equal(dsl.version, '0.7.0')
+assert.equal(DIFY_DSL_VERSION, '0.7.0')
+assert.equal(dsl.kind, 'app')
+assert.deepEqual(dsl.app, { name: 'Demo', mode: 'workflow' })
+const difyNodes = dsl.workflow.graph.nodes
+assert.equal(difyNodes.length, 8)
+for (const n of difyNodes) {
+  assert.equal(n.type, 'custom', `node ${n.id} must be type custom`)
+  assert.ok(n.data && typeof n.data.type === 'string', `node ${n.id} needs data.type`)
+}
+assert.equal(difyNodes.find((n) => n.id === 'http_1').data.type, 'http-request')
+assert.equal(difyNodes.find((n) => n.id === 'start_node').data.type, 'start')
+
+// start export: single text variable with the studio input as default
+const exportedStart = difyNodes.find((n) => n.id === 'start_node').data
+assert.equal(exportedStart.variables.length, 1)
+assert.equal(exportedStart.variables[0].variable, 'input')
+assert.equal(exportedStart.variables[0].default, 'hello dify')
+
+// llm export: prompt_template roles + placeholder model + temperature
+const exportedLlm = difyNodes.find((n) => n.id === 'llm_1').data
+assert.deepEqual(exportedLlm.prompt_template, [
+  { role: 'system', text: 'You are concise. User: {{#sys.query#}}' },
+  { role: 'user', text: 'Answer: {{#sys.query#}} and {{#sys.query#}}' },
+])
+assert.equal(exportedLlm.model.provider, 'dsh-default')
+assert.equal(exportedLlm.model.name, 'dsh-default')
+assert.equal(exportedLlm.model.mode, 'chat')
+assert.equal(exportedLlm.model.completion_params.temperature, 0.3)
+assert.ok(warningIncluded(exported.warnings, /占位/))
+
+// http export: lowercase method, header array, json body, timeout in ms
+const exportedHttp = difyNodes.find((n) => n.id === 'http_1').data
+assert.equal(exportedHttp.method, 'post')
+assert.equal(exportedHttp.url, 'https://example.com/api?q=hello')
+assert.deepEqual(exportedHttp.headers, [
+  { key: 'X-Token', value: 'abc' },
+  { key: 'Accept', value: 'text/plain' },
+  { key: 'Authorization', value: 'Bearer secret123' },
+])
+assert.deepEqual(exportedHttp.body, { type: 'json', data: '{"q": "{{#sys.query#}}"}' })
+assert.deepEqual(exportedHttp.timeout, { connect: 60_000, read: 60_000 })
+
+// if-else export: single case with mapped operators
+const exportedCond = difyNodes.find((n) => n.id === 'cond_1').data
+assert.equal(exportedCond.cases.length, 1)
+assert.equal(exportedCond.cases[0].logical_operator, 'and')
+assert.deepEqual(exportedCond.cases[0].conditions[0], {
+  id: 'cond-1',
+  varType: 'string',
+  variable_selector: ['sys', 'query'],
+  comparison_operator: 'contains',
+  value: 'ok',
+})
+
+// variable-assigner export: legacy items with sys targets
+const exportedAssign = difyNodes.find((n) => n.id === 'assign_1').data
+assert.deepEqual(exportedAssign.items, [
+  { variable_selector: ['sys', 'label'], input_type: 'constant', value: 'fixed', value_type: 'string' },
+  {
+    variable_selector: ['sys', 'echo'], input_type: 'variable',
+    value: 'code_1.text', value_selector: ['code_1', 'text'], value_type: 'string',
+  },
+])
+
+// code export: python3
+assert.equal(difyNodes.find((n) => n.id === 'code_1').data.code_language, 'python3')
+
+// --- roundtrip: export -> import keeps key fields ---
+const roundtripped = importDifyDsl(dsl)
+const wf2 = roundtripped.workflow
+assert.equal(wf2.workflow.graph.nodes.length, 8)
+assert.equal(byId(wf2, 'start_node').data.input, 'hello dify')
+assert.equal(byId(wf2, 'llm_1').data.systemPrompt, 'You are concise. User: {{input}}')
+assert.equal(byId(wf2, 'llm_1').data.prompt, 'Answer: {{input}} and {{input}}')
+assert.equal(byId(wf2, 'llm_1').data.temperature, 0.3)
+assert.equal(byId(wf2, 'code_1').data.language, 'python')
+assert.equal(byId(wf2, 'http_1').data.method, 'POST')
+assert.equal(byId(wf2, 'http_1').data.url, 'https://example.com/api?q=hello')
+assert.ok(byId(wf2, 'http_1').data.headers.some((h) => h.name === 'Authorization' && h.value === 'Bearer secret123'))
+assert.equal(byId(wf2, 'http_1').data.body, '{"q": "{{input}}"}')
+assert.equal(byId(wf2, 'http_1').data.timeoutMs, 60_000)
+assert.deepEqual(byId(wf2, 'cond_1').data.conditions, [{ left: '{{input}}', operator: 'contains', right: 'ok' }])
+assert.equal(byId(wf2, 'tpl_1').data.template, 'Result: {{#code_1.text#}} | {{input}}')
+assert.deepEqual(byId(wf2, 'assign_1').data.assignments, [
+  { name: 'label', value: 'fixed' },
+  { name: 'echo', value: '{{#code_1.text#}}' },
+])
+// second export of the roundtripped workflow is structurally stable
+const exported2 = exportDifyDsl(wf2)
+assert.equal(JSON.stringify(exported2.dsl.workflow.graph.nodes), JSON.stringify(difyNodes))
+
+// ---------------------------------------------------------------------------
+// 2. Multi-case if-else: only the first case is kept, warning + edge dropped.
+// ---------------------------------------------------------------------------
+const multiCase = {
+  version: '0.3.0',
+  kind: 'app',
+  app: { name: 'multi', mode: 'workflow' },
+  workflow: {
+    graph: {
+      nodes: [
+        { id: 's', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'start', title: '开始', variables: [] } },
+        {
+          id: 'c', type: 'custom', position: { x: 100, y: 0 },
+          data: {
+            type: 'if-else', title: '条件',
+            cases: [
+              { case_id: 'case-a', logical_operator: 'and', conditions: [{ id: '1', varType: 'string', variable_selector: ['sys', 'query'], comparison_operator: 'empty', value: '' }] },
+              { case_id: 'case-b', logical_operator: 'or', conditions: [{ id: '2', varType: 'string', variable_selector: ['sys', 'query'], comparison_operator: 'not empty', value: '' }] },
+            ],
+          },
+        },
+        { id: 't', type: 'custom', position: { x: 200, y: 0 }, data: { type: 'template-transform', title: '真', template: 'TRUE' } },
+        { id: 'f', type: 'custom', position: { x: 200, y: 100 }, data: { type: 'template-transform', title: '假', template: 'FALSE' } },
+        { id: 'e', type: 'custom', position: { x: 300, y: 0 }, data: { type: 'end', title: '结束' } },
+      ],
+      edges: [
+        { id: 'me1', source: 's', target: 'c' },
+        { id: 'me2', source: 'c', target: 't', sourceHandle: 'case-a' },
+        { id: 'me3', source: 'c', target: 'f', sourceHandle: 'case-b' },
+        { id: 'me4', source: 't', target: 'e' },
+        { id: 'me5', source: 'f', target: 'e' },
+      ],
+    },
+  },
+}
+const multiImported = importDifyDsl(multiCase)
+assert.ok(warningIncluded(multiImported.warnings, /2 个 case/), 'multi-case warning')
+assert.equal(byId(multiImported.workflow, 'c').data.conditions.length, 1)
+assert.equal(byId(multiImported.workflow, 'c').data.conditions[0].operator, 'isEmpty')
+// case-a handle -> true; case-b handle -> false (not lossless, warned)
+const multiEdges = multiImported.workflow.workflow.graph.edges
+assert.equal(multiEdges.find((e) => e.id === 'me2').sourceHandle, 'true')
+assert.equal(multiEdges.find((e) => e.id === 'me3').sourceHandle, 'false')
+assert.ok(warningIncluded(multiImported.warnings, /case-b/), 'non-first case handle warning')
+
+// ---------------------------------------------------------------------------
+// 3. Legacy shapes: conditions+logical_operator, headers array, string body,
+//    numeric timeout, dotted node id sanitization.
+// ---------------------------------------------------------------------------
+const legacy = {
+  kind: 'app',
+  app: { name: 'legacy' },
+  workflow: {
+    graph: {
+      nodes: [
+        { id: 's', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'start', title: '开始' } },
+        {
+          id: 'llm.x', type: 'custom', position: { x: 100, y: 0 },
+          data: {
+            type: 'llm', title: 'LLM',
+            prompt_template: { role: 'user', text: 'echo {{#llm.x.text#}}' },
+          },
+        },
+        {
+          id: 'h', type: 'custom', position: { x: 200, y: 0 },
+          data: {
+            type: 'http-request', title: 'HTTP', method: 'get', url: 'https://example.com/',
+            headers: [{ key: 'X-A', value: '1' }],
+            body: 'plain body',
+            timeout: 45,
+          },
+        },
+        {
+          id: 'c', type: 'custom', position: { x: 300, y: 0 },
+          data: {
+            type: 'if-else', title: '条件', logical_operator: 'or',
+            conditions: [
+              { id: '1', varType: 'string', variable_selector: ['llm.x', 'text'], comparison_operator: 'start with', value: 'ab' },
+              { id: '2', varType: 'string', variable_selector: ['sys', 'user_id'], comparison_operator: 'weird-op', value: 'x' },
+            ],
+          },
+        },
+        { id: 'e', type: 'custom', position: { x: 400, y: 0 }, data: { type: 'end', title: '结束' } },
+      ],
+      edges: [
+        { id: 'le1', source: 's', target: 'llm.x' },
+        { id: 'le2', source: 'llm.x', target: 'h' },
+        { id: 'le3', source: 'h', target: 'c' },
+        { id: 'le4', source: 'c', target: 'e', sourceHandle: 'true' },
+        { id: 'le5', source: 'c', target: 'e', sourceHandle: 'false' },
+      ],
+    },
+  },
+}
+const legacyImported = importDifyDsl(legacy)
+const lw = legacyImported.workflow
+// dotted id sanitized; references rewritten
+assert.ok(byId(lw, 'llm_x'), 'sanitized id llm_x exists')
+assert.equal(byId(lw, 'llm_x').data.prompt, 'echo {{#llm_x.text#}}')
+assert.ok(legacyImported.warnings.some((w) => /重写/.test(w)), 'id rewrite warning')
+// http: array headers, string body, numeric timeout (45s -> 45000ms)
+assert.deepEqual(byId(lw, 'h').data.headers, [{ name: 'X-A', value: '1' }])
+assert.equal(byId(lw, 'h').data.body, 'plain body')
+assert.equal(byId(lw, 'h').data.timeoutMs, 45_000)
+// legacy if-else: or logic, start with -> startsWith, unknown operator -> equals + warning
+const lc = byId(lw, 'c').data
+assert.equal(lc.logic, 'or')
+assert.equal(lc.conditions[0].operator, 'startsWith')
+assert.equal(lc.conditions[0].left, '{{#llm_x.text#}}')
+assert.equal(lc.conditions[1].operator, 'equals')
+assert.equal(lc.conditions[1].left, '{{#vars.user_id#}}')
+assert.ok(warningIncluded(legacyImported.warnings, /weird-op/))
+// legacy prompt_template as a single object works
+assert.equal(byId(lw, 'llm_x').data.prompt, 'echo {{#llm_x.text#}}')
+
+// ---------------------------------------------------------------------------
+// 4. Error paths.
+// ---------------------------------------------------------------------------
+assert.throws(() => importDifyDsl(null), (e) => e instanceof DifyDslError && e.code === 'DIFY_DSL_INVALID')
+assert.throws(() => importDifyDsl({}), (e) => e instanceof DifyDslError && e.code === 'DIFY_DSL_NO_GRAPH')
+assert.throws(
+  () => importDifyDsl({ kind: 'app', app: {}, workflow: { graph: { nodes: [{ id: 't', type: 'custom', data: { type: 'tool' } }], edges: [] } } }),
+  (e) => e instanceof DifyDslError && e.code === 'DIFY_DSL_NO_SUPPORTED_NODES',
+)
+// start node skipped/missing -> DIFY_DSL_NO_START
+assert.throws(
+  () => importDifyDsl({
+    kind: 'app', app: { name: 'x' },
+    workflow: {
+      graph: {
+        nodes: [
+          { id: 't', type: 'custom', data: { type: 'tool' } },
+          { id: 'e', type: 'custom', data: { type: 'end' } },
+        ],
+        edges: [{ id: 'x1', source: 't', target: 'e' }],
+      },
+    },
+  }),
+  (e) => e instanceof DifyDslError && e.code === 'DIFY_DSL_NO_START',
+)
+// end node missing -> DIFY_DSL_NO_END
+assert.throws(
+  () => importDifyDsl({
+    kind: 'app', app: { name: 'x' },
+    workflow: {
+      graph: {
+        nodes: [
+          { id: 's', type: 'custom', data: { type: 'start', variables: [] } },
+          { id: 't', type: 'custom', data: { type: 'tool' } },
+        ],
+        edges: [{ id: 'x1', source: 's', target: 't' }],
+      },
+    },
+  }),
+  (e) => e instanceof DifyDslError && e.code === 'DIFY_DSL_NO_END',
+)
+// export of an invalid workflow throws DifyDslError
+assert.throws(() => exportDifyDsl({ version: '9.9.9', kind: 'app', app: { mode: 'workflow', name: 'x' }, workflow: { graph: { nodes: [], edges: [] } } }),
+  (e) => e instanceof DifyDslError)
+
+await rm(tmpDir, { recursive: true, force: true })
+console.log('[dify-dsl-smoke] OK: import (8 node types + tool skip), export structure, roundtrip, multi-case/legacy/error paths verified')

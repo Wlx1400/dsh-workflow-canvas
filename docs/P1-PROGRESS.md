@@ -1,6 +1,6 @@
 # P1 进度记录（2026-12-28）
 
-状态：**P1.0 完成；P1.1/P1.2 部分完成**（模板、条件分支、变量赋值、Code、HTTP 已落地并实测）。Tool / Answer、Dify DSL、多工作流、撤销重做、流式输出仍在后续批次。
+状态：**P1.0 完成；P1.1/P1.2 部分完成；多工作流与 Dify DSL 子集导入导出已完成**（8 类节点 + 多工作流 + DSL）。Tool / Answer、撤销重做、流式输出仍在后续批次。
 
 ## 1. 本轮完成
 
@@ -82,6 +82,36 @@
   - 截图：`docs/screenshot-code.jpg`、`docs/screenshot-http.jpg`（主面板裁剪）。
 - **新增测试**：`isPrivateAddress` 15 个地址用例；`assertPublicUrl` 对 `127.0.0.1`、`10.0.0.1`、`localhost`、`[::1]`、`file:`、`ftp:`、userinfo URL 的拒绝；HTTP 节点私网 URL 经引擎返回 400 `HTTP_BLOCKED_PRIVATE_NETWORK`；无沙箱时 Code 节点返回 503 `CODE_SANDBOX_UNAVAILABLE`。`tsc`、构建、client smoke 均通过。
 
+### 1.7 多工作流与存储升级（2026-12-28 追加）
+
+- 存储布局：`index.json`（`activeId` + `apps[{id,name,createdAt,updatedAt}]`）与 `workflows/<id>.json`；每个工作流仍为 StudioWorkflow v0.2.0。
+- **旧单文件迁移**：启动时若没有 `index.json` 但存在 P0/P1 的 `workflow.json`，自动复制为 `workflows/default.json` 并写 index（旧文件保留作备份）。
+- 健壮性：`index.json` 损坏时隔离为 `index.invalid-*.json` 并从 `workflows/*.json` 重建；单个工作流损坏时隔离并回退其他工作流/默认模板；BOM 容忍保留。
+- 新 API（均经 `/dify-studio` 本地同源 POST）：
+  - `bootstrap { id? }` → `{ appId, workflow, savedAt, isDefault, apps, activeId, warning?, model, models }`；
+  - `save { workflow, id? }` → `{ id, savedAt, apps }`；
+  - `create { name? }` → `{ id, workflow, savedAt, apps }`；
+  - `delete { id }` → `{ activeId, apps, workflow, savedAt, isDefault }`（删除最后一个会得到虚拟默认应用）。
+- UI：应用下拉选择器（按 id 切换）、可编辑名称（保存即重命名）、新建、删除（原生确认框）、保存/重新加载；切换/创建/删除前若未保存会提示确认。
+- 真实 GUI 验证：升级后首次打开，原 P0 工作流从 `workflow.json` 迁移为 `index.json` + `workflows/default.json` 并正常显示；点击「新建」→ index 出现第二个应用 `wf-…`、状态更新为已保存；点击「删除」→ 原生确认框 → 确认后第二个应用被删除、界面回到 default 应用；原工作流内容与 1468 字节文件未丢。
+- 测试：Host 冒烟覆盖 建/切/删/不存在的 id（404 `APP_NOT_FOUND`）/非法 id（400 `INVALID_APP_ID`）/删最后一个/legacy 迁移；全部通过。
+
+### 1.8 Dify DSL 子集导入导出（2026-12-28 追加）
+
+- 适配器：`src/shared/dify-dsl.ts`（由子代理实现，lead 审查并接入）：
+  - `importDifyDsl(dsl, fallbackName?)` / `exportDifyDsl(workflow)`；支持 8 类节点的双向映射（Dify `http-request` → 本插件 `http`，`assigner` 旧别名兼容）；不支持节点跳过 + 删边 + warnings/skippedNodes；多 case 等有损项 warning。
+  - 支持矩阵/运算符/变量引用/已知限制见 [DIFY-DSL.md](./DIFY-DSL.md)；测试 `tests/dify-dsl-smoke.mjs` 通过。
+- Host API：
+  - `import-dsl { dsl }` → `{ workflow, warnings, skippedNodes? }`（不自动保存）；
+  - `export-dsl { workflow?, id?, saveToFile? }` → `{ dsl, warnings, path? }`；`saveToFile: true` 时把 YAML 写入 `$DSH_HOME/dify-studio/exports/<name>-<timestamp>.dify.yml`。
+- Client UI：新增「导入 DSL」「导出 DSL」按钮。
+  - 导入：原生文件选择器（.yml/.yaml/.json）→ YAML 解析 → Host import → 替换画布、显示 warnings、标为未保存；若当前有未保存修改会先确认。
+  - 导出：Host 生成 YAML 文件保存到 `exports/`，底部状态显示完整路径；warnings（如 LLM 模型占位）显示在顶部 banner。
+- 真实 GUI 验证：
+  - 导出默认工作流：状态显示 `已导出 Dify DSL → C:\Users\wlx20\.dsh\dify-studio\exports\新工作流-2026-12-28T16-04-43-640Z.dify.yml`；文件存在（1542 字节，`version: 0.7.0`、含 start/llm/end 节点）。
+  - 用文件选择器导入 `docs/examples/sample.dify.yml`：应用名变为 `UI Import Test`，画布变为 Start → Template → End（Start 默认值 `hello from dify`，模板 `Imported: {{input}}`），状态「未保存」、底部「已导入 Dify DSL（尚未保存）」；点击运行输出 `Imported: hello from dify`。随后通过「重新加载」确认放弃未保存导入，界面恢复 default 已保存工作流，数据未被覆盖。
+- 测试：`tests/host-smoke.mjs` 新增 import/export API 往返（含导入后运行、导出文件落盘断言）；`tests/dify-dsl-smoke.mjs` 通过；`tsc`、构建、client smoke 通过。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。
@@ -91,10 +121,10 @@
 - P1 后续节点：`answer`、`tool`、`question-classifier` / `parameter-extractor`；
 - LLM 节点 UI 级 provider/model/reasoningEffort/temperature 覆盖（Host 已支持，UI 暂只读默认模型）；
 - 变量选择器（当前为文本提示 + 节点 ID 展示）、单节点调试、边缘校验 UI；
-- 多工作流（列表/新建/删除/重命名）、撤销重做、流式输出、运行历史；
-- Dify DSL 子集导入导出（`src/shared/dify-dsl.ts` 尚未实现）；
+- 撤销重做、流式输出、运行历史（多工作流与命名已具备；切换/删除/新建已实测）；
+- Dify DSL 适配的已知有损项（多 case、LLM 模型、Dify Code 契约等，见 DIFY-DSL.md）；
 - 视觉回归：浅色主题、窄窗口、拖拽新增节点/连线的自动 UI 测试（本轮真实 GUI 验证为手工点击 + 临时工作流文件）。
 
 ## 4. 下一步
 
-按 [P1-PLAN.md](./P1-PLAN.md) 继续：多工作流、Dify DSL 子集、撤销重做/流式输出，以及 answer/tool 节点与 LLM 模型覆盖 UI。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。
+按 [P1-PLAN.md](./P1-PLAN.md) 继续：撤销重做/流式输出/运行历史、answer/tool 节点、LLM 模型覆盖 UI 与变量选择器；之后进入 P2（知识库、发布、监控）。Code/HTTP 的 POST/Header/Body 与超时/沙箱失败路径需在真实运行时补测。

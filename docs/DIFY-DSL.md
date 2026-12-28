@@ -1,0 +1,107 @@
+# Dify DSL 子集适配器（`src/shared/dify-dsl.ts`）
+
+> Dify workflow DSL（导出格式，版本 0.1.0–0.7.0）与本插件 `StudioWorkflow`（v0.2.0）之间的双向转换。
+> 纯 shared 模块，不依赖 host/client；由 lead 后续接入 `/dify-studio/import` / `/dify-studio/export` API 与 UI 按钮。
+
+## API
+
+```ts
+export const DIFY_DSL_VERSION = '0.7.0'
+export class DifyDslError extends Error { code: string }
+
+export interface DifyImportResult {
+  workflow: StudioWorkflow            // 必定通过 normalizeWorkflow（合法 v0.2.0）
+  warnings: string[]
+  skippedNodes?: Array<{ id: string; type: string; reason: string }>
+}
+export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportResult
+
+export interface DifyExportResult {
+  dsl: Record<string, unknown>        // version '0.7.0' 信封
+  warnings: string[]
+}
+export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
+```
+
+错误码（`DifyDslError.code`）：`DIFY_DSL_INVALID`（不是对象 / 归一化失败 / 导出非法工作流）、`DIFY_DSL_NO_GRAPH`（缺 `workflow.graph` 或 nodes/edges 不是数组）、`DIFY_DSL_NO_SUPPORTED_NODES`、`DIFY_DSL_NO_START`、`DIFY_DSL_NO_END`（跳过不支持节点后缺失）。
+
+## 支持矩阵
+
+| Dify 节点 | 本插件 | import 映射 | export 映射 | 有损项 |
+|---|---|---|---|---|
+| `start` | `start` | 第一个文本变量（`text-input`/`paragraph`/`text`）的 `default` → `data.input`；多变量/非文本类型丢弃并 warning | 输出单个变量 `{variable:'input', label:'input', type:'text-input', default:input}` | 多输入变量、变量类型、required、选项 |
+| `llm` | `llm` | `prompt_template`（数组或单对象）：system 角色合并 → `systemPrompt`，user 合并 → `prompt`；`completion_params.temperature`（0–2）保留 | `prompt_template`（system/user 两条）+ 占位 `model:{provider:'dsh-default', name:'dsh-default', mode:'chat', completion_params}` | **provider/model 不导入**（DSH 用默认模型路由）；assistant 消息、memory、context（知识库）、vision、结构化输出、jinja2 |
+| `code` | `code` | `code_language`：`python3`→`python`、`javascript`→`javascript`（其他值 warning 后按 python）；`code` 原样 | `python`→`python3`、`javascript`→`javascript`；`variables: []`、`outputs: {}` | Dify `variables`（输入变量声明）丢弃——DSH 契约为 `main(inputs)`，`inputs` 固定 `{input, vars, nodes}`，与 Dify 的 `main(*args, **kwargs)` 不同；`outputs` 声明丢弃（DSH 由返回对象自动派生字段） |
+| `http-request` | `http` | `method`（小写→大写）、`url`、`headers`（`"Key: Value"` 多行字符串或 `[{key,value}]`）、`authorization`（bearer/basic/custom → `Authorization` header）、`params`（`key:value` 行 → 并入 URL 查询串）、`body`（`json`/`raw-text` 字符串直用；form-data/x-www-form-urlencoded 序列化为 `k=v&...`；binary 置空）、`timeout`（取 connect/read/write/max_* 最大值；≤120 视为秒×1000，否则视为毫秒；限制 1000–120000ms） | `method` 小写、`url`、`headers` 数组、`body:{type:'json'|'raw-text'|'none', data}`、`timeout:{connect,read}`（毫秒）、`authorization:{type:'no-auth'}` | `ssl_verify`、body 文件字段、form-data 的 multipart 语义、params 独立字段（已并入 URL） |
+| `if-else` | `if-else` | 新格式 `cases[0]`（`logical_operator`+`conditions`）或旧格式 `conditions`+`logical_operator`；运算符双向映射（见下）；出线句柄 `true`/`false` 或 case_id | 单个 case（`case_id:'true'`）+ 映射回 Dify 运算符 | **多 case 有损**：仅第一个 case → `true` 分支，其余 case 出线按 `false`（可能多条 false 出线，运行时报错并 warning）；右值只能是常量（引用按字面文本保留并 warning）；`in`/`not in`/`all of`/`exists` 等运算符不支持（warning 后按 `equals`） |
+| `template-transform` | `template-transform` | `template` 原样（引用转换）；`variables` 声明丢弃（引用已在模板文本中） | `template` + `variables: []` | 变量声明元数据 |
+| `variable-assigner` | `variable-assigner` | 旧版 `items`：仅 `variable_selector:['sys',name]` 的项 → `{name, value}`；`input_type:'variable'` 时 `value_selector` → `{{#...#}}` 引用；`conversation.*` 等其他目标跳过并 warning；新版 `advanced_settings` 格式不支持（warning，赋值列表为空） | `items`：`variable_selector:['sys',name]`，纯引用 → `input_type:'variable'`+`value_selector`，否则 `input_type:'constant'` | 新版 `advanced_settings.groups` 格式；混合常量与引用的值（按常量文本导出） |
+| `end` | `end` | 原样（`outputs` 声明丢弃并 warning：DSH 结束节点透传上游文本） | `outputs: []` | Dify end 的输出变量选择器 |
+| 其他（`answer`/`tool`/`agent`/`agent-v2`/知识库/迭代/循环/人工输入/trigger/参数提取器…） | — | **跳过**：删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 不产生 | 整个节点语义 |
+
+`assigner`（variable-assigner 的旧别名）也被接受。
+
+## 运算符映射（import / export 双向）
+
+| Dify | Studio | | Dify | Studio |
+|---|---|---|---|---|
+| `contains` | `contains` | | `empty` / `is null` | `isEmpty` |
+| `not contains` | `notContains` | | `not empty` / `is not null` | `isNotEmpty` |
+| `start with` | `startsWith` | | `>` | `gt` |
+| `end with` | `endsWith` | | `<` | `lt` |
+| `is` / `=` | `equals` | | `≥` | `gte` |
+| `is not` / `≠` | `notEquals` | | `≤` | `lte` |
+| `in` / `not in` / `all of` / `exists` / `not exists` | 不支持 → warning + `equals` | | | |
+
+## 变量引用转换
+
+Import（Dify → Studio）：
+
+| Dify 写法 | Studio 写法 |
+|---|---|
+| `{{#sys.query#}}` | `{{input}}` |
+| `{{#<startNodeId>.<var>#}}`（开始节点输出变量） | `{{input}}` |
+| `{{#sys.<name>#}}`（其他 sys 变量） | `{{#vars.<name>#}}`（假定由变量赋值节点写入；与 export 互为逆操作） |
+| `{{#<nodeId>.<field>#}}` | 原样保留（DSH 简写语法相同） |
+| 无法映射（如 `sys.files`） | 按原样保留 + warning（运行时会报 `VARIABLE_NOT_FOUND`） |
+
+Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name>#}}` → `{{#sys.<name>#}}`；`{{#nodes.<id>.<field>#}}` → `{{#<id>.<field>#}}`；其余保留。
+
+> 约定：Dify 侧变量赋值写入 `sys.<name>`，DSH 侧对应 `{{#vars.<name>#}}`；`sys.query` 对应 `{{input}}`。这样 export→import 可无损还原引用。
+
+## 信封与句柄
+
+- Import 容错：版本 0.1.0–0.7.0 均可（不依赖单一版本）；`version` 缺失按 0.1.0 处理；节点字段缺省容错；`data.type` 缺失时回退 `node.type`。
+- Export 输出：`{version:'0.7.0', kind:'app', app:{name, mode:'workflow'}, workflow:{graph:{nodes,edges}}}`；节点 `type:'custom'`、`data.type` 用 Dify 类型名（`http` → `http-request`）。
+- 句柄：Dify 非 if-else 边的 `source`/`target`/空/省略句柄 → `out`/`in`；if-else 边 `true`/`false` 或第一个 case_id → `true`，其余 → `false`。
+- 节点 id：尽量保留原 id（含 `.`/空格等非法字符或为空时清理为 `[A-Za-z0-9_-]` 并去重，边与文本中的变量引用同步改写，附 warning）。边 id 保留，重复/缺失时重生成。
+- 跳过节点后：删除引用它的边；若 resulting 图缺 start/end 或无支持节点 → 抛 `DifyDslError`（带 code）；缺入线/缺出线/条件分支句柄不全等结构问题写入 `warnings`（不阻断导入，运行时会给出明确错误）。
+
+## 已知限制
+
+1. **不是 Dify 的通用 DAG 调度器**：DSH 引擎是确定性路径遍历（唯一 start/end、普通节点单出线、if-else 恰好 true/false 各一条）。导入的复杂 Dify 图（多分支合并、迭代、并行）可能结构合法但运行受限。
+2. LLM 的 Dify 模型配置不导入（DSH 用默认路由）；export 的 provider/model 为占位 `dsh-default`。
+3. 多 case 条件分支有损（见支持矩阵）。
+4. Code 节点契约不同：Dify `main()` 接收 `**kwargs` 展开的变量；DSH `main(inputs)` 接收 `{input, vars, nodes}`。导入的代码若按 Dify 签名写，运行时会失败（需在 DSH 中改写）。
+5. HTTP：DSH 不跟随重定向、禁止私网/内网地址（SSRF 边界）；导入/导出均提醒。timeout 秒/毫秒启发式：≤120 视为秒。
+6. 不处理 Dify 的 `features`、conversation variables、environment variables、jinja2 模板、文件类型变量。
+7. 导入结果不保证可运行（只保证 `normalizeWorkflow` 合法 + start/end 存在）；结构性问题以 warnings 提示。
+
+## 测试
+
+`tests/dify-dsl-smoke.mjs`（esbuild 打包本模块后 import 验证）：
+
+```
+node tests/dify-dsl-smoke.mjs
+```
+
+覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径。
+
+## Host / Client 集成（2026-12-28，lead 接入）
+
+- Host `src/host/http.ts`：
+  - `POST /dify-studio/import-dsl`，body `{ args: { dsl } }` → `{ workflow, warnings, skippedNodes? }`（不落盘）；
+  - `POST /dify-studio/export-dsl`，body `{ args: { workflow?, id?, saveToFile? } }` → `{ dsl, warnings, path? }`；
+    `saveToFile: true` 时以 `yaml` 序列化写到 `$DSH_HOME/dify-studio/exports/<appName>-<timestamp>.dify.yml` 并返回绝对路径。
+- Client：工具栏「导入 DSL」用原生文件选择器读取 `.yml/.yaml/.json`，`yaml.parse` 后调用 import API，替换画布并标为未保存；「导出 DSL」调用 export API（`saveToFile: true`），在底部状态显示导出路径，warnings 显示在顶部 banner。
+- 真实 GUI 验证：导出默认工作流得到 `version: 0.7.0` 的 YAML 文件；导入 `docs/examples/sample.dify.yml` 后运行输出 `Imported: hello from dify`。

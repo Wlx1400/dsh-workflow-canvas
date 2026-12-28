@@ -88,6 +88,27 @@
   border-color: var(--dify-accent);
 }
 
+.dify-app-select {
+  width: min(190px, 20vw);
+  min-width: 110px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--dify-border);
+  background: var(--dify-surface);
+  color: var(--dify-text);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.dify-app-select:focus {
+  border-color: var(--dify-accent);
+}
+
+.dify-app-select:disabled {
+  opacity: 0.6;
+}
+
 .dify-toolbar-spacer {
   flex: 1;
 }
@@ -122,6 +143,14 @@
 .dify-btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.dify-btn.is-danger {
+  color: var(--dify-danger);
+}
+
+.dify-btn.is-danger:hover:not(:disabled) {
+  border-color: var(--dify-danger);
 }
 
 .dify-btn.is-primary {

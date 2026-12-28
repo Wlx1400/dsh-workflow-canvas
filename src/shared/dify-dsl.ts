@@ -1,0 +1,1105 @@
+/**
+ * Dify DSL subset adapter for dsh-dify-studio.
+ *
+ * Converts between a Dify workflow DSL export (versions 0.1.0 - 0.7.0, the
+ * `{version, kind:'app', app, workflow:{graph:{nodes,edges}}}` envelope) and
+ * this plugin's `StudioWorkflow` (v0.2.0, see ./workflow.ts).
+ *
+ * Supported Dify node types (P1 subset):
+ *   start, end, llm, code, http-request, if-else, template-transform,
+ *   variable-assigner (and the legacy alias `assigner`).
+ *
+ * Every other Dify node type (answer, tool, agent, agent-v2, knowledge-*,
+ * iteration, loop, human-input, trigger-*, ...) is skipped: the node is
+ * dropped, edges touching it are removed, and a warning plus a `skippedNodes`
+ * entry explains why. The import result always passes `normalizeWorkflow`;
+ * when the result cannot be a valid workflow (missing graph, no start/end
+ * after skipping, ...) a `DifyDslError` with a stable code is thrown.
+ *
+ * Lossy mappings are collected in `warnings` instead of failing; see
+ * docs/DIFY-DSL.md for the full support matrix and known limitations.
+ */
+
+import {
+  HTTP_METHODS,
+  normalizeWorkflow,
+  StudioValidationError,
+} from './workflow'
+import type {
+  ComparisonOperator,
+  HttpMethod,
+  IfElseCondition,
+  StudioEdge,
+  StudioNode,
+  StudioNodeData,
+  StudioNodeKind,
+  StudioWorkflow,
+  VariableAssignment,
+} from './workflow'
+
+/** Dify DSL version emitted by exportDifyDsl. */
+export const DIFY_DSL_VERSION = '0.7.0'
+
+/** Error thrown by import/export when the input cannot be handled. */
+export class DifyDslError extends Error {
+  readonly code: string
+  constructor(message: string, code = 'DIFY_DSL_INVALID') {
+    super(message)
+    this.name = 'DifyDslError'
+    this.code = code
+  }
+}
+
+export interface DifySkippedNode {
+  id: string
+  type: string
+  reason: string
+}
+
+export interface DifyImportResult {
+  /** Always a normalized (valid) StudioWorkflow v0.2.0. */
+  workflow: StudioWorkflow
+  warnings: string[]
+  skippedNodes?: DifySkippedNode[]
+}
+
+export interface DifyExportResult {
+  dsl: Record<string, unknown>
+  warnings: string[]
+}
+
+/** Dify block type -> Studio node kind. */
+const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
+  start: 'start',
+  end: 'end',
+  llm: 'llm',
+  code: 'code',
+  'http-request': 'http',
+  'if-else': 'if-else',
+  'template-transform': 'template-transform',
+  'variable-assigner': 'variable-assigner',
+  assigner: 'variable-assigner', // legacy alias
+}
+
+/** Studio node kind -> Dify block type emitted by export. */
+const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
+  start: 'start',
+  end: 'end',
+  llm: 'llm',
+  code: 'code',
+  http: 'http-request',
+  'if-else': 'if-else',
+  'template-transform': 'template-transform',
+  'variable-assigner': 'variable-assigner',
+}
+
+/** Dify if-else comparison operator strings -> Studio operators. */
+const DIFY_OPERATOR_TO_STUDIO: Readonly<Record<string, ComparisonOperator>> = {
+  contains: 'contains',
+  'not contains': 'notContains',
+  'start with': 'startsWith',
+  'end with': 'endsWith',
+  is: 'equals',
+  '=': 'equals',
+  'is not': 'notEquals',
+  '≠': 'notEquals',
+  empty: 'isEmpty',
+  'not empty': 'isNotEmpty',
+  'is null': 'isEmpty',
+  'is not null': 'isNotEmpty',
+  '>': 'gt',
+  '<': 'lt',
+  '≥': 'gte',
+  '≤': 'lte',
+}
+
+/** Studio operators -> Dify if-else comparison operator strings. */
+const STUDIO_OPERATOR_TO_DIFY: Readonly<Record<ComparisonOperator, string>> = {
+  equals: '=',
+  notEquals: '≠',
+  contains: 'contains',
+  notContains: 'not contains',
+  startsWith: 'start with',
+  endsWith: 'end with',
+  isEmpty: 'empty',
+  isNotEmpty: 'not empty',
+  gt: '>',
+  lt: '<',
+  gte: '≥',
+  lte: '≤',
+}
+
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+const SAFE_NODE_ID = /^[A-Za-z0-9_-]+$/
+const REF_TOKEN = /\{\{\s*#([^{}#]+?)#\s*\}\}/g
+const REF_ANY = /\{\{\s*([^{}]+?)\s*\}\}/g
+const TEXT_START_TYPES = new Set(['text-input', 'paragraph', 'text'])
+const MIN_TIMEOUT_MS = 1000
+const MAX_TIMEOUT_MS = 120_000
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function asString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  return value
+}
+
+function asFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function clampTimeoutMs(value: number): number {
+  return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, Math.floor(value)))
+}
+
+// ---------------------------------------------------------------------------
+// Variable reference conversion
+// ---------------------------------------------------------------------------
+
+interface ImportRefContext {
+  /** Original Dify node id -> final Studio node id. */
+  idMap: Map<string, string>
+  /** Final ids of start nodes (their variables collapse to `{{input}}`). */
+  startIds: Set<string>
+  warnings: string[]
+}
+
+/**
+ * Map a Dify value selector (e.g. ['llm_1','text'], ['sys','query']) onto a
+ * Studio template reference.
+ */
+function selectorToRef(selector: readonly string[], ctx: ImportRefContext): string {
+  const parts = selector.map((part) => ctx.idMap.get(part) ?? part).filter((part) => part !== '')
+  if (parts.length === 0) return ''
+  if (parts[0] === 'sys') {
+    if (parts[1] === 'query') return '{{input}}'
+    if (parts.length === 2 && VARIABLE_NAME.test(parts[1])) return `{{#vars.${parts[1]}#}}`
+    ctx.warnings.push(`无法映射的 sys 引用，按原样保留：{{#${parts.join('.')}#}}`)
+    return `{{#${parts.join('.')}#}}`
+  }
+  if (ctx.startIds.has(parts[0])) return '{{input}}'
+  return `{{#${parts.join('.')}#}}`
+}
+
+/**
+ * Convert Dify `{{#...#}}` references inside a text field to Studio syntax.
+ * `{{#sys.query#}}` and start-node variable references become `{{input}}`;
+ * other `sys.<name>` references become `{{#vars.<name>#}}` (the export side
+ * writes variable-assigner targets back as `sys.<name>`, so this round-trips).
+ */
+function convertImportText(text: string, ctx: ImportRefContext): string {
+  let out = String(text ?? '')
+  // Ids rewritten during sanitization: fix literal `{{#<rawId>.<field>#}}`
+  // mentions first (a dotted raw id would otherwise be split by the parser).
+  for (const [rawId, id] of ctx.idMap) {
+    if (rawId === id) continue
+    out = out.split(`{{#${rawId}.`).join(`{{#${id}.`)
+    out = out.split(`{{#${rawId}#}}`).join(`{{#${id}#}}`)
+  }
+  return out.replace(REF_TOKEN, (match, innerRaw: string) => {
+    const inner = String(innerRaw).trim()
+    const parts = inner.split('.').map((part) => part.trim()).filter((part) => part !== '')
+    if (parts.length === 0) return match
+    return selectorToRef(parts, ctx)
+  })
+}
+
+/**
+ * Convert Studio template references inside a text field to Dify syntax:
+ * `{{input}}` -> `{{#sys.query#}}`, `{{#vars.<name>#}}` -> `{{#sys.<name>#}}`,
+ * `{{#nodes.<id>.<field>#}}` -> `{{#<id>.<field>#}}`. Anything else is kept.
+ */
+function convertExportText(text: string): string {
+  return String(text ?? '').replace(REF_ANY, (match, raw: string) => {
+    const token = String(raw).trim()
+    if (token === 'input') return '{{#sys.query#}}'
+    if (token.length >= 2 && token.startsWith('#') && token.endsWith('#')) {
+      const inner = token.slice(1, -1).trim()
+      const parts = inner.split('.').map((part) => part.trim()).filter((part) => part !== '')
+      if (parts.length === 0) return match
+      if (parts[0] === 'vars' && parts.length >= 2) return `{{#sys.${parts.slice(1).join('.')}#}}`
+      if (parts[0] === 'nodes' && parts.length >= 3) {
+        return `{{#${parts[1]}.${parts.slice(2).join('.')}#}}`
+      }
+      return match // already Dify style ({{#<id>.<field>#}}) or unknown
+    }
+    return match
+  })
+}
+
+/** If the whole text is exactly one reference, return its Dify selector. */
+function refToSelector(text: string): string[] | null {
+  const trimmed = String(text ?? '').trim()
+  const match = trimmed.match(/^\{\{\s*([^{}]+?)\s*\}\}$/)
+  if (!match) return null
+  const token = match[1].trim()
+  if (token === 'input') return ['sys', 'query']
+  if (token.length >= 2 && token.startsWith('#') && token.endsWith('#')) {
+    const parts = token.slice(1, -1).trim().split('.').map((part) => part.trim()).filter((part) => part !== '')
+    if (parts.length === 0) return null
+    if (parts[0] === 'vars') return parts.length >= 2 ? ['sys', ...parts.slice(1)] : null
+    if (parts[0] === 'nodes') return parts.length >= 3 ? [parts[1], ...parts.slice(2)] : null
+    return parts
+  }
+  return null
+}
+
+function hasReference(text: string): boolean {
+  REF_ANY.lastIndex = 0
+  return REF_ANY.test(String(text ?? ''))
+}
+
+// ---------------------------------------------------------------------------
+// Import
+// ---------------------------------------------------------------------------
+
+interface ParsedNode {
+  rawId: string
+  id: string
+  kind: StudioNodeKind
+  data: Record<string, unknown>
+  position: { x: number; y: number }
+}
+
+function sanitizeNodeId(raw: string, used: Set<string>): string {
+  let id = raw.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 160)
+  if (id === '') id = 'node'
+  if (!SAFE_NODE_ID.test(id)) id = 'node'
+  let candidate = id
+  let suffix = 2
+  while (used.has(candidate)) {
+    candidate = `${id}_${suffix}`
+    suffix += 1
+    if (suffix > 10_000) {
+      candidate = `node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+      break
+    }
+  }
+  used.add(candidate)
+  return candidate
+}
+
+function parseHeaderPairs(value: unknown, warnings: string[]): VariableAssignment[] {
+  const out: VariableAssignment[] = []
+  if (typeof value === 'string') {
+    for (const line of value.split(/\r?\n/)) {
+      const trimmed = line.trim()
+      if (trimmed === '') continue
+      const idx = trimmed.indexOf(':')
+      if (idx <= 0) {
+        warnings.push(`HTTP Header 行无法解析，已跳过：${trimmed.slice(0, 80)}`)
+        continue
+      }
+      const name = trimmed.slice(0, idx).trim()
+      const headerValue = trimmed.slice(idx + 1).trim()
+      if (!HEADER_NAME.test(name)) {
+        warnings.push(`HTTP Header 名不合法，已跳过：${name.slice(0, 80)}`)
+        continue
+      }
+      out.push({ name, value: headerValue })
+    }
+    return out
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (!isRecord(item)) continue
+      const name = asString(item.key) ?? asString(item.name) ?? ''
+      const headerValue = asString(item.value) ?? ''
+      if (name.trim() === '') continue
+      if (!HEADER_NAME.test(name.trim())) {
+        warnings.push(`HTTP Header 名不合法，已跳过：${name.slice(0, 80)}`)
+        continue
+      }
+      out.push({ name: name.trim(), value: headerValue })
+    }
+  }
+  return out
+}
+
+function parseParamPairs(value: unknown, warnings: string[]): Array<[string, string]> {
+  const out: Array<[string, string]> = []
+  if (typeof value !== 'string') return out
+  for (const line of value.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (trimmed === '') continue
+    const idx = trimmed.indexOf(':')
+    if (idx <= 0) {
+      warnings.push(`HTTP 查询参数行无法解析，已跳过：${trimmed.slice(0, 80)}`)
+      continue
+    }
+    const key = trimmed.slice(0, idx).trim()
+    const paramValue = trimmed.slice(idx + 1).trim()
+    if (key === '') continue
+    out.push([key, paramValue])
+  }
+  return out
+}
+
+function appendQueryParams(url: string, params: Array<[string, string]>, warnings: string[]): string {
+  if (params.length === 0) return url
+  try {
+    const parsed = new URL(url)
+    for (const [key, value] of params) parsed.searchParams.append(key, value)
+    return parsed.toString()
+  } catch {
+    warnings.push('HTTP URL 无法解析，查询参数未并入 URL')
+    return url
+  }
+}
+
+function convertHttpTimeout(value: unknown, warnings: string[]): number | undefined {
+  const candidates: number[] = []
+  const collect = (record: Record<string, unknown>): void => {
+    for (const key of ['connect', 'read', 'write', 'max_connect_timeout', 'max_read_timeout', 'max_write_timeout']) {
+      const num = asFiniteNumber(record[key])
+      if (num !== undefined) candidates.push(num)
+    }
+  }
+  if (isRecord(value)) collect(value)
+  const direct = asFiniteNumber(value)
+  if (direct !== undefined) candidates.push(direct)
+  if (candidates.length === 0) return undefined
+  let max = Math.max(...candidates)
+  // Dify's UI stores timeouts in seconds; values <= 120 are treated as seconds.
+  if (max <= 120) max *= 1000
+  const clamped = clampTimeoutMs(max)
+  if (clamped !== max) warnings.push(`HTTP 超时 ${max}ms 超出范围，已限制为 ${clamped}ms`)
+  return clamped
+}
+
+function convertHttpBody(value: unknown, warnings: string[]): string {
+  if (typeof value === 'string') return value
+  if (!isRecord(value)) return ''
+  const type = asString(value.type) ?? 'none'
+  const data = value.data
+  if (type === 'none') return ''
+  if (type === 'json' || type === 'raw-text') {
+    if (typeof data === 'string') return data
+    if (data === undefined || data === null) return ''
+    warnings.push(`HTTP body（${type}）的 data 不是字符串，已置空`)
+    return ''
+  }
+  if (type === 'form-data' || type === 'x-www-form-urlencoded') {
+    if (typeof data === 'string') return data
+    if (Array.isArray(data)) {
+      const pairs: string[] = []
+      for (const item of data) {
+        if (!isRecord(item)) continue
+        const key = asString(item.key)
+        if (!key) continue
+        const itemValue = asString(item.value) ?? ''
+        pairs.push(type === 'x-www-form-urlencoded'
+          ? `${encodeURIComponent(key)}=${encodeURIComponent(itemValue)}`
+          : `${key}=${itemValue}`)
+      }
+      if (pairs.length > 0) {
+        warnings.push(`HTTP body 类型 ${type} 已序列化为字符串（文件字段不支持）`)
+        return pairs.join('&')
+      }
+    }
+    return ''
+  }
+  warnings.push(`HTTP body 类型 ${type} 不支持，已置空`)
+  return ''
+}
+
+function convertAuthorization(value: unknown, headers: VariableAssignment[], ctx: ImportRefContext, warnings: string[]): void {
+  if (!isRecord(value)) return
+  const type = asString(value.type) ?? 'no-auth'
+  if (type === 'no-auth' || type === 'none') return
+  if (type !== 'api-key') {
+    warnings.push(`HTTP authorization 类型 ${type} 不支持，已忽略`)
+    return
+  }
+  const config = isRecord(value.config) ? value.config : undefined
+  const apiKey = config ? asString(config.api_key) ?? '' : ''
+  if (apiKey === '') {
+    warnings.push('HTTP authorization 缺少 api_key，已忽略')
+    return
+  }
+  const configType = config ? asString(config.type) ?? 'custom' : 'custom'
+  const headerName = config && asString(config.header) ? asString(config.header) as string : 'Authorization'
+  if (!HEADER_NAME.test(headerName)) {
+    warnings.push(`HTTP authorization Header 名不合法，已忽略：${headerName}`)
+    return
+  }
+  const headerValue = configType === 'bearer' ? `Bearer ${apiKey}`
+    : configType === 'basic' ? `Basic ${apiKey}`
+    : apiKey
+  headers.push({ name: headerName, value: convertImportText(headerValue, ctx) })
+}
+
+function convertLlmPromptTemplate(value: unknown, warnings: string[]): { system: string[]; user: string[] } {
+  const system: string[] = []
+  const user: string[] = []
+  const items = Array.isArray(value) ? value : isRecord(value) ? [value] : []
+  for (const item of items) {
+    if (!isRecord(item)) continue
+    const role = asString(item.role) ?? 'user'
+    const text = asString(item.text) ?? ''
+    if (role === 'system') system.push(text)
+    else if (role === 'user') user.push(text)
+    else warnings.push(`LLM prompt 中 role="${role}" 的消息不支持，已丢弃`)
+  }
+  return { system, user }
+}
+
+function convertDifyCondition(
+  raw: unknown,
+  ctx: ImportRefContext,
+): IfElseCondition | undefined {
+  if (!isRecord(raw)) return undefined
+  const selector = Array.isArray(raw.variable_selector) ? raw.variable_selector.filter((part): part is string => typeof part === 'string') : []
+  let left = ''
+  if (selector.length > 0) {
+    left = selectorToRef(selector, ctx)
+  } else {
+    ctx.warnings.push('if-else 条件缺少 variable_selector，left 置空')
+  }
+  const operatorRaw = asString(raw.comparison_operator)
+  let operator: ComparisonOperator = 'equals'
+  if (operatorRaw !== undefined) {
+    const mapped = DIFY_OPERATOR_TO_STUDIO[operatorRaw]
+    if (mapped !== undefined) operator = mapped
+    else ctx.warnings.push(`if-else 比较运算符 "${operatorRaw}" 不支持，按 equals 处理`)
+  }
+  const value = raw.value
+  let right = ''
+  if (typeof value === 'string') right = value
+  else if (typeof value === 'boolean' || typeof value === 'number') right = String(value)
+  else if (Array.isArray(value)) right = value.map((part) => (typeof part === 'string' ? part : JSON.stringify(part))).join(', ')
+  return { left, operator, right: convertImportText(right, ctx) }
+}
+
+function convertAssignerItems(items: unknown, ctx: ImportRefContext): VariableAssignment[] {
+  const assignments: VariableAssignment[] = []
+  const names = new Set<string>()
+  if (!Array.isArray(items)) return assignments
+  for (const item of items) {
+    if (!isRecord(item)) continue
+    const selector = Array.isArray(item.variable_selector)
+      ? item.variable_selector.filter((part): part is string => typeof part === 'string')
+      : []
+    if (selector[0] !== 'sys' || selector.length !== 2) {
+      ctx.warnings.push(`variable-assigner 目标 ${JSON.stringify(selector)} 不是 sys.* 工作流变量，已跳过`)
+      continue
+    }
+    const name = selector[1]
+    if (!VARIABLE_NAME.test(name)) {
+      ctx.warnings.push(`variable-assigner 变量名不合法，已跳过：${name}`)
+      continue
+    }
+    if (names.has(name)) {
+      ctx.warnings.push(`variable-assigner 变量名重复，已跳过：${name}`)
+      continue
+    }
+    names.add(name)
+    const inputType = asString(item.input_type) ?? 'constant'
+    let value = ''
+    if (inputType === 'variable') {
+      const valueSelector = Array.isArray(item.value_selector)
+        ? item.value_selector.filter((part): part is string => typeof part === 'string')
+        : []
+      if (valueSelector.length > 0) value = selectorToRef(valueSelector, ctx)
+      else {
+        value = asString(item.value) ?? ''
+        ctx.warnings.push(`variable-assigner "${name}" 声明为 variable 但缺少 value_selector，按常量处理`)
+      }
+    } else {
+      const rawValue = item.value
+      value = typeof rawValue === 'string' ? rawValue
+        : rawValue === undefined || rawValue === null ? ''
+        : String(rawValue)
+      value = convertImportText(value, ctx)
+    }
+    assignments.push({ name, value })
+  }
+  return assignments
+}
+
+/**
+ * Import a Dify DSL export into a StudioWorkflow.
+ *
+ * @throws DifyDslError with a stable code when the input has no graph, or the
+ *   converted result would not be a valid workflow (e.g. no start/end node
+ *   after skipping unsupported node types).
+ */
+export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportResult {
+  if (!isRecord(dsl)) {
+    throw new DifyDslError('Dify DSL 必须是一个 JSON 对象', 'DIFY_DSL_INVALID')
+  }
+  const workflowRoot = isRecord(dsl.workflow) ? dsl.workflow : undefined
+  const graph = workflowRoot && isRecord(workflowRoot.graph) ? workflowRoot.graph : isRecord(dsl.graph) ? dsl.graph : undefined
+  if (!graph) {
+    throw new DifyDslError('Dify DSL 缺少 workflow.graph', 'DIFY_DSL_NO_GRAPH')
+  }
+  const rawNodes = graph.nodes
+  const rawEdges = graph.edges
+  if (!Array.isArray(rawNodes) || !Array.isArray(rawEdges)) {
+    throw new DifyDslError('workflow.graph.nodes 和 edges 必须是数组', 'DIFY_DSL_NO_GRAPH')
+  }
+
+  const warnings: string[] = []
+  const skippedNodes: DifySkippedNode[] = []
+  const idMap = new Map<string, string>()
+  const usedIds = new Set<string>()
+  const startIds = new Set<string>()
+  const ctx: ImportRefContext = { idMap, startIds, warnings }
+
+  // Pass 1: classify nodes, assign stable ids, remember start node ids.
+  const parsed: ParsedNode[] = []
+  for (const rawNode of rawNodes) {
+    if (!isRecord(rawNode)) {
+      warnings.push('跳过非法节点（不是对象）')
+      continue
+    }
+    const rawId = asString(rawNode.id) ?? ''
+    const data = isRecord(rawNode.data) ? rawNode.data : {}
+    const difyType = asString(data.type) ?? asString(rawNode.type) ?? ''
+    const kind = DIFY_TYPE_TO_KIND[difyType]
+    if (!kind) {
+      skippedNodes.push({ id: rawId || '(无 id)', type: difyType || '(未知)', reason: '不支持的 Dify 节点类型' })
+      warnings.push(`节点「${rawId || difyType || '(未知)'}」类型 ${difyType || '(未知)'} 不支持，已跳过（相关连线已删除）`)
+      continue
+    }
+    const id = sanitizeNodeId(rawId, usedIds)
+    if (id !== rawId) {
+      idMap.set(rawId, id)
+      warnings.push(`节点 id「${rawId}」含非法字符或为空，已重写为「${id}」（引用已同步改写）`)
+    }
+    if (kind === 'start') startIds.add(id)
+    const position = isRecord(rawNode.position)
+      ? { x: asFiniteNumber(rawNode.position.x) ?? 0, y: asFiniteNumber(rawNode.position.y) ?? 0 }
+      : { x: 0, y: 0 }
+    parsed.push({ rawId, id, kind, data, position })
+  }
+
+  if (parsed.length === 0) {
+    throw new DifyDslError('Dify DSL 中没有本插件支持的节点', 'DIFY_DSL_NO_SUPPORTED_NODES')
+  }
+
+  // Pass 2: convert each node's data (references need the full id/start map).
+  const ifElseFirstCase = new Map<string, string>()
+  const studioNodes: StudioNode[] = []
+  for (const entry of parsed) {
+    const title = asString(entry.data.title) ?? ''
+    const nodeData: StudioNodeData = { kind: entry.kind, title }
+    switch (entry.kind) {
+      case 'start': {
+        const variables = Array.isArray(entry.data.variables) ? entry.data.variables : []
+        let input = ''
+        let chosenText = false
+        for (const variable of variables) {
+          if (!isRecord(variable)) continue
+          const type = asString(variable.type) ?? ''
+          if (!TEXT_START_TYPES.has(type)) continue
+          const defaultValue = variable.default
+          input = typeof defaultValue === 'string' ? defaultValue
+            : defaultValue === undefined || defaultValue === null ? ''
+            : String(defaultValue)
+          chosenText = true
+          break
+        }
+        if (!chosenText && variables.length > 0) {
+          const first = variables.find(isRecord)
+          if (first) {
+            const defaultValue = first.default
+            input = typeof defaultValue === 'string' ? defaultValue
+              : defaultValue === undefined || defaultValue === null ? ''
+              : String(defaultValue)
+          }
+          warnings.push(`开始节点没有文本输入变量，已用第一个变量的默认值作为 input`)
+        }
+        if (variables.length > 1) {
+          warnings.push(`开始节点有 ${variables.length} 个输入变量，仅保留第一个文本变量的默认值作为 input（其余及类型信息已丢弃）`)
+        }
+        if (variables.length === 0) {
+          warnings.push('开始节点没有输入变量，input 为空字符串')
+        }
+        nodeData.input = input
+        break
+      }
+      case 'llm': {
+        const { system, user } = convertLlmPromptTemplate(entry.data.prompt_template, warnings)
+        if (system.length > 0) nodeData.systemPrompt = convertImportText(system.join('\n\n'), ctx)
+        nodeData.prompt = convertImportText(user.join('\n\n'), ctx)
+        const model = isRecord(entry.data.model) ? entry.data.model : undefined
+        if (model) {
+          const provider = asString(model.provider)
+          const modelName = asString(model.name) ?? asString(model.model)
+          if (provider || modelName) {
+            warnings.push(`LLM 节点模型配置（${provider ?? '?'}/${modelName ?? '?'}）未导入：DSH 使用默认模型路由`)
+          }
+          const completionParams = isRecord(model.completion_params) ? model.completion_params : undefined
+          const temperature = completionParams ? asFiniteNumber(completionParams.temperature) : undefined
+          if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
+        }
+        if (isRecord(entry.data.context) && entry.data.context.enabled === true) {
+          warnings.push('LLM 节点的 context（知识库上下文）不支持，已忽略')
+        }
+        if (isRecord(entry.data.vision) && entry.data.vision.enabled === true) {
+          warnings.push('LLM 节点的 vision（视觉）不支持，已忽略')
+        }
+        if (entry.data.memory !== undefined) {
+          warnings.push('LLM 节点的 memory（对话历史）不支持，已忽略')
+        }
+        break
+      }
+      case 'code': {
+        const languageRaw = asString(entry.data.code_language) ?? 'python3'
+        if (languageRaw !== 'python3' && languageRaw !== 'javascript') {
+          warnings.push(`代码节点语言 "${languageRaw}" 不支持，按 python 处理`)
+        }
+        nodeData.language = languageRaw === 'javascript' ? 'javascript' : 'python'
+        nodeData.code = asString(entry.data.code) ?? ''
+        const variables = Array.isArray(entry.data.variables) ? entry.data.variables : []
+        if (variables.length > 0) {
+          warnings.push(`代码节点的 ${variables.length} 个 Dify 输入变量已丢弃：DSH 代码契约为 main(inputs)，inputs 固定为 {input, vars, nodes}`)
+        }
+        break
+      }
+      case 'http': {
+        const methodRaw = (asString(entry.data.method) ?? 'GET').toUpperCase()
+        if ((HTTP_METHODS as readonly string[]).includes(methodRaw)) {
+          nodeData.method = methodRaw as HttpMethod
+        } else {
+          warnings.push(`HTTP 方法 "${methodRaw}" 不支持，按 GET 处理`)
+          nodeData.method = 'GET'
+        }
+        nodeData.url = convertImportText(asString(entry.data.url) ?? '', ctx)
+        const headers = parseHeaderPairs(entry.data.headers, warnings)
+          .map((header) => ({ name: header.name, value: convertImportText(header.value, ctx) }))
+        convertAuthorization(entry.data.authorization, headers, ctx, warnings)
+        nodeData.headers = headers
+        const params = parseParamPairs(entry.data.params, warnings)
+        if (params.length > 0) {
+          nodeData.url = appendQueryParams(nodeData.url, params, warnings)
+        }
+        nodeData.body = convertImportText(convertHttpBody(entry.data.body, warnings), ctx)
+        const timeoutMs = convertHttpTimeout(entry.data.timeout, warnings)
+        if (timeoutMs !== undefined) nodeData.timeoutMs = timeoutMs
+        warnings.push('HTTP 节点提示：DSH 不跟随重定向且禁止访问私网/内网地址，与 Dify 行为可能不同')
+        break
+      }
+      case 'if-else': {
+        const cases = Array.isArray(entry.data.cases) ? entry.data.cases : []
+        let logic: 'and' | 'or' = 'and'
+        let conditions: IfElseCondition[] = []
+        if (cases.length > 0) {
+          const firstCase = cases[0]
+          if (isRecord(firstCase)) {
+            logic = firstCase.logical_operator === 'or' ? 'or' : 'and'
+            conditions = (Array.isArray(firstCase.conditions) ? firstCase.conditions : [])
+              .map((condition) => convertDifyCondition(condition, ctx))
+              .filter((condition): condition is IfElseCondition => condition !== undefined)
+            const caseId = asString(firstCase.case_id)
+            if (caseId) ifElseFirstCase.set(entry.id, caseId)
+          }
+          if (cases.length > 1) {
+            warnings.push(`条件分支有 ${cases.length} 个 case，仅第一个 case 映射为 true 分支，其余 case 的出线按 false 处理（可能产生多条 false 出线）`)
+          }
+        } else {
+          // Legacy shape: data.conditions + data.logical_operator.
+          logic = entry.data.logical_operator === 'or' ? 'or' : 'and'
+          conditions = (Array.isArray(entry.data.conditions) ? entry.data.conditions : [])
+            .map((condition) => convertDifyCondition(condition, ctx))
+            .filter((condition): condition is IfElseCondition => condition !== undefined)
+        }
+        nodeData.logic = logic
+        nodeData.conditions = conditions
+        if (conditions.length === 0) {
+          warnings.push('条件分支没有有效条件；运行时会要求至少一个条件')
+        }
+        break
+      }
+      case 'template-transform': {
+        nodeData.template = convertImportText(asString(entry.data.template) ?? '', ctx)
+        const variables = Array.isArray(entry.data.variables) ? entry.data.variables : []
+        if (variables.length > 0) {
+          warnings.push(`模板节点的 ${variables.length} 个变量声明已丢弃（模板中的 {{#...#}} 引用已保留）`)
+        }
+        break
+      }
+      case 'variable-assigner': {
+        const items = entry.data.items
+        if (Array.isArray(items)) {
+          nodeData.assignments = convertAssignerItems(items, ctx)
+        } else if (isRecord(entry.data.advanced_settings)) {
+          warnings.push('variable-assigner 使用新的 advanced_settings 格式，仅支持旧的 items 格式，赋值列表为空')
+        }
+        break
+      }
+      case 'end': {
+        const outputs = Array.isArray(entry.data.outputs) ? entry.data.outputs : []
+        if (outputs.length > 0) {
+          warnings.push(`结束节点的 ${outputs.length} 个输出变量声明已丢弃：DSH 结束节点直接透传上游文本`)
+        }
+        break
+      }
+    }
+    studioNodes.push({ id: entry.id, type: entry.kind, position: entry.position, data: nodeData })
+  }
+
+  // Edges: drop edges touching skipped/unknown nodes, map handles.
+  const keptIds = new Set(studioNodes.map((node) => node.id))
+  const kindById = new Map(studioNodes.map((node) => [node.id, node.type]))
+  const studioEdges: StudioEdge[] = []
+  const usedEdgeIds = new Set<string>()
+  let edgeIndex = 0
+  for (const rawEdge of rawEdges) {
+    edgeIndex += 1
+    if (!isRecord(rawEdge)) continue
+    const rawSource = asString(rawEdge.source) ?? ''
+    const rawTarget = asString(rawEdge.target) ?? ''
+    const source = idMap.get(rawSource) ?? rawSource
+    const target = idMap.get(rawTarget) ?? rawTarget
+    if (!keptIds.has(source) || !keptIds.has(target)) {
+      warnings.push(`连线 ${rawSource} → ${rawTarget} 的端点被跳过或不存在，已删除`)
+      continue
+    }
+    if (source === target) {
+      warnings.push(`连线 ${source} → ${target} 是自环，已删除`)
+      continue
+    }
+    let sourceHandle = 'out'
+    if (kindById.get(source) === 'if-else') {
+      const handle = asString(rawEdge.sourceHandle) ?? ''
+      const firstCaseId = ifElseFirstCase.get(source)
+      if (handle === 'true') sourceHandle = 'true'
+      else if (handle === 'false') sourceHandle = 'false'
+      else if (firstCaseId !== undefined && handle === firstCaseId) sourceHandle = 'true'
+      else {
+        sourceHandle = 'false'
+        if (handle !== '' && handle !== 'false') {
+          warnings.push(`条件分支出线句柄 "${handle}" 不是第一个 case，已按 false 分支处理`)
+        }
+      }
+    }
+    let edgeId = asString(rawEdge.id) ?? ''
+    if (edgeId === '' || usedEdgeIds.has(edgeId)) {
+      edgeId = `edge-${source}-${sourceHandle}-${target}-${edgeIndex}`
+      let suffix = 2
+      while (usedEdgeIds.has(edgeId)) {
+        edgeId = `edge-${source}-${sourceHandle}-${target}-${edgeIndex}-${suffix}`
+        suffix += 1
+      }
+    }
+    usedEdgeIds.add(edgeId)
+    studioEdges.push({ id: edgeId, source, target, sourceHandle, targetHandle: 'in' })
+  }
+
+  // Structural warnings for the deterministic-path engine.
+  const incoming = new Map<string, number>()
+  const outgoing = new Map<string, number>()
+  const trueOut = new Map<string, number>()
+  const falseOut = new Map<string, number>()
+  for (const edge of studioEdges) {
+    incoming.set(edge.target, (incoming.get(edge.target) ?? 0) + 1)
+    outgoing.set(edge.source, (outgoing.get(edge.source) ?? 0) + 1)
+    if (kindById.get(edge.source) === 'if-else') {
+      if (edge.sourceHandle === 'true') trueOut.set(edge.source, (trueOut.get(edge.source) ?? 0) + 1)
+      if (edge.sourceHandle === 'false') falseOut.set(edge.source, (falseOut.get(edge.source) ?? 0) + 1)
+    }
+  }
+  for (const node of studioNodes) {
+    if (node.type === 'start') continue
+    if ((incoming.get(node.id) ?? 0) === 0) {
+      warnings.push(`节点「${node.data.title || node.id}」没有入线（可能因跳过节点导致），运行时会失败`)
+    }
+    if (node.type === 'end') continue
+    if ((outgoing.get(node.id) ?? 0) === 0) {
+      warnings.push(`节点「${node.data.title || node.id}」没有出线（可能因跳过节点导致），运行时会失败`)
+    }
+    if (node.type === 'if-else') {
+      if ((trueOut.get(node.id) ?? 0) !== 1 || (falseOut.get(node.id) ?? 0) !== 1) {
+        warnings.push(`条件分支「${node.data.title || node.id}」需要恰好一条 true 和一条 false 出线`)
+      }
+    }
+  }
+
+  const appName = asString(isRecord(dsl.app) ? dsl.app.name : undefined) ?? fallbackName ?? '新工作流'
+  const candidate = {
+    version: '0.2.0',
+    kind: 'app',
+    app: { mode: 'workflow', name: appName },
+    workflow: { graph: { nodes: studioNodes, edges: studioEdges } },
+  }
+
+  let workflow: StudioWorkflow
+  try {
+    workflow = normalizeWorkflow(candidate, appName)
+  } catch (error) {
+    const message = error instanceof StudioValidationError ? error.message : error instanceof Error ? error.message : String(error)
+    throw new DifyDslError(`Dify DSL 导入失败：${message}`, 'DIFY_DSL_INVALID')
+  }
+
+  const starts = workflow.workflow.graph.nodes.filter((node) => node.type === 'start')
+  const ends = workflow.workflow.graph.nodes.filter((node) => node.type === 'end')
+  if (starts.length === 0) {
+    throw new DifyDslError('导入后没有「开始」节点：Dify DSL 缺少 start 节点或它被跳过', 'DIFY_DSL_NO_START')
+  }
+  if (ends.length === 0) {
+    throw new DifyDslError('导入后没有「结束」节点：Dify DSL 缺少 end 节点或它被跳过', 'DIFY_DSL_NO_END')
+  }
+  if (starts.length > 1) warnings.push(`导入后有 ${starts.length} 个开始节点；运行时要求恰好一个`)
+  if (ends.length > 1) warnings.push(`导入后有 ${ends.length} 个结束节点；运行时要求恰好一个`)
+
+  return {
+    workflow,
+    warnings,
+    ...(skippedNodes.length > 0 ? { skippedNodes } : {}),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Export
+// ---------------------------------------------------------------------------
+
+interface DifyNodeDraft {
+  id: string
+  type: 'custom'
+  position: { x: number; y: number }
+  data: Record<string, unknown>
+}
+
+/**
+ * Export a StudioWorkflow as a Dify DSL subset (version 0.7.0 envelope).
+ *
+ * Unsupported Dify features (memory, vision, params, authorization, ...) are
+ * not emitted; lossy choices are reported in `warnings`.
+ *
+ * @throws DifyDslError when the workflow cannot be normalized.
+ */
+export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
+  const warnings: string[] = []
+  let normalized: StudioWorkflow
+  try {
+    normalized = normalizeWorkflow(workflow, workflow?.app?.name ?? '新工作流')
+  } catch (error) {
+    const message = error instanceof StudioValidationError ? error.message : error instanceof Error ? error.message : String(error)
+    throw new DifyDslError(`导出失败：${message}`, 'DIFY_DSL_INVALID')
+  }
+
+  const nodes: DifyNodeDraft[] = []
+  for (const node of normalized.workflow.graph.nodes) {
+    const data = node.data
+    const base = {
+      type: KIND_TO_DIFY_TYPE[node.type],
+      title: data.title,
+      desc: '',
+    }
+    switch (node.type) {
+      case 'start': {
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            variables: [
+              {
+                variable: 'input',
+                label: 'input',
+                type: 'text-input',
+                required: false,
+                default: data.input ?? '',
+              },
+            ],
+          },
+        })
+        break
+      }
+      case 'end': {
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: { ...base, outputs: [] },
+        })
+        break
+      }
+      case 'llm': {
+        const promptItems: Array<Record<string, unknown>> = []
+        if (typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== '') {
+          promptItems.push({ role: 'system', text: convertExportText(data.systemPrompt) })
+        }
+        const userText = typeof data.prompt === 'string' && data.prompt.trim() !== ''
+          ? convertExportText(data.prompt)
+          : '{{#sys.query#}}'
+        promptItems.push({ role: 'user', text: userText })
+        const completionParams: Record<string, unknown> = {}
+        if (typeof data.temperature === 'number') completionParams.temperature = data.temperature
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            prompt_template: promptItems,
+            model: {
+              provider: data.provider ?? 'dsh-default',
+              name: data.model ?? 'dsh-default',
+              mode: 'chat',
+              completion_params: completionParams,
+            },
+            context: { enabled: false, variable_selector: [] },
+            vision: { enabled: false },
+          },
+        })
+        warnings.push(`LLM 节点「${data.title || node.id}」的模型为占位（dsh-default/dsh-default）：DSH 使用默认模型路由，导出的 provider/model 不代表真实模型`)
+        break
+      }
+      case 'code': {
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            code_language: data.language === 'javascript' ? 'javascript' : 'python3',
+            code: data.code ?? '',
+            variables: [],
+            outputs: {},
+          },
+        })
+        break
+      }
+      case 'http': {
+        const headers = (Array.isArray(data.headers) ? data.headers : []).map((header) => ({
+          key: header.name,
+          value: convertExportText(header.value ?? ''),
+        }))
+        const bodyText = typeof data.body === 'string' ? data.body : ''
+        let body: Record<string, unknown>
+        if (bodyText.trim() === '') {
+          body = { type: 'none', data: '' }
+        } else {
+          const trimmed = bodyText.trim()
+          const type = trimmed.startsWith('{') || trimmed.startsWith('[') ? 'json' : 'raw-text'
+          body = { type, data: convertExportText(bodyText) }
+        }
+        const timeoutMs = typeof data.timeoutMs === 'number' ? data.timeoutMs : undefined
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            method: (data.method ?? 'GET').toLowerCase(),
+            url: convertExportText(data.url ?? ''),
+            headers,
+            params: '',
+            body,
+            authorization: { type: 'no-auth' },
+            timeout: timeoutMs !== undefined ? { connect: timeoutMs, read: timeoutMs } : {},
+          },
+        })
+        break
+      }
+      case 'if-else': {
+        const conditions = (Array.isArray(data.conditions) ? data.conditions : []).map((condition, index) => {
+          const selector = refToSelector(condition.left ?? '')
+          const item: Record<string, unknown> = {
+            id: `cond-${index + 1}`,
+            varType: 'string',
+            comparison_operator: STUDIO_OPERATOR_TO_DIFY[condition.operator] ?? '=',
+          }
+          if (selector) item.variable_selector = selector
+          else warnings.push(`条件分支「${data.title || node.id}」第 ${index + 1} 个条件的 left 不是变量引用，导出后缺少 variable_selector`)
+          const rightText = convertExportText(condition.right ?? '')
+          if (hasReference(condition.right ?? '')) {
+            warnings.push(`条件分支「${data.title || node.id}」第 ${index + 1} 个条件的 right 含变量引用；Dify 右值只能是常量，已按字面文本导出`)
+          }
+          item.value = rightText
+          return item
+        })
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            cases: [
+              {
+                case_id: 'true',
+                logical_operator: data.logic === 'or' ? 'or' : 'and',
+                conditions,
+              },
+            ],
+          },
+        })
+        break
+      }
+      case 'template-transform': {
+        const template = typeof data.template === 'string' && data.template.trim() !== ''
+          ? convertExportText(data.template)
+          : '{{#sys.query#}}'
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: { ...base, template, variables: [] },
+        })
+        break
+      }
+      case 'variable-assigner': {
+        const items = (Array.isArray(data.assignments) ? data.assignments : []).map((assignment) => {
+          const value = assignment.value ?? ''
+          // refToSelector only matches when the whole value is exactly one reference.
+          const selector = refToSelector(value)
+          if (selector) {
+            return {
+              variable_selector: ['sys', assignment.name],
+              input_type: 'variable',
+              value: selector.join('.'),
+              value_selector: selector,
+              value_type: 'string',
+            }
+          }
+          if (hasReference(value)) {
+            warnings.push(`变量赋值「${assignment.name}」的值混有常量与引用；Dify 只能导出单一来源，已按常量文本导出`)
+          }
+          return {
+            variable_selector: ['sys', assignment.name],
+            input_type: 'constant',
+            value,
+            value_type: 'string',
+          }
+        })
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: { ...base, items },
+        })
+        warnings.push(`变量赋值节点「${data.title || node.id}」导出为 sys.* 工作流变量（Dify 旧版 items 格式）`)
+        break
+      }
+    }
+  }
+
+  const edges = normalized.workflow.graph.edges.map((edge) => ({
+    id: edge.id,
+    source: edge.source,
+    target: edge.target,
+    sourceHandle: edge.sourceHandle ?? 'out',
+    targetHandle: edge.targetHandle ?? 'in',
+  }))
+
+  const dsl: Record<string, unknown> = {
+    version: DIFY_DSL_VERSION,
+    kind: 'app',
+    app: {
+      name: normalized.app.name,
+      mode: 'workflow',
+    },
+    workflow: {
+      graph: { nodes, edges },
+    },
+  }
+  warnings.push('导出为 Dify DSL 0.7.0 子集：不支持 answer/tool/agent/知识库/迭代/循环等节点，多 case 条件分支只导出第一个 case')
+  return { dsl, warnings }
+}

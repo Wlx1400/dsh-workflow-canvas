@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { parse as parseYaml } from 'yaml'
 import {
   Background,
   Controls,
@@ -49,6 +50,16 @@ const zh = {
   'toolbar.dirty': '未保存',
   'toolbar.saved': '已保存',
   'toolbar.default': '默认模板',
+  'toolbar.apps': '工作流',
+  'toolbar.new': '新建',
+  'toolbar.delete': '删除',
+  'toolbar.deleteConfirm': '确定删除当前工作流？此操作不可撤销。',
+  'toolbar.switchConfirm': '有未保存的修改，确定切换工作流？',
+  'toolbar.import': '导入 DSL',
+  'toolbar.export': '导出 DSL',
+  'toolbar.importConfirm': '导入 Dify DSL 会替换当前画布内容，确定继续？未保存的修改将丢失。',
+  'toolbar.imported': '已导入 Dify DSL（尚未保存）',
+  'toolbar.exported': '已导出 Dify DSL',
   'toolbar.loading': '加载中…',
   'palette.title': '节点',
   'palette.start': '开始',
@@ -157,6 +168,16 @@ const en: Record<keyof typeof zh, string> = {
   'toolbar.dirty': 'Unsaved',
   'toolbar.saved': 'Saved',
   'toolbar.default': 'Default template',
+  'toolbar.apps': 'Workflows',
+  'toolbar.new': 'New',
+  'toolbar.delete': 'Delete',
+  'toolbar.deleteConfirm': 'Delete the current workflow? This cannot be undone.',
+  'toolbar.switchConfirm': 'There are unsaved changes. Switch workflows anyway?',
+  'toolbar.import': 'Import DSL',
+  'toolbar.export': 'Export DSL',
+  'toolbar.importConfirm': 'Importing a Dify DSL replaces the current canvas. Unsaved changes will be lost. Continue?',
+  'toolbar.imported': 'Dify DSL imported (not saved yet)',
+  'toolbar.exported': 'Dify DSL exported',
   'toolbar.loading': 'Loading…',
   'palette.title': 'Nodes',
   'palette.start': 'Start',
@@ -266,12 +287,28 @@ interface ModelOption {
 }
 
 interface BootstrapPayload {
+  appId?: string
   workflow: StudioWorkflow
   savedAt: string | null
   isDefault: boolean
   warning?: string
   model: ModelSelection | null
   models?: ModelOption[]
+  apps?: AppSummary[]
+  activeId?: string
+}
+
+interface AppSummary {
+  id: string
+  name: string
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+interface SavePayload {
+  id: string
+  savedAt: string
+  apps: AppSummary[]
 }
 
 class StudioApiError extends Error {
@@ -519,6 +556,8 @@ function StudioPage({ locale }: StudioPageProps) {
   }, [locale, tick])
 
   const [name, setName] = useState('')
+  const [apps, setApps] = useState<AppSummary[]>([])
+  const [currentId, setCurrentId] = useState('default')
   const [nodes, setNodes, onNodesChange] = useNodesState<any>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<any>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -532,6 +571,7 @@ function StudioPage({ locale }: StudioPageProps) {
   const [runResult, setRunResult] = useState<StudioRunResult | null>(null)
   const [status, setStatus] = useState('')
   const { fitView, screenToFlowPosition } = useReactFlow()
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const applyWorkflow = useCallback((workflow: StudioWorkflow) => {
     setName(workflow.app?.name || '新工作流')
@@ -567,6 +607,14 @@ function StudioPage({ locale }: StudioPageProps) {
       .then((payload) => {
         if (!alive) return
         applyWorkflow(payload.workflow)
+        const payloadApps = payload.apps ?? [{
+          id: payload.activeId ?? payload.appId ?? 'default',
+          name: payload.workflow.app?.name || '新工作流',
+          createdAt: null,
+          updatedAt: payload.savedAt,
+        }]
+        setApps(payloadApps)
+        setCurrentId(payload.activeId ?? payload.appId ?? payloadApps[0]?.id ?? 'default')
         setSavedAt(payload.savedAt)
         setModel(payload.model)
         setWarning(payload.warning ?? null)
@@ -578,6 +626,8 @@ function StudioPage({ locale }: StudioPageProps) {
         if (!alive) return
         // Keep the editor usable even when the host route is unavailable.
         applyWorkflow(defaultWorkflow())
+        setApps([{ id: 'default', name: t('toolbar.untitled'), createdAt: null, updatedAt: null }])
+        setCurrentId('default')
         setHydrated(true)
         setError(reason instanceof Error ? reason.message : String(reason))
         setStatus('')
@@ -728,8 +778,10 @@ function StudioPage({ locale }: StudioPageProps) {
     setBusy('save')
     setError(null)
     try {
-      const saved = await callStudio<{ savedAt: string }>('save', { workflow: toWorkflow() }, 60_000)
+      const saved = await callStudio<SavePayload>('save', { workflow: toWorkflow(), id: currentId }, 60_000)
       setSavedAt(saved.savedAt)
+      setApps(saved.apps)
+      setCurrentId(saved.id)
       setDirty(false)
       setStatus(t('status.saved'))
     } catch (reason) {
@@ -737,7 +789,7 @@ function StudioPage({ locale }: StudioPageProps) {
     } finally {
       setBusy(null)
     }
-  }, [busy, errorText, t, toWorkflow])
+  }, [busy, currentId, errorText, t, toWorkflow])
 
   const handleReload = useCallback(async () => {
     if (busy !== null) return
@@ -748,6 +800,8 @@ function StudioPage({ locale }: StudioPageProps) {
     try {
       const payload = await callStudio<BootstrapPayload>('bootstrap', {}, 60_000)
       applyWorkflow(payload.workflow)
+      if (payload.apps) setApps(payload.apps)
+      if (payload.activeId ?? payload.appId) setCurrentId(payload.activeId ?? payload.appId ?? 'default')
       setSavedAt(payload.savedAt)
       setModel(payload.model)
       setWarning(payload.warning ?? null)
@@ -776,6 +830,137 @@ function StudioPage({ locale }: StudioPageProps) {
       }, 600_000)
       setRunResult(result)
       setStatus(t('status.done'))
+    } catch (reason) {
+      setError(errorText(reason))
+      setStatus('')
+    } finally {
+      setBusy(null)
+    }
+  }, [busy, errorText, t, toWorkflow])
+
+  const handleSwitchApp = useCallback(async (event: React.ChangeEvent<HTMLSelectElement>) => {
+    const nextId = event.target.value
+    if (nextId === currentId || busy !== null) return
+    if (dirty && !window.confirm(t('toolbar.switchConfirm'))) return
+    setBusy('load')
+    setError(null)
+    setStatus(t('status.loading'))
+    try {
+      const payload = await callStudio<BootstrapPayload>('bootstrap', { id: nextId }, 60_000)
+      applyWorkflow(payload.workflow)
+      setApps(payload.apps ?? apps)
+      setCurrentId(payload.activeId ?? nextId)
+      setSavedAt(payload.savedAt)
+      setModel(payload.model)
+      setWarning(payload.warning ?? null)
+      setDirty(false)
+      setStatus('')
+    } catch (reason) {
+      setError(errorText(reason))
+      setStatus('')
+    } finally {
+      setBusy(null)
+    }
+  }, [apps, applyWorkflow, busy, currentId, dirty, errorText, t])
+
+  const handleNewApp = useCallback(async () => {
+    if (busy !== null) return
+    if (dirty && !window.confirm(t('toolbar.switchConfirm'))) return
+    setBusy('load')
+    setError(null)
+    try {
+      const created = await callStudio<{ id: string; workflow: StudioWorkflow; savedAt: string; apps: AppSummary[] }>(
+        'create',
+        { name: t('toolbar.untitled') },
+        60_000,
+      )
+      applyWorkflow(created.workflow)
+      setApps(created.apps)
+      setCurrentId(created.id)
+      setSavedAt(created.savedAt)
+      setWarning(null)
+      setDirty(false)
+      setStatus('')
+    } catch (reason) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(null)
+    }
+  }, [applyWorkflow, busy, dirty, errorText, t])
+
+  const handleDeleteApp = useCallback(async () => {
+    if (busy !== null) return
+    if (!window.confirm(t('toolbar.deleteConfirm'))) return
+    setBusy('load')
+    setError(null)
+    try {
+      const deleted = await callStudio<{
+        activeId: string
+        apps: AppSummary[]
+        workflow: StudioWorkflow
+        savedAt: string | null
+        isDefault: boolean
+        warning?: string
+      }>('delete', { id: currentId }, 60_000)
+      applyWorkflow(deleted.workflow)
+      setApps(deleted.apps)
+      setCurrentId(deleted.activeId)
+      setSavedAt(deleted.savedAt)
+      setWarning(deleted.warning ?? null)
+      setDirty(false)
+      setStatus('')
+    } catch (reason) {
+      setError(errorText(reason))
+    } finally {
+      setBusy(null)
+    }
+  }, [applyWorkflow, busy, currentId, errorText, t])
+
+  const handleImportFile = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || busy !== null) return
+    if (dirty && !window.confirm(t('toolbar.importConfirm'))) return
+    setBusy('load')
+    setError(null)
+    try {
+      const text = await file.text()
+      let parsed: unknown
+      try {
+        parsed = parseYaml(text)
+      } catch (parseError) {
+        throw new Error(`DSL 文件不是合法 YAML/JSON：${parseError instanceof Error ? parseError.message : String(parseError)}`)
+      }
+      const result = await callStudio<{
+        workflow: StudioWorkflow
+        warnings?: string[]
+        skippedNodes?: Array<{ id: string; type: string; reason: string }>
+      }>('import-dsl', { dsl: parsed }, 60_000)
+      applyWorkflow(result.workflow)
+      setApps((current) => current.map((app) => app.id === currentId ? { ...app, name: result.workflow.app.name } : app))
+      setWarning(result.warnings && result.warnings.length > 0 ? result.warnings.join('；') : null)
+      setDirty(true)
+      setStatus(t('toolbar.imported'))
+    } catch (reason) {
+      setError(errorText(reason))
+      setStatus('')
+    } finally {
+      setBusy(null)
+    }
+  }, [applyWorkflow, busy, currentId, dirty, errorText, t])
+
+  const handleExportDsl = useCallback(async () => {
+    if (busy !== null) return
+    setBusy('save')
+    setError(null)
+    try {
+      const result = await callStudio<{ dsl: Record<string, unknown>; warnings?: string[]; path?: string }>(
+        'export-dsl',
+        { workflow: toWorkflow(), saveToFile: true },
+        60_000,
+      )
+      setWarning(result.warnings && result.warnings.length > 0 ? result.warnings.join('；') : null)
+      setStatus(result.path ? `${t('toolbar.exported')} → ${result.path}` : t('toolbar.exported'))
     } catch (reason) {
       setError(errorText(reason))
       setStatus('')
@@ -833,6 +1018,19 @@ function StudioPage({ locale }: StudioPageProps) {
           <span>{t('brand')}</span>
           <span className="dify-brand-sub">{t('brandSub')}</span>
         </div>
+        <select
+          className="dify-app-select"
+          value={currentId}
+          onChange={handleSwitchApp}
+          disabled={busy !== null || apps.length === 0}
+          aria-label={t('toolbar.apps')}
+          title={t('toolbar.apps')}
+        >
+          {apps.length === 0 && <option value={currentId}>{t('toolbar.loading')}</option>}
+          {apps.map((app) => (
+            <option key={app.id} value={app.id}>{app.name}</option>
+          ))}
+        </select>
         <input
           className="dify-name"
           value={name}
@@ -845,6 +1043,25 @@ function StudioPage({ locale }: StudioPageProps) {
         <span className="dify-status" title={savedLabel || undefined}>
           {busy === 'load' ? t('toolbar.loading') : dirty ? t('toolbar.dirty') : savedLabel || t('toolbar.default')}
         </span>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".yml,.yaml,.json"
+          style={{ display: 'none' }}
+          onChange={handleImportFile}
+        />
+        <button className="dify-btn" type="button" onClick={() => fileInputRef.current?.click()} disabled={busy !== null || !hydrated}>
+          {t('toolbar.import')}
+        </button>
+        <button className="dify-btn" type="button" onClick={handleExportDsl} disabled={busy !== null || !hydrated}>
+          {t('toolbar.export')}
+        </button>
+        <button className="dify-btn" type="button" onClick={handleNewApp} disabled={busy !== null || !hydrated}>
+          {t('toolbar.new')}
+        </button>
+        <button className="dify-btn is-danger" type="button" onClick={handleDeleteApp} disabled={busy !== null || !hydrated}>
+          {t('toolbar.delete')}
+        </button>
         <button className="dify-btn" type="button" onClick={handleReload} disabled={busy !== null}>
           {t('toolbar.reload')}
         </button>

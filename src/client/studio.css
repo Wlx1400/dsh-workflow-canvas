@@ -2100,3 +2100,9 @@
 .wfc-branch-chip.is-retry {
   color: var(--wfc-muted);
 }
+
+.wfc-schema-ai {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

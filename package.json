@@ -1,6 +1,6 @@
 {
   "name": "dsh-workflow-canvas",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "DSH Workflow Canvas: native workflow canvas and node engine for DeepSeek Harness (independent plugin; no Docker)",

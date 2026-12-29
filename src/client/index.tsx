@@ -343,6 +343,14 @@ const zh = {
   'inspector.structuredOutputHint': 'DSH 当前没有原生 response_format：启用后会把 JSON Schema 加入提示词，并对模型输出做 JSON 解析与 Schema 校验；不符合时节点失败。',
   'inspector.schemaFields': '字段',
   'inspector.schemaJson': 'JSON Schema',
+  'inspector.schemaAi': 'AI 生成',
+  'inspector.schemaAiHint': '用自然语言描述需要输出的字段、类型和必填项，由当前 LLM 节点模型（未指定则使用 DSH 默认模型）生成 JSON Schema；生成结果会替换当前 Schema。',
+  'inspector.schemaAiPlaceholder': '例如：提取产品评论的情感（positive/negative/neutral）、置信度 0–1 和简短摘要。',
+  'inspector.schemaAiDescription': 'Schema 需求描述',
+  'inspector.schemaAiGenerate': '生成 JSON Schema',
+  'inspector.schemaAiGenerating': '生成中…',
+  'inspector.schemaAiDescriptionRequired': '请先描述想要输出的字段',
+  'inspector.schemaAiResultHint': '生成后会自动切换到 JSON Schema 页，可继续修改；也可以切回「字段」页调整顶层字段。',
   'inspector.schemaAddField': '+ 添加字段',
   'inspector.schemaRemoveField': '删除',
   'inspector.schemaFieldName': '字段名',
@@ -670,6 +678,14 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.structuredOutputHint': 'DSH has no native response_format: when enabled, the JSON Schema is added to the prompt and the model output is parsed and validated. A non-conforming answer fails the node.',
   'inspector.schemaFields': 'Fields',
   'inspector.schemaJson': 'JSON Schema',
+  'inspector.schemaAi': 'AI generate',
+  'inspector.schemaAiHint': 'Describe the fields, types and required fields in natural language. The current LLM node model (or the DSH default) generates a JSON Schema; the result replaces the current Schema.',
+  'inspector.schemaAiPlaceholder': 'e.g. Extract the review sentiment (positive/negative/neutral), a confidence score 0–1, and a short summary.',
+  'inspector.schemaAiDescription': 'Schema description',
+  'inspector.schemaAiGenerate': 'Generate JSON Schema',
+  'inspector.schemaAiGenerating': 'Generating…',
+  'inspector.schemaAiDescriptionRequired': 'Describe the fields you want first.',
+  'inspector.schemaAiResultHint': 'After generation the editor switches to the JSON Schema tab; you can keep editing there or switch back to Fields for top-level changes.',
   'inspector.schemaAddField': '+ Add field',
   'inspector.schemaRemoveField': 'Remove',
   'inspector.schemaFieldName': 'Field name',
@@ -1605,7 +1621,11 @@ function StudioPage({ locale }: StudioPageProps) {
   const [savedAt, setSavedAt] = useState<string | null>(null)
   const [model, setModel] = useState<ModelSelection | null>(null)
   const [modelOptions, setModelOptions] = useState<ModelOption[]>([])
-  const [llmSchemaTab, setLlmSchemaTab] = useState<'fields' | 'json'>('fields')
+  const [llmSchemaTab, setLlmSchemaTab] = useState<'fields' | 'json' | 'ai'>('fields')
+  const [llmAiDescription, setLlmAiDescription] = useState('')
+  const [llmAiBusy, setLlmAiBusy] = useState(false)
+  const [llmAiError, setLlmAiError] = useState<string | null>(null)
+  const selectedIdRef = useRef<string | null>(selectedId)
   const [warning, setWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [runResult, setRunResult] = useState<StudioRunResult | null>(null)
@@ -2016,6 +2036,44 @@ function StudioPage({ locale }: StudioPageProps) {
     )
   }
 
+  const generateSchemaWithAi = async (): Promise<void> => {
+    if (!selectedData || selectedData.kind !== 'llm' || selectedId === null) return
+    const description = llmAiDescription.trim()
+    if (description === '') {
+      setLlmAiError(t('inspector.schemaAiDescriptionRequired'))
+      return
+    }
+    const nodeId = selectedId
+    const data = selectedData
+    setLlmAiBusy(true)
+    setLlmAiError(null)
+    try {
+      const generated = await callStudio<{ schema?: string }>('generate-schema', {
+        description,
+        ...(data.provider ? { provider: data.provider } : {}),
+        ...(data.model ? { model: data.model } : {}),
+        ...(data.reasoningEffort ? { reasoningEffort: data.reasoningEffort } : {}),
+        ...(typeof data.temperature === 'number' ? { temperature: data.temperature } : {}),
+        ...(typeof data.maxTokens === 'number' ? { maxTokens: data.maxTokens } : {}),
+      }, 180_000)
+      if (typeof generated.schema !== 'string' || generated.schema.trim() === '') {
+        throw new StudioApiError('AI 未返回 JSON Schema', 'LLM_SCHEMA_GENERATION_FAILED')
+      }
+      setNodes((nds) => nds.map((node) => node.id === nodeId
+        ? { ...node, data: { ...node.data, structuredOutputSchema: generated.schema } }
+        : node))
+      markDirty()
+      if (selectedIdRef.current === nodeId) {
+        setLlmSchemaTab('json')
+        setLlmAiError(null)
+      }
+    } catch (reason) {
+      if (selectedIdRef.current === nodeId) setLlmAiError(errorText(reason))
+    } finally {
+      if (selectedIdRef.current === nodeId) setLlmAiBusy(false)
+    }
+  }
+
   const renderStructuredOutputEditor = () => {
     if (!selectedData || selectedData.kind !== 'llm') return null
     const enabled = selectedData.structuredOutputEnabled === true
@@ -2072,6 +2130,15 @@ function StudioPage({ locale }: StudioPageProps) {
               >
                 {t('inspector.schemaJson')}
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={llmSchemaTab === 'ai'}
+                className={`wfc-btn is-ghost ${llmSchemaTab === 'ai' ? 'is-active' : ''}`}
+                onClick={() => setLlmSchemaTab('ai')}
+              >
+                {t('inspector.schemaAi')}
+              </button>
             </div>
             {llmSchemaTab === 'fields' ? (
               <SchemaFieldsEditor
@@ -2079,7 +2146,7 @@ function StudioPage({ locale }: StudioPageProps) {
                 onChange={(next) => updateSelectedData({ structuredOutputSchema: next })}
                 t={t}
               />
-            ) : (
+            ) : llmSchemaTab === 'json' ? (
               <>
                 <textarea
                   className="wfc-code-input"
@@ -2091,6 +2158,29 @@ function StudioPage({ locale }: StudioPageProps) {
                 />
                 {schemaError !== null && <p className="wfc-schema-error">{schemaError}</p>}
               </>
+            ) : (
+              <div className="wfc-schema-ai">
+                <p className="wfc-inspector-hint">{t('inspector.schemaAiHint')}</p>
+                <textarea
+                  value={llmAiDescription}
+                  onChange={(event) => setLlmAiDescription(event.target.value)}
+                  rows={4}
+                  placeholder={t('inspector.schemaAiPlaceholder')}
+                  aria-label={t('inspector.schemaAiDescription')}
+                />
+                {llmAiError !== null && <p className="wfc-schema-error">{llmAiError}</p>}
+                <div className="wfc-msg-add">
+                  <button
+                    type="button"
+                    className="wfc-btn"
+                    disabled={llmAiBusy || llmAiDescription.trim() === ''}
+                    onClick={() => { void generateSchemaWithAi() }}
+                  >
+                    {llmAiBusy ? t('inspector.schemaAiGenerating') : t('inspector.schemaAiGenerate')}
+                  </button>
+                </div>
+                <p className="wfc-inspector-hint">{t('inspector.schemaAiResultHint')}</p>
+              </div>
             )}
             <p className="wfc-inspector-hint">{t('inspector.structuredOutputResultHint')}</p>
           </div>
@@ -2461,6 +2551,13 @@ function StudioPage({ locale }: StudioPageProps) {
       .catch(() => { if (alive) setHistory([]) })
     return () => { alive = false }
   }, [currentId, hydrated])
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId
+    setLlmAiDescription('')
+    setLlmAiError(null)
+    setLlmAiBusy(false)
+  }, [selectedId])
 
   useEffect(() => () => {
     runAbortRef.current?.abort()

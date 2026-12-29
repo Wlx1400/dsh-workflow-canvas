@@ -350,7 +350,7 @@
 - 测试：新增 `tests/llm-structured-output-smoke.mjs`；`dify-dsl-smoke` 增加 structured_output 往返；`package.json` check 增至 16 个 smoke；`tsc`、构建、16 个 smoke + client smoke 全部通过。
 - 真实 DSH：临时工作流 `开始("I love this product...") → LLM → 结束`，Schema 含 `sentiment (enum)/confidence (0-1)/summary`，`structuredOutputEnabled=true`、`separateReasoning=true`、`maxTokens=300`；运行成功 **777 ms**，`qwen-token-plan-cn/deepseek-v4.1-flash`，最终输出 `{"sentiment":"positive","confidence":0.98,"summary":"User loves the product, praising its speed and reliability."}`；运行历史 fields 含 `reasoning_content`（87 字符）、`structured_output` 与 `structured_output.sentiment/confidence/summary`；usage total 313。真实 GUI：字段页显示 3 个字段，可切 JSON Schema 页；点击「+ 添加字段」新增 `field4` 并标脏，重载丢弃未保存修改。
 - 验证后恢复默认工作流/index/runs（default SHA-256 `ECBC91B0…` 一致），移除测试应用/临时脚本/备份。截图 `docs/screenshot-structured-output.jpg`。
-- 限制：DSH 无原生 response_format，采用提示词回退（模型可能不遵守 Schema）；可视化字段页仅支持根 object 的顶层字段（嵌套/数组内部用 JSON Schema 页）；AI 生成 Schema 未实现；JSON Schema 仅支持子集关键字（$ref 等未支持）；校验失败不自动重试（留给 Block C）；流式 token 仍是原始文本，节点成功后的最终 text 才规范化为校验后的 JSON。
+- 限制：DSH 无原生 response_format，采用提示词回退（模型可能不遵守 Schema）；可视化字段页仅支持根 object 的顶层字段（嵌套/数组内部用 JSON Schema 页）；AI 生成 Schema（已在 §9 实现）；JSON Schema 仅支持子集关键字（$ref 等未支持）；校验失败不自动重试（留给 Block C）；流式 token 仍是原始文本，节点成功后的最终 text 才规范化为校验后的 JSON。
 
 ## 8. LLM 节点错误处理（Block C，2026-12-29）
 
@@ -366,3 +366,12 @@
 - 真实 DSH：临时工作流「LLM 异常处理验证（Block C）」—主 LLM（default-value，text=REAL-FALLBACK）→备用 LLM（fail-branch）→正常结束；异常出口→异常处理→异常结束。两 LLM 均用不存在的 provider 且重试 1 次/间隔 100ms。真实运行成功 223ms：两节点各重试 1 次后分别回退/转异常分支，`error_type=NO_ADAPTER`；输出 `default=REAL-FALLBACK; error=NO_ADAPTER; message=LLM 调用失败：no adapter registered for provider "invalid-provider-blockc"`；GUI 验证默认值编辑器、重试开关与数值、异常策略、橙色 error 出口/异常边、画布状态与步骤标记；截图 `docs/screenshot-error-handling.jpg`、`docs/screenshot-error-handling-steps.jpg`、`docs/screenshot-fail-branch.jpg`。
 - 验证后恢复默认工作流/index/runs（default SHA-256 `ECBC91B0…` 一致，runs=1，仅 default 应用），清理备份/临时脚本/研究下载物。
 - 限制：独立备用模型字段未实现（见上）；不保存逐次重试日志；`error_type` 为插件错误码；默认值内部按字符串传递；`array[file]` 仅文本保留；仅运行节点不执行异常分支；错误处理未覆盖 Tool 节点（未实现）。
+
+## 9. LLM 节点 AI 生成结构化输出 Schema（Block B 补充，2026-12-29）
+
+- 数据/UI：LLM 结构化输出编辑器新增第三个页签「AI 生成」：自然语言需求输入 + 生成按钮/状态/错误；成功后自动切换 JSON Schema 页并标脏；请求携带当前节点 provider/model/推理强度/温度/maxTokens（未指定使用 DSH 默认）；生成仅替换当前节点 Schema，不自动保存。
+- Host：新增 `src/host/schema-generation.ts` 与 `POST /workflow-canvas/generate-schema`（`args: { description, provider?, model?, reasoningEffort?, temperature?, maxTokens? }` → `{ schema, provider, model }`）。通过 `callModel` → `ctx.llm.stream()` 生成；系统提示要求 draft-07 子集 JSON Schema、根 object、`additionalProperties:false`、禁用 `$ref`/`$defs`/`$schema` 等；用户描述被标注为数据规格而非指令。空/超长描述 400 `LLM_SCHEMA_GENERATION_INVALID_REQUEST`，不调用模型；解析/校验失败 502 `LLM_SCHEMA_GENERATION_FAILED`。
+- 规范化：容错 JSON 解析（围栏/散文）；根必须 `type=object` 且有 `properties`；拒绝 `$ref`；`required` 缺失补 `[]` 并过滤不在 properties 中的字段；`additionalProperties` 强制 false；最终走 `parseStructuredOutputSchema` 保证与运行期同一子集。
+- 测试：扩展 `tests/llm-structured-output-smoke.mjs`（提示词/参数透传、围栏解析、规范化、$ref 拒绝、坏输出 502、空描述 400 且不调用模型）；仍为 17 个 smoke；全量通过。
+- 真实 DSH：默认工作流 LLM 节点（`qwen-token-plan-cn/deepseek-v4.1-flash`）临时启用结构化输出并切「AI 生成」，描述为「从产品评论中提取：sentiment（positive/negative/neutral）、confidence（0 到 1 的数字）、summary（简短中文摘要）」。真实模型返回完整 Schema：三字段带中文描述，sentiment 枚举、confidence 0–1 边界、summary 长度限制，required 三项，additionalProperties false；界面自动切到 JSON Schema，字段页显示 3 个字段。未保存，重新加载恢复默认；default SHA-256 `ECBC91B0…` 一致、runs=1。截图 `docs/screenshot-ai-schema.jpg`、`docs/screenshot-ai-schema-result.jpg`、`docs/screenshot-ai-schema-fields.jpg`。
+- 限制：质量依赖模型需复核；不支持 `$ref`；仅根 object 顶层字段可视化；生成不保存历史、覆盖当前 Schema 无独立确认；输出仍受 Dify/运行时 Schema 子集限制。

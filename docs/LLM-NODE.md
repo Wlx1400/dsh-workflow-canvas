@@ -96,7 +96,7 @@
 | 系统/用户/助手多角色 | 已实现 | 可增删、排序、混合多条；变量替换 |
 | 简单完成模型文本续写 | 不支持 | 当前按 chat messages 运行；DSH 路由均为对话模型 |
 | 上下文变量（RAG 引用） | 未实现 | 现可手动引用知识检索节点的 `text`/`sources`；专门 context + citations 待做（Block D） |
-| 结构化输出（可视化/JSON Schema/AI 生成） | **部分实现** | **Block B**：JSON Schema 文本 + 基础可视化字段编辑、提示词回退、容错 JSON 解析与 Schema 校验、`structured_output`/顶层字段输出已实现；"AI 生成 Schema" 与模型原生 response_format（DSH 未提供）未做 |
+| 结构化输出（可视化/JSON Schema/AI 生成） | **已实现（可视化基础版/JSON Schema/AI 生成）** | **Block B + AI 生成补充**：JSON Schema 文本 + 基础可视化字段编辑、提示词回退、容错 JSON 解析与 Schema 校验、`structured_output`/顶层字段输出、AI 自然语言生成 Schema 均已实现；嵌套字段可视化与原生 response_format（DSH 未提供）、模型能力标记未做 |
 | 记忆（Chatflow 多轮） | 不适用/未实现 | 本插件是 workflow 模式；Dify 文档也将其限定为 Chatflow |
 | 文件/视觉（多模态、图片细节） | 未实现 | 需要文件变量/附件输入（Block F） |
 | Jinja2 模板 | 未实现 | 导入时 warning 跳过；后续可引入模板引擎（Block F） |
@@ -113,7 +113,7 @@ Block C 已完成（见 §7）。按剩余功能对 LLM 节点实用性的影响
 1. **Block D：上下文与引用** —— context 选择器、把知识检索 sources 与 LLM 输出关联、引用/来源展示。
 2. **Block E：跨节点共享模型配置** —— 工作流环境变量（含 LLM 类型）+ 节点模型字段的变量模式。
 3. **Block F：Jinja2、文件/视觉** —— 需评估模板引擎与附件输入；记忆（Chatflow）在本插件 workflow 模式下暂不适用。
-4. **Block B 后续**：AI 生成 Schema、可视化嵌套对象/数组编辑、原生结构化输出（需 DSH 适配器提供 response_format）。
+4. **Block B 后续**：可视化嵌套对象/数组编辑、原生结构化输出（需 DSH 适配器提供 response_format）。
 5. **更远的 Dify 对齐**：Question Classifier、Parameter Extractor、Tool、Iteration/Loop、Document Extractor、List Operator 等节点；以及 Chatflow 专属的记忆/对话变量。
 
 ## 5. 给后续开发的约束
@@ -133,7 +133,7 @@ Block C 已完成（见 §7）。按剩余功能对 LLM 节点实用性的影响
   - **JSON Schema** 页：直接编辑 JSON Schema 文本（等价的 Schema 源），实时显示 JSON 解析错误。
   - 启用且 Schema 为空时自动填入一个 `{"type":"object", ...}` 的默认 Schema；关闭后保留 Schema 文本供再次启用。
   - 根为 object 且 `properties` 为对象时字段页可用；否则提示切到 JSON Schema 页。嵌套对象/数组的内部结构请在 JSON Schema 页编辑。
-  - 这是 Dify 文档「可视化编辑器 / JSON Schema」两页的基础版；**AI 生成 Schema 尚未实现**。
+  - 这是 Dify 文档「可视化编辑器 / JSON Schema」两页的基础版；AI 生成见 §8。
 - Prompt 回退：DSH 无原生 `response_format`，启用后运行时会自动在消息最前面插入一条 system 指令（要求只返回符合给定 JSON Schema 的 JSON），或在旧 `systemPrompt` 前拼接同样指令。Schema 本身不会导出到 Dify DSL。
 
 ### 6.2 运行与错误处理
@@ -151,7 +151,7 @@ Block C 已完成（见 §7）。按剩余功能对 LLM 节点实用性的影响
 
 - 导入：`structured_output_enabled: true` 且 `structured_output.schema` 为对象 → `structuredOutputEnabled: true` + `structuredOutputSchema`（pretty JSON 文本）；启用但缺 schema、或 schema 存在但未启用时 warning 忽略。
 - 导出：启用且 Schema 合法对象 → `structured_output_enabled: true` + `structured_output: { schema }`；Schema 为空/非法 JSON/非对象时 warning 忽略。其它 Schema 关键字原样保留。
-- 明确保留但未实现的 Dify structured output 能力：AI 生成 Schema、原生 `response_format`（DSH 无）、模型「不支持」标记（DSH 模型目录无该能力元数据）。
+- 明确保留但未实现的 Dify structured output 能力：原生 `response_format`（DSH 无）、模型「不支持」标记（DSH 模型目录无该能力元数据）；AI 生成 Schema 已在 §8 实现。
 
 ### 6.4 验证
 
@@ -174,3 +174,20 @@ Block C 已完成（见 §7）。按剩余功能对 LLM 节点实用性的影响
 - **自动化**：新增 `tests/error-handling-smoke.mjs`，`dify-dsl-smoke` 增加 retry/error/default/fail-branch 往返；共 17 个 smoke + client smoke + `tsc` + 构建通过。
 - **真实 DSH**：临时工作流中主 LLM 使用 default-value、备用 LLM 使用 fail-branch，两者都指向不存在的 provider 并开启 1 次重试；运行成功（223 ms），两个 LLM 的 `retries=1`、`fallback` 分别为 `default-value`/`fail-branch`，`error_type=NO_ADAPTER`；最终输出 `default=REAL-FALLBACK; error=NO_ADAPTER; message=LLM 调用失败：no adapter registered for provider "invalid-provider-blockc"`。界面已验证默认值编辑器、重试开关/数值、异常策略、橙色异常出口与连线、画布状态标记和步骤标记。截图：[screenshot-error-handling.jpg](./screenshot-error-handling.jpg)、[screenshot-error-handling-steps.jpg](./screenshot-error-handling-steps.jpg)、[screenshot-fail-branch.jpg](./screenshot-fail-branch.jpg)。验证后恢复默认数据（default SHA-256 `ECBC91B0…` 一致）。
 - **限制**：独立备用模型字段未实现（见上）；无逐次重试日志详情；`error_type` 为插件错误码；默认值在插件内部按字符串传递；文件类型默认值 `array[file]` 仅文本保留；仅运行节点不执行异常分支。
+
+## 8. Block B 补充：AI 生成 Schema（2026-12-29）
+
+对应 Dify 文档结构化输出的第三种配置方式「AI 生成」。需求由用户用自然语言描述，经 DSH 当前解析出的 LLM 生成 JSON Schema，再回填到「JSON Schema」/「字段」两个编辑器。
+
+- **界面**：LLM Inspector 的结构化输出区新增第三个页签「AI 生成」；包含需求描述输入、生成按钮、错误/生成中状态与提示。请求使用当前节点的 provider/model/推理强度/温度/maxTokens（未指定时由 DSH 默认模型与默认参数接管）；成功后自动切到「JSON Schema」页并标记未保存，可直接继续修改或切到「字段」页调整顶层字段。生成会替换当前 Schema，失败时保留原值。
+- **Host 端点**：`POST /workflow-canvas/generate-schema`；`args: { description（必填，≤8000 字符）, provider?, model?, reasoningEffort?, temperature?, maxTokens? }` → `{ schema, provider, model }`。默认 `temperature=0.2`、`maxTokens=2000`；只调用 `ctx.llm.stream()`，不绕过 DSH。描述为空/过长返回 400 `LLM_SCHEMA_GENERATION_INVALID_REQUEST`，不调用模型。生成/解析/校验失败统一为 502 `LLM_SCHEMA_GENERATION_FAILED`。
+- **提示与安全**：系统提示限定输出为一个 draft-07 子集 JSON Schema（根 object、properties、required、additionalProperties:false；禁用 `$ref`/`$defs`/`$schema`/format 等）；用户描述被明确当作数据规格而非格式指令。最终 Schema 仍经过本地校验，不能执行插件不支持的 Schema。
+- **规范化**：生成结果经容错 JSON 解析（纯 JSON/代码围栏/散文）后：
+  - 根必须 `type=object` 且有 `properties` 对象；
+  - 拒绝任何 `$ref`；
+  - `required` 缺失时补 `[]`，并过滤掉不在 `properties` 中的字段名、去重；
+  - `additionalProperties` 强制为 `false`（与 Dify 可视化编辑器模型一致）；
+  - 最终再走 `parseStructuredOutputSchema`，确保与运行时校验使用同一子集。
+- **自动化**：扩展 `tests/llm-structured-output-smoke.mjs`（未新增套件，仍为 17 个 smoke）：AI 端点提示词与参数字段透传、代码围栏解析、生成 Schema 规范化、`$ref` 拒绝、坏输出 502、空描述 400 且不调用模型。全量 smoke + client smoke + `tsc` + 构建通过。
+- **真实 DSH**：在默认工作流 LLM 节点（`qwen-token-plan-cn/deepseek-v4.1-flash`）上临时启用结构化输出，切到「AI 生成」，输入「从产品评论中提取：sentiment（positive/negative/neutral）、confidence（0 到 1 的数字）、summary（简短中文摘要）」并生成；真实模型返回合法 Schema：三个字段均带中文 `description`，`sentiment` 含 enum，`confidence` 有 0–1 边界，`summary` 有长度限制，`required` 含三项，`additionalProperties=false`。界面自动切到 JSON Schema 并显示结果；切到「字段」页显示 3 个字段且可编辑。未保存，重新加载后恢复默认工作流；`default.json` SHA-256 `ECBC91B0…` 不变、`runs=1`。截图：[screenshot-ai-schema.jpg](./screenshot-ai-schema.jpg)（AI 生成页）、[screenshot-ai-schema-result.jpg](./screenshot-ai-schema-result.jpg)（生成结果 JSON Schema）、[screenshot-ai-schema-fields.jpg](./screenshot-ai-schema-fields.jpg)（字段页）。
+- **限制**：生成质量依赖模型，需要用户复核；提示要求不使用 `$ref`/`$schema`/format 等，其中 `$ref` 会被拒绝，`$schema`/format 等未知关键字在运行期不生效；AI 生成只覆盖根 object 的顶层字段可视化，嵌套结构仍用 JSON Schema 页编辑；不保存生成历史/提示词；覆盖当前 Schema 时没有独立确认（可重新加载放弃或手工改回）。

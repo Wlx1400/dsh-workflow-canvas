@@ -266,6 +266,82 @@ const savedLlm = res.payload.value.workflow.workflow.graph.nodes.find((item) => 
 assert.equal(savedLlm.structuredOutputEnabled, true)
 assert.equal(savedLlm.structuredOutputSchema, schemaText)
 
+// 7. AI schema generation (Dify's third structured-output tab).
+const aiGeneratedSchema = {
+  type: 'object',
+  properties: {
+    sentiment: { type: 'string', enum: ['positive', 'negative', 'neutral'], description: 'Overall sentiment' },
+    confidence: { type: 'number', minimum: 0, maximum: 1 },
+  },
+  required: ['sentiment', 'confidence'],
+  additionalProperties: false,
+}
+streamChunks = [
+  { type: 'text-delta', index: 0, text: '```json\n' },
+  { type: 'text-delta', index: 0, text: JSON.stringify(aiGeneratedSchema) },
+  { type: 'text-delta', index: 0, text: '\n```' },
+  { type: 'finish', reason: { kind: 'stop' } },
+]
+const callsBeforeAi = llmCalls
+res = await call('generate-schema', {
+  description: '提取评论情感、置信度和摘要',
+  provider: 'p2',
+  model: 'm2',
+  temperature: 0.4,
+  maxTokens: 123,
+})
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+assert.equal(res.payload.value.schema, JSON.stringify(aiGeneratedSchema, null, 2))
+assert.equal(res.payload.value.provider, 'p2')
+assert.equal(res.payload.value.model, 'm2')
+assert.equal(llmCalls, callsBeforeAi + 1)
+assert.equal(lastOptions.provider, 'p2')
+assert.equal(lastOptions.model, 'm2')
+assert.equal(lastOptions.temperature, 0.4)
+assert.equal(lastOptions.maxTokens, 123)
+assert.equal(lastOptions.system, undefined)
+assert.equal(lastOptions.messages.length, 2)
+assert.deepEqual(lastOptions.messages.map((message) => message.role), ['system', 'user'])
+assert.match(lastOptions.messages[0].content[0].text, /JSON Schema/)
+assert.match(lastOptions.messages[1].content[0].text, /提取评论情感、置信度和摘要/)
+
+// 7b. Generated schema is normalized for the editor (closed object, required list
+// filtered to known properties) and never returns a schema with $ref.
+streamChunks = stopChunks(JSON.stringify({
+  type: 'object',
+  properties: { result: { type: 'string' }, score: { type: 'number' } },
+  required: ['result', 'ghost'],
+}))
+res = await call('generate-schema', { description: '结果和分数' })
+assert.equal(res.status, 200, JSON.stringify(res.payload))
+const normalizedAiSchema = JSON.parse(res.payload.value.schema)
+assert.deepEqual(normalizedAiSchema.required, ['result'])
+assert.equal(normalizedAiSchema.additionalProperties, false)
+
+streamChunks = stopChunks(JSON.stringify({
+  type: 'object',
+  properties: { item: { $ref: '#/definitions/item' } },
+  required: ['item'],
+  additionalProperties: false,
+}))
+res = await call('generate-schema', { description: '带引用的输出' })
+assert.equal(res.status, 502, JSON.stringify(res.payload))
+assert.equal(res.payload.error.code, 'LLM_SCHEMA_GENERATION_FAILED')
+assert.match(res.payload.error.message, /\$ref/)
+
+// 7c. Invalid output and blank descriptions produce stable errors; blank input
+// never reaches the model.
+streamChunks = stopChunks('not a JSON schema')
+res = await call('generate-schema', { description: '坏输出' })
+assert.equal(res.status, 502, JSON.stringify(res.payload))
+assert.equal(res.payload.error.code, 'LLM_SCHEMA_GENERATION_FAILED')
+
+const callsBeforeBlank = llmCalls
+res = await call('generate-schema', { description: '   ' })
+assert.equal(res.status, 400, JSON.stringify(res.payload))
+assert.equal(res.payload.error.code, 'LLM_SCHEMA_GENERATION_INVALID_REQUEST')
+assert.equal(llmCalls, callsBeforeBlank)
+
 for (const dispose of disposers) dispose()
 assert.equal(route, null)
 await rm(dataDir, { recursive: true, force: true })

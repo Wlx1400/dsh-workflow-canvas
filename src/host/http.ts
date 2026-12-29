@@ -7,6 +7,7 @@ import { runWorkflow } from './engine'
 import { runSingleNode } from './single-node'
 import { createKnowledgeStore } from './knowledge'
 import { modelSummary } from './llm'
+import { generateSchema } from './schema-generation'
 import {
   clampRunHistoryLimit,
   resolveDataDir,
@@ -240,6 +241,8 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  *   POST /workflow-canvas/delete    -> { activeId, apps, workflow, savedAt, isDefault }  args: { id }
  *   POST /workflow-canvas/import-dsl -> { workflow, warnings, skippedNodes? }  args: { dsl }
  *   POST /workflow-canvas/export-dsl -> { dsl, warnings, path? }  args: { workflow?, id?, saveToFile? }
+ *   POST /workflow-canvas/generate-schema -> { schema, provider, model }  args: { description, provider?, model?, reasoningEffort?, temperature?, maxTokens? }
+ *        Ask the DSH model to design a JSON Schema from a natural-language description.
  *
  * Local knowledge base (P2, lexical BM25 retrieval; see docs/KNOWLEDGE.md):
  *   POST /workflow-canvas/knowledge-list       -> { bases }            args: {}
@@ -600,6 +603,11 @@ export function registerStudioRoutes(
             if (error instanceof DifyDslError) throw new StudioError(error.message, error.code, 400)
             throw error
           }
+          return
+        }
+        if (endpoint === 'generate-schema') {
+          const generated = await generateSchema(ctx, config, args)
+          sendJson(res, 200, { ok: true, value: generated })
           return
         }
         throw new StudioError(`未知端点：${endpoint}`, 'UNKNOWN_ENDPOINT', 404)

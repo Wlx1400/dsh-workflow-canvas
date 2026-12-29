@@ -139,7 +139,7 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 
 - **本项目许可**：原创代码与文档采用 **Apache License 2.0**（根目录 `LICENSE`，Copyright 2026 Wlx1400；`package.json` `license: Apache-2.0`）；`NOTICE` 提供版权与来源声明；`third_party/Dify-LICENSE.txt` 为 Dify 许可证参考副本，`third_party/README.md` 记录获取来源与用途。
 - **来源核查**：本插件为独立实现，未包含 Dify 源码、前端组件、LOGO 或其他 Dify 素材；与 Dify 工作流前端代码的行级比对仅匹配通用样板与 DSL 字段（11 行），无代码段复用。Dify 名称仅用于说明 DSL 兼容性，README 与 NOTICE 均含商标/非关联声明。
-- **公开与下载**：仓库已设为公开，可通过 `git clone`、GitHub **Code → Download ZIP** 或 [Releases v0.4.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.4.0)（含 LLM Block A/B/C）随时下载；README 新增「获取与安装（公开仓库）」。GitHub 许可证识别为 Apache-2.0，匿名 API 确认 `private: false`。
+- **公开与下载**：仓库已设为公开，可通过 `git clone`、GitHub **Code → Download ZIP** 或 [Releases v0.5.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.5.0)（含 LLM Block A/B/C 与 AI 生成 Schema）随时下载；README 新增「获取与安装（公开仓库）」。GitHub 许可证识别为 Apache-2.0，匿名 API 确认 `private: false`。
 - **Dify 许可证要点**：Dify 采用修改版 Apache 2.0（多租户商业授权、前端 LOGO/版权保留、外观专利提示等附加条款）；本项目不使用 Dify 源码/前端，故附参考副本与声明而不将其作为本项目许可证。该说明为工程层面记录，不构成法律意见；商业发行前建议专业审查。
 - **界面品牌**：清理界面头部残留的旧字母标识（`D` → `W`），更新当前界面截图；历史验证截图保留为更名前记录。
 
@@ -157,9 +157,9 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - **配置**：LLM 节点新增 `structuredOutputEnabled` + `structuredOutputSchema`（JSON Schema 文本）；Inspector 提供「字段」可视化基础编辑器（顶层字段名/类型/必填/描述/枚举值，添加/删除，保留根及其他关键字）与「JSON Schema」文本页；根必须为 object 才能用字段页。启用且为空时自动填入默认 object Schema。
 - **DSH 无原生 response_format**：采用 Dify 的提示词回退——运行时在消息最前插入 system 指令，要求只输出符合 Schema 的 JSON；旧 `systemPrompt/prompt` 则把指令拼接到 system。解析容忍纯 JSON、json 代码围栏及散文中的 JSON（平衡括号扫描）；支持常见 JSON Schema 子集（type/properties/required/additionalProperties/items/enum/const/数值与长度边界/组合关键字等）。
 - **输出**：成功后 `text` 为规范化 JSON，`fields.structured_output` 同值，并按顶层字段展开 `structured_output.<key>`（字符串直接输出，其余 JSON 文本），可由 `{{#nodes.<id>.structured_output.<key>#}}` 引用；`reasoning_content` 独立保留；`usage` 照常。失败：`LLM_STRUCTURED_OUTPUT_SCHEMA_INVALID`（400，不调用模型）、`LLM_STRUCTURED_OUTPUT_INVALID`（502，非 JSON）、`LLM_STRUCTURED_OUTPUT_MISMATCH`（502，Schema 不符并带 JSON 路径）；不自动重试（留给 Block C）。
-- **Dify DSL**：`structured_output_enabled`/`structured_output.schema` 双向映射（启用缺 schema 或未启用但有 schema 时 warning 忽略）；AI 生成 Schema、模型「不支持」标记不迁移。
+- **Dify DSL**：`structured_output_enabled`/`structured_output.schema` 双向映射（启用缺 schema 或未启用但有 schema 时 warning 忽略）；AI 生成 Schema（后在 §16 实现）、模型「不支持」标记不迁移。
 - **验证**：新增 `tests/llm-structured-output-smoke.mjs`（提示词注入、围栏/散文解析、嵌套/数组/枚举/边界/额外字段、错误码、旧路径、保存归一化）；`dify-dsl-smoke` 增加 structured_output 往返；共 16 个 smoke 通过。真实 DSH 0.4.0-rc.1 临时工作流 `开始 → LLM → 结束`（反馈分类，Schema 含 sentiment enum / confidence 0–1 / summary）成功：777 ms，模型 `qwen-token-plan-cn/deepseek-v4.1-flash`，输出规范化 JSON `{"sentiment":"positive","confidence":0.98,"summary":"User loves the product, praising its speed and reliability."}`；`fields` 含 `reasoning_content`（87 字符）、`structured_output` 及三个顶层字段；tokens 313。界面验证：字段页显示 3 个字段、可切 JSON Schema 页、点击「+ 添加字段」新增 `field4` 并标脏，重载丢弃未保存修改。截图 [screenshot-structured-output.jpg](./screenshot-structured-output.jpg)。验证后恢复默认数据（default SHA-256 `ECBC91B0…` 一致）。
-- **未完成**：AI 生成 Schema、嵌套对象/数组的可视化字段编辑（当前用 JSON Schema 页）、原生 response_format（DSH 未提供）、校验失败重试/回退（Block C）。
+- **未完成**：AI 生成 Schema（已在 §16 完成）、嵌套对象/数组的可视化字段编辑（当前用 JSON Schema 页）、原生 response_format（DSH 未提供）、校验失败重试/回退（Block C 已完成，见 §15）。
 
 ## 15. LLM 节点错误处理 Block C（2026-12-29）
 
@@ -169,3 +169,11 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - **Dify DSL**：`retry_config`（含 `exponential_backoff`，兼容旧 `enabled`）、`error_strategy`、`default_value`、`fail-branch` 出线双向映射；HTTP 默认值键映射为 body/status_code/headers；类型保留并在导出时转换。Dify 0.10.0 没有独立备用模型字段，用异常分支连接另一 LLM 节点实现；其 Graphon 引擎不使用退避块，本插件按文档/DSL 实现。
 - **验证**：新增 `tests/error-handling-smoke.mjs`；`dify-dsl-smoke` 增加错误处理往返；共 17 个 smoke + client smoke + `tsc` + 构建全部通过。真实 DSH 0.4.0-rc.1 临时工作流（主 LLM default-value + 备用 LLM fail-branch，均使用无效 provider 并开启 1 次重试）运行成功 223 ms：两个节点各重试 1 次后分别回退/转异常分支，`error_type=NO_ADAPTER`；最终输出 `default=REAL-FALLBACK; error=NO_ADAPTER; message=LLM 调用失败：no adapter registered for provider "invalid-provider-blockc"`。GUI 已核验重试/策略编辑器、默认值、橙色异常出口与连线、画布/步骤标记；截图 [screenshot-error-handling.jpg](./screenshot-error-handling.jpg)、[screenshot-error-handling-steps.jpg](./screenshot-error-handling-steps.jpg)、[screenshot-fail-branch.jpg](./screenshot-fail-branch.jpg)。验证后恢复默认数据（default SHA-256 `ECBC91B0…` 一致）。
 - **限制**：独立备用模型字段未实现；不保存逐次重试日志；`error_type` 为插件错误码；默认值在插件内部按字符串传递；`array[file]` 仅文本保留；Tool 节点未实现。
+
+## 16. LLM 节点 AI 生成 Schema（Block B 补充，2026-12-29）
+
+- **界面**：结构化输出区新增「AI 生成」页签；自然语言描述需求，生成成功后自动切到 JSON Schema 页并可切回「字段」页；请求携带当前节点模型/参数，生成会替换当前 Schema 并标脏。
+- **端点**：`POST /workflow-canvas/generate-schema`（`description` 必填 ≤8000 字符；可选 provider/model/reasoningEffort/temperature/maxTokens）→ `{schema, provider, model}`；走 DSH LLM 服务，不绕过 `ctx.llm`。空描述 400 不调用模型；解析/校验失败 502。
+- **规范化与安全**：提示词要求 draft-07 子集、根 object、additionalProperties:false、禁用 `$ref`；生成结果经容错解析、`$ref` 拒绝、required 规范化/过滤、根 object 校验、additionalProperties 强制 false，并用运行期同一个 `parseStructuredOutputSchema` 复核。
+- **测试与验证**：扩展 `tests/llm-structured-output-smoke.mjs`（提示词/参数透传、围栏解析、规范化、$ref 拒绝、坏输出、空描述）；17 个 smoke + client smoke + tsc + 构建全部通过。真实 DSH 0.4.0-rc.1 默认工作流 LLM 节点生成 sentiment/confidence/summary 完整 Schema，字段页显示 3 字段；未保存重载后恢复默认数据（default SHA-256 `ECBC91B0…` 一致）。截图 [screenshot-ai-schema.jpg](./screenshot-ai-schema.jpg)、[screenshot-ai-schema-result.jpg](./screenshot-ai-schema-result.jpg)、[screenshot-ai-schema-fields.jpg](./screenshot-ai-schema-fields.jpg)。
+- **限制**：生成质量依赖模型；不支持 `$ref`；仅根 object 顶层字段可视化；无生成历史/覆盖确认。

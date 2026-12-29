@@ -187,6 +187,16 @@ const zh = {
   'inspector.contextPlaceholderDisabled': '提示词包含 {{#context#}}，但上下文未启用；渲染时会替换为空文本。',
   'inspector.contextMissingVariable': '已启用上下文，但未填写变量；将按空上下文渲染。',
   'inspector.contextCitationsHint': '若上下文引用知识检索节点，其 sources 会写入 LLM 的 citations 字段，并在运行结果中显示引用来源。',
+  'inspector.vision': '视觉（图片输入）',
+  'inspector.visionEnabled': '启用图片输入（视觉）',
+  'inspector.visionPaths': '本地图片路径（每行一个）',
+  'inspector.visionPlaceholder': '例如 C:\\images\\chart.png',
+  'inspector.visionHint': '运行时读取本地图片并作为 DSH 图片内容发送；支持 PNG/JPEG/WebP/GIF，最多 8 张。Dify 文件变量不迁移，这里使用本地路径；文本模型会由 DSH 自动降级为占位文本。',
+  'inspector.visionEmpty': '已启用图片输入，但未填写图片路径；本次运行不会发送图片。',
+  'inspector.visionDetail': '图片细节',
+  'inspector.visionDetailHigh': '高',
+  'inspector.visionDetailLow': '低',
+  'inspector.visionDetailHint': 'Dify 兼容字段；当前 DSH 由附件服务自动处理请求尺寸，不改变运行时行为。',
   'inspector.messageRole': '消息角色',
   'inspector.roleSystem': '系统',
   'inspector.roleUser': '用户',
@@ -575,6 +585,16 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.contextPlaceholderDisabled': 'The prompt contains {{#context#}}, but context is disabled; it will render as empty text.',
   'inspector.contextMissingVariable': 'Context is enabled but no variable is selected; it will render as empty context.',
   'inspector.contextCitationsHint': 'When context references a knowledge-retrieval node, its sources become the LLM citations field and are shown in the run result.',
+  'inspector.vision': 'Vision (image input)',
+  'inspector.visionEnabled': 'Enable image input (vision)',
+  'inspector.visionPaths': 'Local image paths (one per line)',
+  'inspector.visionPlaceholder': 'e.g. C:\\images\\chart.png',
+  'inspector.visionHint': 'Local images are read at run time and sent as DSH image content; PNG/JPEG/WebP/GIF, up to 8 images. Dify file variables are not migrated; this uses local paths. Text-only models receive DSH text placeholders.',
+  'inspector.visionEmpty': 'Vision is enabled, but no image paths are configured; this run sends no images.',
+  'inspector.visionDetail': 'Image detail',
+  'inspector.visionDetailHigh': 'High',
+  'inspector.visionDetailLow': 'Low',
+  'inspector.visionDetailHint': 'Dify-compatible field; DSH currently sizes request images through its attachment service, so this does not change runtime behavior.',
   'inspector.messageRole': 'Message role',
   'inspector.roleSystem': 'System',
   'inspector.roleUser': 'User',
@@ -2352,6 +2372,78 @@ function StudioPage({ locale }: StudioPageProps) {
         {enabled && variable.trim() === '' && <small className="wfc-context-warn">{t('inspector.contextMissingVariable')}</small>}
         {enabled && !hasPlaceholder && <small className="wfc-context-warn">{t('inspector.contextNotUsed')}</small>}
         {!enabled && hasPlaceholder && <small className="wfc-context-warn">{t('inspector.contextPlaceholderDisabled')}</small>}
+      </div>
+    )
+  }
+
+  const renderLlmVisionEditor = () => {
+    if (!selectedData || selectedData.kind !== 'llm') return null
+    const enabled = selectedData.vision?.enabled === true
+    const paths = selectedData.vision?.imagePaths ?? []
+    const detail = selectedData.vision?.detail ?? 'high'
+    const setVision = (patch: { enabled?: boolean; imagePaths?: string[]; detail?: 'high' | 'low' }): void => {
+      const nextEnabled = patch.enabled ?? enabled
+      const nextPaths = patch.imagePaths ?? paths
+      const nextDetail = patch.detail ?? detail
+      if (!nextEnabled && nextPaths.length === 0) {
+        updateSelectedData({ vision: undefined })
+        return
+      }
+      updateSelectedData({
+        vision: {
+          enabled: nextEnabled,
+          ...(nextPaths.length > 0 ? { imagePaths: nextPaths } : {}),
+          detail: nextDetail,
+        },
+      })
+    }
+    const splitVisionPaths = (value: string): string[] => {
+      const seen = new Set<string>()
+      const result: string[] = []
+      for (const line of value.split(/\r?\n/)) {
+        const path = line.trim()
+        if (path === '' || seen.has(path)) continue
+        seen.add(path)
+        result.push(path)
+        if (result.length >= 8) break
+      }
+      return result
+    }
+    return (
+      <div className="wfc-context-editor wfc-vision-editor">
+        <label className="wfc-field wfc-check">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => setVision({ enabled: event.target.checked })}
+          />
+          <span>{t('inspector.visionEnabled')}</span>
+        </label>
+        <label className="wfc-field">
+          <span>{t('inspector.visionPaths')}</span>
+          <textarea
+            rows={3}
+            value={paths.join('\n')}
+            onChange={(event) => setVision({ imagePaths: splitVisionPaths(event.target.value) })}
+            placeholder={t('inspector.visionPlaceholder')}
+            spellCheck={false}
+          />
+        </label>
+        {enabled && (
+          <label className="wfc-field">
+            <span>{t('inspector.visionDetail')}</span>
+            <select
+              value={detail}
+              onChange={(event) => setVision({ detail: event.target.value === 'low' ? 'low' : 'high' })}
+            >
+              <option value="high">{t('inspector.visionDetailHigh')}</option>
+              <option value="low">{t('inspector.visionDetailLow')}</option>
+            </select>
+          </label>
+        )}
+        <small>{t('inspector.visionHint')}</small>
+        {enabled && <small>{t('inspector.visionDetailHint')}</small>}
+        {enabled && paths.length === 0 && <small className="wfc-context-warn">{t('inspector.visionEmpty')}</small>}
       </div>
     )
   }
@@ -4243,6 +4335,7 @@ function StudioPage({ locale }: StudioPageProps) {
                 <>
                   {renderLlmPromptEditor()}
                   {renderLlmContextEditor()}
+                  {renderLlmVisionEditor()}
                   {renderLlmModelSourceEditor()}
                   <label className="wfc-field">
                     <span>{t('inspector.temperature')}</span>

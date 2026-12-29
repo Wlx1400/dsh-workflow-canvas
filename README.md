@@ -8,7 +8,7 @@
 
 > 历史截图说明：下文部分验证截图产生于更名之前，保留当时的界面标题作为历史记录；当前界面以本图为准。
 
-> 当前状态（2026-12-30 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。20 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A/B/C、AI 生成 Schema 与模型变量（Block E），2026-12-30 完成 Jinja2 提示模板（Block F 部分）与上下文/引用（Block D）（见 [LLM 节点](docs/LLM-NODE.md)）。
+> 当前状态（2026-12-30 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。21 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A/B/C、AI 生成 Schema 与模型变量（Block E），2026-12-30 完成 Jinja2 提示模板、上下文/引用（Block D）与视觉图片输入（Block F 部分）（见 [LLM 节点](docs/LLM-NODE.md)）。
 
 ## P1 首批进展（2026-12-28）
 
@@ -107,7 +107,7 @@
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 
-## LLM 节点增强（Dify 对齐 Block A/B/C/D、AI 生成、模型变量与 Jinja2，2026-12-29/30）
+## LLM 节点增强（Dify 对齐 Block A/B/C/D、AI 生成、模型变量、Jinja2 与视觉，2026-12-29/30）
 
 - **多角色提示消息**：LLM Inspector 改为可排序的消息列表（system/user/assistant，可多条），每条消息支持变量；旧 `systemPrompt` + `prompt` 工作流自动折叠为消息并可继续运行；Dify DSL 导入/导出保留角色与顺序。
 - **模型参数**：temperature、max_tokens（`maxTokens`）、reasoning_effort（沿用节点级模型覆盖）。DSH 当前未暴露 top_p/频率惩罚/存在惩罚，默认 pi-ai 适配器拒绝 stop，因此这些控件暂不提供并在 Dify DSL 导入时给出 warning。
@@ -118,7 +118,8 @@
 - **模型变量（Block E）**：工具栏「模型变量」面板管理环境变量 LLM 类型（变量名、provider/model、温度、最大 Token、推理强度、说明）；LLM Inspector 新增「使用工作流环境变量模型（共享）」，多个 LLM 节点按名称引用同一模型配置。变量带 completion 参数时覆盖节点参数，否则节点参数回退；缺失变量报 `LLM_ENV_MODEL_NOT_FOUND`（不调用模型）。Dify DSL 双向映射 `environment_variables` 与 `model_selector`；当前仅支持 LLM 类型。真实 DSH 已验证创建 `SHARED_MODEL`、绑定 LLM 并成功运行（904 ms），测试后恢复默认数据。
 - **Jinja2 模板（Block F 部分）**：每条提示消息可切换 Jinja2，模板使用映射的输入变量（如 `q = {{input}}`）；支持 `{% for %}`、`{% if %}`、常用过滤器，JSON 数组/对象自动解析为可遍历值，未定义变量严格报错；变量重命名同步替换模板标签中的名称。渲染失败返回 `LLM_JINJA2_RENDER_ERROR`（不调用模型）。Dify DSL 双向映射 `edition_type`/`jinja2_text` 与 `prompt_config.jinja2_variables`。真实 DSH 已验证条件与映射渲染，运行成功 803 ms，输出以 `JINJA2-OK` 开头。
 - **上下文与引用（Block D）**：LLM Inspector 新增上下文开关与变量输入，可一键在最后一条普通用户消息中插入 `{{#context#}}`；普通消息/旧字段按字面注入上下文，知识检索 `result` 别名提供检索文本，`sources` 自动写入 LLM 的 `citations` 字段并在运行结果中显示「引用来源」。Dify DSL 双向映射 `context.variable_selector` 与知识检索 `result`。真实 DSH 已验证从临时知识库检索并引用，运行成功 598 ms（LLM 594 ms），引用来源为「上下文说明#1」。
-- 详见 [docs/LLM-NODE.md](docs/LLM-NODE.md)（含 Dify 文档逐项覆盖矩阵与下一块计划）、[docs/ERROR-HANDLING.md](docs/ERROR-HANDLING.md)、[docs/MODEL-VARIABLES.md](docs/MODEL-VARIABLES.md)、[docs/JINJA2.md](docs/JINJA2.md) 与 [docs/CONTEXT-CITATIONS.md](docs/CONTEXT-CITATIONS.md)；新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs`、`tests/error-handling-smoke.mjs`、`tests/environment-variables-smoke.mjs`、`tests/jinja2-smoke.mjs`、`tests/context-citations-smoke.mjs`。
+- **视觉/图片输入（Block F 部分）**：LLM Inspector 新增视觉开关、本地图片路径（每行一个，最多 8 张）与图片细节；运行时经 `ctx.attachments.saveImage` 转为附件，作为 DSH 图片内容块附加到最后一条 user 消息。文本模型由 DSH 自动降级为占位文本。Dify DSL 保留 `vision` 启用状态与 detail，文件变量/选择器不迁移并 warning。真实 DSH 默认模型识别测试图片 `VISION-42`，运行成功 852 ms（LLM 849 ms）。
+- 详见 [docs/LLM-NODE.md](docs/LLM-NODE.md)（含 Dify 文档逐项覆盖矩阵与下一块计划）、[docs/ERROR-HANDLING.md](docs/ERROR-HANDLING.md)、[docs/MODEL-VARIABLES.md](docs/MODEL-VARIABLES.md)、[docs/JINJA2.md](docs/JINJA2.md)、[docs/CONTEXT-CITATIONS.md](docs/CONTEXT-CITATIONS.md) 与 [docs/VISION.md](docs/VISION.md)；新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs`、`tests/error-handling-smoke.mjs`、`tests/environment-variables-smoke.mjs`、`tests/jinja2-smoke.mjs`、`tests/context-citations-smoke.mjs`、`tests/vision-smoke.mjs`。
 
 ![DSH Workflow Canvas LLM 节点多角色消息与推理内容](docs/screenshot-llm-node.jpg)
 
@@ -142,6 +143,10 @@
 
 ![DSH Workflow Canvas 上下文注入运行结果](docs/screenshot-context.jpg)
 
+![DSH Workflow Canvas 视觉图片输入配置](docs/screenshot-vision.jpg)
+
+![DSH Workflow Canvas 默认模型识别测试图片 VISION-42](docs/screenshot-vision-run.jpg)
+
 ## P0 验证状态（2026-12-28）
 
 - 类型检查、构建、Host 冒烟、Client bundle 冒烟全部通过；
@@ -159,7 +164,7 @@
 
 - `git clone https://github.com/Wlx1400/dsh-workflow-canvas.git`
 - 或在 GitHub 页面点击 **Code → Download ZIP**。
-- 或从 [Releases v0.8.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.8.0) 下载 **Source code (zip)**（含 LLM 节点 Block A/B/C/D、AI 生成 Schema、模型变量、Jinja2、上下文与引用，以及 [LLM-NODE.md](docs/LLM-NODE.md)、[ERROR-HANDLING.md](docs/ERROR-HANDLING.md)、[MODEL-VARIABLES.md](docs/MODEL-VARIABLES.md)、[JINJA2.md](docs/JINJA2.md)、[CONTEXT-CITATIONS.md](docs/CONTEXT-CITATIONS.md)）。
+- 或从 [Releases v0.9.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.9.0) 下载 **Source code (zip)**（含 LLM 节点 Block A/B/C/D、AI 生成 Schema、模型变量、Jinja2、上下文与引用、视觉图片输入，以及 [LLM-NODE.md](docs/LLM-NODE.md)、[ERROR-HANDLING.md](docs/ERROR-HANDLING.md)、[MODEL-VARIABLES.md](docs/MODEL-VARIABLES.md)、[JINJA2.md](docs/JINJA2.md)、[CONTEXT-CITATIONS.md](docs/CONTEXT-CITATIONS.md)、[VISION.md](docs/VISION.md)）。
 - 在 DSH 的「插件」页添加本地目录，或在 Agent 中用 `plugin_manager install_bundle` 指向克隆/解压后的目录。
 - 安装后插件行为 `workflow-canvas`，侧栏入口显示 **DSH Workflow Canvas**；数据默认保存在 `~/.dsh/workflow-canvas/`。
 

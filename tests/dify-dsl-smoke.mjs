@@ -360,6 +360,10 @@ const llmExtra = importDifyDsl({
                 additionalProperties: false,
               },
             },
+            vision: {
+              enabled: true,
+              configs: { variable_selector: ['sys', 'files'], detail: 'low' },
+            },
           },
         },
         { id: 'e', type: 'custom', data: { type: 'end' } },
@@ -381,6 +385,7 @@ assert.deepEqual(extra.promptMessages, [
 ])
 assert.deepEqual(extra.jinja2Variables, [{ name: 'y', value: '{{input}}' }])
 assert.deepEqual(extra.context, { enabled: true, variable: '{{input}}' })
+assert.deepEqual(extra.vision, { enabled: true, detail: 'low' })
 assert.equal(extra.temperature, 0.7)
 assert.equal(extra.maxTokens, 256)
 assert.equal(extra.reasoningEffort, 'high')
@@ -394,6 +399,7 @@ assert.deepEqual(JSON.parse(extra.structuredOutputSchema), {
 })
 assert.ok(warningIncluded(llmExtra.warnings, /Jinja2 输入变量「missing」缺少 value_selector/))
 assert.ok(warningIncluded(llmExtra.warnings, /启用了 context.*没有 \{\{#context#\}\}/))
+assert.ok(warningIncluded(llmExtra.warnings, /vision 已保留启用状态与 detail/))
 assert.ok(warningIncluded(llmExtra.warnings, /role="tool"/))
 assert.ok(warningIncluded(llmExtra.warnings, /top_p/))
 assert.ok(warningIncluded(llmExtra.warnings, /stop/))
@@ -414,6 +420,10 @@ assert.deepEqual(llmExtraNode.data.prompt_config, {
   jinja2_variables: [{ variable: 'y', value_selector: ['sys', 'query'] }],
 })
 assert.deepEqual(llmExtraNode.data.context, { enabled: true, variable_selector: ['sys', 'query'] })
+assert.deepEqual(llmExtraNode.data.vision, {
+  enabled: true,
+  configs: { variable_selector: ['sys', 'files'], detail: 'low' },
+})
 assert.equal(llmExtraNode.data.model.completion_params.max_tokens, 256)
 assert.equal(llmExtraNode.data.model.completion_params.reasoning_effort, 'high')
 assert.equal(llmExtraNode.data.model.completion_params.stop, undefined)

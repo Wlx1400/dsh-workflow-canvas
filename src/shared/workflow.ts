@@ -102,6 +102,13 @@ export interface LlmContextConfig {
   variable?: string
 }
 
+/** LLM node vision input (DSH adaptation of Dify `vision`): local image paths sent as DSH image blocks. */
+export interface LlmVisionConfig {
+  enabled: boolean
+  imagePaths?: string[]
+  detail?: 'high' | 'low'
+}
+
 /** Node kinds that expose Dify-style error handling in the editor. */
 export const ERROR_HANDLING_NODE_KINDS: readonly StudioNodeKind[] = ['llm', 'http', 'code', 'agent']
 
@@ -198,6 +205,8 @@ export interface StudioNodeData {
   jinja2Variables?: LlmJinja2Variable[]
   /** LLM node: Dify `context` input selector; normal messages replace `{{#context#}}` with its text. */
   context?: LlmContextConfig
+  /** LLM node: local image inputs sent through DSH's attachment-aware LLM messages. */
+  vision?: LlmVisionConfig
   /** LLM node: optional explicit route override; otherwise the DSH default model is used. */
   provider?: string
   model?: string
@@ -793,6 +802,23 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
             nodeData.context = {
               enabled: contextEnabled,
               ...(contextVariable !== '' ? { variable: contextVariable } : {}),
+            }
+          }
+        }
+        if (isRecord(data.vision)) {
+          const rawPaths = Array.isArray(data.vision.imagePaths) ? data.vision.imagePaths : []
+          const imagePaths: string[] = []
+          for (const rawPath of rawPaths.slice(0, 32)) {
+            const path = boundedString(rawPath, 2000)?.trim() ?? ''
+            if (path !== '' && !imagePaths.includes(path)) imagePaths.push(path)
+            if (imagePaths.length >= 8) break
+          }
+          const detail = data.vision.detail === 'low' ? 'low' : data.vision.detail === 'high' ? 'high' : undefined
+          if (data.vision.enabled === true || imagePaths.length > 0) {
+            nodeData.vision = {
+              enabled: data.vision.enabled === true,
+              ...(imagePaths.length > 0 ? { imagePaths } : {}),
+              ...(detail ? { detail } : {}),
             }
           }
         }

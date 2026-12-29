@@ -1044,7 +1044,11 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
           warnings.push('LLM 节点的 context 不是对象，已忽略')
         }
         if (isRecord(entry.data.vision) && entry.data.vision.enabled === true) {
-          warnings.push('LLM 节点的 vision（视觉）不支持，已忽略')
+          const configs = isRecord(entry.data.vision.configs) ? entry.data.vision.configs : undefined
+          const detailRaw = asString(configs?.detail)?.toLowerCase()
+          const detail = detailRaw === 'low' ? 'low' : detailRaw === 'high' ? 'high' : undefined
+          nodeData.vision = { enabled: true, ...(detail ? { detail } : {}) }
+          warnings.push('Dify LLM 的 vision 已保留启用状态与 detail，但文件变量/选择器不迁移；请在本插件 LLM 节点填写本地图片路径')
         }
         if (entry.data.memory !== undefined) {
           warnings.push('LLM 节点的 memory（对话历史）不支持，已忽略')
@@ -1498,6 +1502,15 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
           enabled: data.context?.enabled === true,
           variable_selector: contextSelector ?? [],
         }
+        const visionData: Record<string, unknown> = { enabled: false }
+        if (data.vision?.enabled === true) {
+          visionData.enabled = true
+          visionData.configs = {
+            variable_selector: ['sys', 'files'],
+            detail: data.vision.detail === 'low' ? 'low' : 'high',
+          }
+          warnings.push(`LLM 节点「${data.title || node.id}」的视觉输入使用 DSH 本地图片路径，导出后需在 Dify 侧重新选择文件变量`)
+        }
         const completionParams: Record<string, unknown> = {}
         if (typeof data.temperature === 'number') completionParams.temperature = data.temperature
         if (typeof data.maxTokens === 'number') completionParams.max_tokens = data.maxTokens
@@ -1544,7 +1557,7 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
               completion_params: completionParams,
             },
             context: contextData,
-            vision: { enabled: false },
+            vision: visionData,
             ...structuredData,
             ...modelSelectorData,
             ...promptConfigData,

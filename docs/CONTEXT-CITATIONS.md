@@ -105,16 +105,16 @@ LLM Inspector 的提示消息区下方新增「上下文」区：
 
 ## 6. 限制与差异
 
-- DSH LLM 接口当前只发送文本内容；上下文仅支持文本注入，不支持 Dify 的文件/图片/Array 多模态上下文。
+- DSH LLM 支持图片/文件内容块（图片视觉见 [VISION.md](./VISION.md)）；上下文槽位本身仅支持文本注入，不支持 Dify 的文件/图片/Array 多模态上下文。
 - `citations` 是插件步骤字段，不是 Dify 的 `retriever_resources` 流式事件；没有单独的引用 SSE 事件，运行历史回放用步骤字段。
 - 只有显式节点字段引用才会关联来源；通过 `{{input}}` 间接传入检索结果时不会自动推导来源节点。
 - 一个 LLM 节点只有一个上下文引用；多知识库/多路检索需先合并文本，或用多个节点。
 - 上下文变量不是 Dify selector 的完整类型系统；不处理知识检索原始对象数组的 summary/元数据。
 - Jinja2 消息不自动替换 `{{#context#}}`；需要显式映射（例如 `ctx = {{#knowledge_1.result#}}`）。
-- 视觉/文件（`vision`）、Chatflow 记忆、Dify `context` 中的文件及引用 UI 的完整交互未实现。
+- 视觉（本地图片路径）已另行实现（见 [VISION.md](./VISION.md)）；Dify 文件变量/运行前上传、Chatflow 记忆、`context` 中的文件及完整引用 UI 未实现。
 - Dify 知识检索 `dataset_ids` 仍不迁移；真实 Dify 知识库需在 DSH 重建/重绑。
 
 ## 7. 下一步
 
-- **Block F 剩余：文件/视觉** —— 评估 DSH LLM 的消息内容能力；在 DSH 支持前记录限制，不伪造附件输入。
+- **Block F 剩余：Dify 文件变量/运行前上传与通用文件内容块** —— 本地图片视觉已完成（见 [VISION.md](./VISION.md)）。
 - **相关的工作流级功能**：Dify 的 Question Classifier、Parameter Extractor、Tool、Iteration/Loop、Document Extractor、List Operator 等节点，以及 Chatflow 专属记忆。

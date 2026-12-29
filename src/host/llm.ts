@@ -62,6 +62,8 @@ export interface ModelCallRequest {
   temperature?: number
   /** Optional output cap forwarded as DSH GenerateOptions.maxTokens. */
   maxTokens?: number
+  /** Resolved DSH image attachment refs to attach to the last user prompt. */
+  images?: ReadonlyArray<Record<string, unknown>>
   /** When true, split `<think>…</think>` tags from the text stream into reasoning. */
   separateReasoning?: boolean
   /** Optional sink for visible text deltas, invoked synchronously per `text-delta` chunk. */
@@ -231,6 +233,45 @@ function buildDshPromptMessages(
   return out
 }
 
+/**
+ * Attach image blocks to the last user message of a DSH request. DSH accepts
+ * image blocks in user content; when a prompt has no user message, a new
+ * durable user message carrying only the images is appended.
+ */
+function attachImagesToMessages(
+  messages: Record<string, unknown>[],
+  images: ReadonlyArray<Record<string, unknown>> | undefined,
+): Record<string, unknown>[] {
+  const blocks = (images ?? [])
+    .filter((image) => isRecord(image))
+    .map((image) => ({ type: 'image', attachment: image }))
+  if (blocks.length === 0) return messages
+  let index = -1
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'user') {
+      index = i
+      break
+    }
+  }
+  if (index >= 0) {
+    return messages.map((message, current) => {
+      if (current !== index) return message
+      const content = Array.isArray(message.content) ? [...message.content as unknown[]] : []
+      content.push(...blocks)
+      return { ...message, content }
+    })
+  }
+  return [
+    ...messages,
+    {
+      id: randomUUID(),
+      role: 'user',
+      content: blocks,
+      source: { kind: 'user' },
+    },
+  ]
+}
+
 function longestTagPrefixSuffix(value: string, tag: string): number {
   const max = Math.min(value.length, tag.length - 1)
   for (let length = max; length > 0; length--) {
@@ -315,12 +356,16 @@ export async function callModel(
     ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
   })
   const explicitMessages = Array.isArray(request.messages) && request.messages.length > 0
-  const dshMessages = explicitMessages
+  let dshMessages = explicitMessages
     ? buildDshPromptMessages(request.messages as LlmPromptMessage[], selection)
     : [{ role: 'user', content: [{ type: 'text', text: request.userText ?? '' }] }]
-  if (explicitMessages && dshMessages.length === 0) {
+  const imageAttachments = Array.isArray(request.images)
+    ? request.images.filter((image): image is Record<string, unknown> => isRecord(image))
+    : []
+  if (explicitMessages && dshMessages.length === 0 && imageAttachments.length === 0) {
     throw new StudioError('LLM 提示词为空：至少需要一条非空消息', 'LLM_PROMPT_EMPTY', 400)
   }
+  dshMessages = attachImagesToMessages(dshMessages, imageAttachments)
   const options: Record<string, unknown> = {
     provider: selection.provider,
     model: selection.model,

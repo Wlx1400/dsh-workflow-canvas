@@ -1,5 +1,7 @@
 import { StudioError } from './errors'
 import { callModel, type ModelCallUsage } from './llm'
+import { readFile } from 'node:fs/promises'
+import { basename, extname } from 'node:path'
 import { executeCode } from './code-node'
 import { executeHttp } from './http-node'
 import { executeAgentNode } from './agent-node'
@@ -51,6 +53,13 @@ function templateContext(exec: NodeExecutionInput): TemplateContext {
 
 const CONTEXT_PLACEHOLDER = /\{\{\s*#\s*context\s*#\s*\}\}/
 const NODE_REFERENCE = /^\{\{\s*#\s*(?:nodes\.)?([A-Za-z0-9_-]+)\.[^{}]+#\s*\}\}$/
+const VISION_MEDIA_TYPES: Readonly<Record<string, string>> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+}
 
 /**
  * Resolve a normal prompt template, substituting Dify's `{{#context#}}`
@@ -67,6 +76,57 @@ function resolveContextSources(reference: string, outputs: TemplateContext['outp
   const match = reference.trim().match(NODE_REFERENCE)
   if (!match) return ''
   return outputs[match[1]]?.sources ?? ''
+}
+
+interface AttachmentServiceLike {
+  saveImage?: (input: { data: Uint8Array; mediaType: string; name?: string }) => Promise<unknown>
+}
+
+/**
+ * Read configured local images and turn them into DSH attachment references.
+ * Dify file variables/upload are not available in this workflow model; these
+ * paths are the plugin's explicit local-image adaptation.
+ */
+async function resolveVisionImages(
+  exec: NodeExecutionInput,
+  imagePaths: readonly string[] | undefined,
+): Promise<Array<Record<string, unknown>>> {
+  const paths = (imagePaths ?? []).map((path) => path.trim()).filter((path) => path !== '')
+  if (paths.length === 0) return []
+  const rawAttachments = exec.ctx.get('attachments')
+  if (!rawAttachments || typeof rawAttachments !== 'object' || Array.isArray(rawAttachments)) {
+    throw new StudioError('DSH 附件服务不可用（ctx.attachments），无法发送图片', 'LLM_VISION_UNAVAILABLE', 503)
+  }
+  const attachments = rawAttachments as AttachmentServiceLike
+  if (typeof attachments.saveImage !== 'function') {
+    throw new StudioError('DSH 附件服务不支持图片保存（saveImage），无法发送图片', 'LLM_VISION_UNAVAILABLE', 503)
+  }
+  const images: Array<Record<string, unknown>> = []
+  for (const path of paths) {
+    const extension = extname(path).toLowerCase()
+    const mediaType = VISION_MEDIA_TYPES[extension]
+    if (!mediaType) {
+      throw new StudioError(`不支持的图片格式：${extension || path}（支持 png/jpeg/webp/gif）`, 'LLM_VISION_UNSUPPORTED_TYPE', 400)
+    }
+    let bytes: Buffer
+    try {
+      bytes = await readFile(path)
+    } catch {
+      throw new StudioError(`无法读取图片文件：${path}`, 'LLM_VISION_FILE_NOT_FOUND', 400)
+    }
+    try {
+      const ref = await attachments.saveImage({ data: new Uint8Array(bytes), mediaType, name: basename(path) })
+      if (!ref || typeof ref !== 'object' || Array.isArray(ref)) throw new Error('附件服务未返回图片引用')
+      images.push(ref as Record<string, unknown>)
+    } catch (error) {
+      throw new StudioError(
+        `图片附件保存失败：${error instanceof Error ? error.message : String(error)}`,
+        'LLM_VISION_ATTACHMENT_FAILED',
+        400,
+      )
+    }
+  }
+  return images
 }
 
 const executors: Record<StudioNodeKind, NodeExecutor> = {
@@ -125,6 +185,9 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       contextText = resolveTemplate(contextVariable, context)
       citations = resolveContextSources(contextVariable, context.outputs)
     }
+    const visionImages = data.vision?.enabled === true
+      ? await resolveVisionImages(exec, data.vision.imagePaths)
+      : []
     const promptMessageList = Array.isArray(data.promptMessages) ? data.promptMessages : []
     const useMessages = promptMessageList.length > 0
     const hasJinja2 = useMessages && promptMessageList.some((message) => message.editionType === 'jinja2')
@@ -161,6 +224,7 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       ...(reasoningEffort ? { reasoningEffort } : {}),
       ...(typeof temperature === 'number' ? { temperature } : {}),
       ...(typeof maxTokens === 'number' ? { maxTokens } : {}),
+      ...(visionImages.length > 0 ? { images: visionImages } : {}),
       ...(data.separateReasoning === true ? { separateReasoning: true } : {}),
       ...(exec.signal ? { signal: exec.signal } : {}),
       ...(exec.emit

@@ -1,8 +1,11 @@
 import { StudioError } from './errors'
-import { executeNode, type NodeExecutionOutcome } from './nodes'
+import type { NodeExecutionOutcome } from './nodes'
+import { runNodeAttempts } from './node-runner'
+import { defaultFallbackOutcome, isCancellationError } from './error-handling'
 import type { StudioHostConfig } from './storage'
 import type { StudioRunEvent } from '../shared/run-events'
 import type {
+  StudioErrorStrategy,
   StudioRunResult,
   StudioRunStep,
   StudioWorkflow,
@@ -66,9 +69,9 @@ export async function runSingleNode(
   // Upstream never runs: empty variables/outputs for this single execution.
   const variables: Record<string, string> = {}
   const outputs: Record<string, Record<string, string>> = {}
-  let outcome: NodeExecutionOutcome
+  let attempt: Awaited<ReturnType<typeof runNodeAttempts>>
   try {
-    outcome = await executeNode(node.type, { node, input: runInput, variables, outputs, config, ctx, ...(onEvent ? { emit } : {}), ...(signal ? { signal } : {}) })
+    attempt = await runNodeAttempts({ node, input: runInput, variables, outputs, config, ctx, ...(onEvent ? { emit } : {}), ...(signal ? { signal } : {}) })
   } catch (error) {
     // A node that failed because the run was cancelled surfaces as
     // RUN_CANCELLED, never as a wrapped "node ... failed" error.
@@ -80,6 +83,20 @@ export async function runSingleNode(
     throw new StudioError(`节点「${node.data.title}」失败：${message}`, 'NODE_ERROR', 500)
   }
   if (signal?.aborted) throw cancelled()
+  let outcome: NodeExecutionOutcome
+  let fallback: StudioErrorStrategy | undefined
+  if (attempt.outcome) {
+    outcome = attempt.outcome
+  } else {
+    const error = attempt.error ?? new StudioError('节点执行失败', 'NODE_ERROR', 500)
+    if (!isCancellationError(error) && node.data.errorStrategy === 'default-value') {
+      const fallbackOutcome = defaultFallbackOutcome(node, error)
+      outcome = { text: fallbackOutcome.text, fields: fallbackOutcome.fields }
+      fallback = 'default-value'
+    } else {
+      throw new StudioError(`节点「${node.data.title}」失败：${error.message}`, error.code, error.status)
+    }
+  }
   const ms = Date.now() - startedAt
   outputs[node.id] = { text: outcome.text, ...(outcome.fields ?? {}) }
   const step: StudioRunStep = {
@@ -94,6 +111,8 @@ export async function runSingleNode(
   if (outcome.fields && Object.keys(outcome.fields).length > 0) step.fields = { ...outcome.fields }
   if (outcome.provider) step.provider = outcome.provider
   if (outcome.model) step.model = outcome.model
+  if (attempt.retries > 0) step.retries = attempt.retries
+  if (fallback) step.fallback = fallback
 
   emit({ type: 'node-end', at: Date.now(), nodeId: node.id, step })
 

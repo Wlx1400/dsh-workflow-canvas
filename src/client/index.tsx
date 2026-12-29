@@ -21,18 +21,26 @@ import flowCss from '@xyflow/react/dist/style.css'
 import studioCss from './studio.css'
 import {
   COMPARISON_OPERATORS,
+  ERROR_HANDLING_NODE_KINDS,
   HTTP_METHODS,
   LLM_PROMPT_ROLES,
+  STUDIO_DEFAULT_VALUE_TYPES,
   STUDIO_NODE_KINDS,
+  STUDIO_RETRY_DEFAULTS,
   defaultWorkflow,
+  defaultErrorOutputs,
   effectiveLlmPromptMessages,
   structuredOutputPropertyNames,
   type ComparisonOperator,
   type IfElseCondition,
   type LlmPromptMessage,
   type LlmPromptRole,
+  type StudioDefaultValue,
+  type StudioDefaultValueType,
+  type StudioErrorStrategy,
   type StudioNodeData,
   type StudioNodeKind,
+  type StudioRetryConfig,
   type StudioRunResult,
   type StudioWorkflow,
   type VariableAssignment,
@@ -53,6 +61,20 @@ const DEFAULT_STRUCTURED_OUTPUT_SCHEMA = JSON.stringify({
   required: ['result'],
   additionalProperties: false,
 }, null, 2)
+const ERROR_HANDLING_KINDS = ERROR_HANDLING_NODE_KINDS as readonly string[]
+const STRUCTURED_DEFAULT_VALUE_TYPES = STUDIO_DEFAULT_VALUE_TYPES.filter((type) => type !== 'array[file]')
+
+function clampIntegerInput(raw: string, min: number, max: number, fallback: number): number {
+  const value = Number(raw)
+  if (raw.trim() === '' || !Number.isFinite(value)) return fallback
+  return Math.min(max, Math.max(min, Math.round(value)))
+}
+
+function clampNumberInput(raw: string, min: number, max: number, fallback: number): number {
+  const value = Number(raw)
+  if (raw.trim() === '' || !Number.isFinite(value)) return fallback
+  return Math.min(max, Math.max(min, value))
+}
 
 type RunMark = 'running' | 'done' | 'error'
 const RunMarksContext = createContext<Record<string, RunMark>>({})
@@ -229,6 +251,11 @@ const zh = {
   'run.reasoning': '推理过程',
   'run.nodeRunning': '执行中…',
   'run.nodeDone': '完成',
+  'run.nodeError': '异常',
+  'run.retrying': '重试中',
+  'run.retries': '重试',
+  'run.fallbackDefault': '默认值',
+  'run.fallbackFailBranch': '异常分支',
   'run.defaultInput': '请输入要处理的内容',
   'run.confirmReload': '有未保存的修改，确定重新加载？',
   'status.loading': '正在加载工作流…',
@@ -328,6 +355,30 @@ const zh = {
   'inspector.schemaMustObject': 'Schema 必须是一个 JSON 对象',
   'inspector.schemaFieldsUnsupported': '当前 Schema 无法用字段编辑器展示（根需为 object 且 properties 为对象），请在 JSON Schema 中编辑。',
   'inspector.structuredOutputResultHint': '运行成功后，校验后的 JSON 作为 text 与 structured_output 字段输出；顶层字段可用 {{#nodes.<id>.structured_output.<field>#}} 引用。',
+  'inspector.errorHandling': '异常处理',
+  'inspector.errorHandlingHint': '重试耗尽后按策略继续；异常分支需要从节点下方的「异常」出口连接到处理节点。',
+  'inspector.retryOnFailure': '失败时重试',
+  'inspector.retryMax': '最大重试次数（1–10）',
+  'inspector.retryInterval': '重试间隔（毫秒，100–5000）',
+  'inspector.retryBackoff': '指数退避',
+  'inspector.retryBackoffHint': '开启后每次重试的等待时间按退避乘数递增，并受最大间隔限制；关闭时使用固定间隔。',
+  'inspector.retryMultiplier': '退避乘数（1–10）',
+  'inspector.retryMaxInterval': '最大退避间隔（毫秒）',
+  'inspector.retryHint': '仅网络、模型服务、超时与 5xx 等瞬时失败会自动重试；取消和确定性配置错误不重试。',
+  'inspector.errorStrategy': '异常处理策略',
+  'inspector.errorStrategyNone': '中断运行（默认）',
+  'inspector.errorStrategyDefault': '使用默认值继续',
+  'inspector.errorStrategyFailBranch': '走异常分支',
+  'inspector.defaultValues': '失败时的默认输出',
+  'inspector.defaultValuesHint': '仅策略为「使用默认值继续」时生效；text 作为下一节点的输入，其它字段通过 {{#nodes.<id>.<字段>#}} 引用。',
+  'inspector.defaultValueAdd': '+ 添加默认输出',
+  'inspector.defaultValueRemove': '删除',
+  'inspector.defaultValueKey': '输出字段',
+  'inspector.defaultValueType': '类型',
+  'inspector.defaultValueValue': '默认值',
+  'inspector.defaultValueKeyPlaceholder': '字段名',
+  'inspector.failBranchHint': '请把节点下方的「异常」出口连接到处理节点。发生失败时，该节点会输出 error_message（错误信息）和 error_type（错误代码），并沿异常分支继续。',
+  'inspector.defaultValueErrorsHint': '失败时还会自动输出 error_message 与 error_type；默认值的类型信息会保留在 Dify DSL 中。',
   'inspector.vars': '可用变量',
   'inspector.varInput': '上游输出',
   'inspector.varPrefix': '变量',
@@ -527,6 +578,11 @@ const en: Record<keyof typeof zh, string> = {
   'run.reasoning': 'Reasoning',
   'run.nodeRunning': 'running…',
   'run.nodeDone': 'done',
+  'run.nodeError': 'error',
+  'run.retrying': 'retrying',
+  'run.retries': 'retries',
+  'run.fallbackDefault': 'default value',
+  'run.fallbackFailBranch': 'fail branch',
   'run.defaultInput': 'Enter the text to process',
   'run.confirmReload': 'There are unsaved changes. Reload anyway?',
   'status.loading': 'Loading workflow…',
@@ -626,6 +682,30 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.schemaMustObject': 'Schema must be a JSON object',
   'inspector.schemaFieldsUnsupported': 'This schema cannot be shown in the field editor (root must be object with object properties); edit it in JSON Schema.',
   'inspector.structuredOutputResultHint': 'On success the validated JSON is output as text and structured_output; top-level fields are available as {{#nodes.<id>.structured_output.<field>#}}.',
+  'inspector.errorHandling': 'Error handling',
+  'inspector.errorHandlingHint': 'After retries are exhausted, continue with the configured strategy; a fail branch needs an edge from the "error" outlet below the node.',
+  'inspector.retryOnFailure': 'Retry on failure',
+  'inspector.retryMax': 'Max retries (1–10)',
+  'inspector.retryInterval': 'Retry interval (ms, 100–5000)',
+  'inspector.retryBackoff': 'Exponential backoff',
+  'inspector.retryBackoffHint': 'When enabled, the wait grows by the backoff multiplier and is capped by the max interval; otherwise a fixed interval is used.',
+  'inspector.retryMultiplier': 'Backoff multiplier (1–10)',
+  'inspector.retryMaxInterval': 'Max backoff interval (ms)',
+  'inspector.retryHint': 'Only transient failures such as networks, model services, timeouts and 5xx responses are retried; cancellations and deterministic configuration errors are not.',
+  'inspector.errorStrategy': 'Fallback strategy',
+  'inspector.errorStrategyNone': 'Stop the run (default)',
+  'inspector.errorStrategyDefault': 'Continue with default values',
+  'inspector.errorStrategyFailBranch': 'Take the fail branch',
+  'inspector.defaultValues': 'Default outputs on failure',
+  'inspector.defaultValuesHint': 'Only used with "Continue with default values"; text becomes the next node input, other fields are referenced as {{#nodes.<id>.<field>#}}.',
+  'inspector.defaultValueAdd': '+ Add default output',
+  'inspector.defaultValueRemove': 'Remove',
+  'inspector.defaultValueKey': 'Output field',
+  'inspector.defaultValueType': 'Type',
+  'inspector.defaultValueValue': 'Default value',
+  'inspector.defaultValueKeyPlaceholder': 'Field name',
+  'inspector.failBranchHint': 'Connect the "error" outlet below the node to an error handler. On failure the node exposes error_message and error_type, then continues along the fail branch.',
+  'inspector.defaultValueErrorsHint': 'On failure error_message and error_type are always added; default value types are preserved in Dify DSL.',
   'inspector.vars': 'Available variables',
   'inspector.varInput': 'upstream output',
   'inspector.varPrefix': 'variable',
@@ -689,7 +769,7 @@ interface LiveRunNode {
   nodeType: StudioNodeKind
   title: string
   index: number
-  status: 'running' | 'done'
+  status: 'running' | 'done' | 'error'
 }
 
 interface LiveRunState {
@@ -697,6 +777,8 @@ interface LiveRunState {
   nodes: LiveRunNode[]
   tokens: Record<string, string>
   reasoning: Record<string, string>
+  /** Latest retry attempt per node, shown while that node is running. */
+  retries?: Record<string, { attempt: number; maxRetries: number; message: string }>
 }
 
 interface SavePayload {
@@ -1387,6 +1469,9 @@ function SchemaFieldsEditor({
 function edgeStyleFor(sourceHandle?: string | null): React.CSSProperties | undefined {
   if (sourceHandle === 'true') return { stroke: 'var(--dsw-alias-state-success-primary, #3aa675)' }
   if (sourceHandle === 'false') return { stroke: 'var(--dsw-alias-state-error-primary, #e5604d)' }
+  if (sourceHandle === 'fail-branch') {
+    return { stroke: 'var(--dsw-alias-state-warning-primary, #e59a3a)', strokeDasharray: '6 4' }
+  }
   return undefined
 }
 
@@ -1456,6 +1541,12 @@ function StudioNodeView({ id, data, selected }: NodeProps) {
       ) : d.kind !== 'end' && d.kind !== 'answer' ? (
         <Handle type="source" position={Position.Right} id="out" className="wfc-handle" />
       ) : null}
+      {d.errorStrategy === 'fail-branch' && d.kind !== 'end' && d.kind !== 'answer' && (
+        <>
+          <Handle type="source" position={Position.Bottom} id="fail-branch" className="wfc-handle wfc-handle-error" />
+          <span className="wfc-fail-branch-label" aria-hidden="true">error</span>
+        </>
+      )}
     </div>
   )
 }
@@ -1750,6 +1841,10 @@ function StudioPage({ locale }: StudioPageProps) {
           refs.push({ ref: `{{#nodes.${item.id}.structured_output.${key}#}}`, label: `${title} · structured_output.${key}` })
         }
       }
+      if (ERROR_HANDLING_KINDS.includes(data.kind) && data.errorStrategy) {
+        refs.push({ ref: `{{#nodes.${item.id}.error_type#}}`, label: `${title} · error_type` })
+        refs.push({ ref: `{{#nodes.${item.id}.error_message#}}`, label: `${title} · error_message` })
+      }
       if (data.kind === 'knowledge-retrieval') {
         refs.push({ ref: `{{#nodes.${item.id}.count#}}`, label: `${title} · count` })
         refs.push({ ref: `{{#nodes.${item.id}.sources#}}`, label: `${title} · sources` })
@@ -2004,6 +2099,233 @@ function StudioPage({ locale }: StudioPageProps) {
     )
   }
 
+  const updateErrorStrategy = (next: StudioErrorStrategy | 'none'): void => {
+    if (!selectedData || selectedId === null) return
+    const removeFailBranchEdges = (): void => {
+      setEdges((eds) => eds.filter((edge) => !(edge.source === selectedId && edge.sourceHandle === 'fail-branch')))
+    }
+    if (next === 'none') {
+      removeFailBranchEdges()
+      updateSelectedData({ errorStrategy: undefined, defaultValues: undefined })
+      return
+    }
+    if (next === 'default-value') {
+      removeFailBranchEdges()
+      const current = selectedData.defaultValues
+      const defaults = current && current.length > 0 ? current : defaultErrorOutputs(selectedData.kind)
+      updateSelectedData({ errorStrategy: 'default-value', defaultValues: defaults })
+      return
+    }
+    updateSelectedData({ errorStrategy: 'fail-branch', defaultValues: undefined })
+  }
+
+  const updateRetryConfig = (patch: Partial<StudioRetryConfig>): void => {
+    if (!selectedData) return
+    const current: StudioRetryConfig = selectedData.retryConfig ?? {
+      enabled: false,
+      maxRetries: STUDIO_RETRY_DEFAULTS.maxRetries,
+      retryIntervalMs: STUDIO_RETRY_DEFAULTS.retryIntervalMs,
+    }
+    updateSelectedData({ retryConfig: { ...current, ...patch } })
+  }
+
+  const renderErrorHandlingEditor = () => {
+    if (!selectedData || !ERROR_HANDLING_KINDS.includes(selectedData.kind)) return null
+    const retry = selectedData.retryConfig
+    const retryEnabled = retry?.enabled === true
+    const backoff = retry?.exponentialBackoff
+    const strategy = selectedData.errorStrategy ?? 'none'
+    const currentDefaults = selectedData.defaultValues
+    const defaults = currentDefaults && currentDefaults.length > 0
+      ? currentDefaults
+      : strategy === 'default-value' ? defaultErrorOutputs(selectedData.kind) : []
+    const setDefaults = (next: StudioDefaultValue[]): void => updateSelectedData({ defaultValues: next })
+    const patchDefault = (index: number, patch: Partial<StudioDefaultValue>): void => {
+      setDefaults(defaults.map((item, i) => i === index ? { ...item, ...patch } : item))
+    }
+    const patchBackoff = (patch: Partial<NonNullable<StudioRetryConfig['exponentialBackoff']>>): void => {
+      updateRetryConfig({
+        exponentialBackoff: {
+          enabled: backoff?.enabled ?? true,
+          multiplier: backoff?.multiplier ?? STUDIO_RETRY_DEFAULTS.backoffMultiplier,
+          maxIntervalMs: backoff?.maxIntervalMs ?? STUDIO_RETRY_DEFAULTS.backoffMaxIntervalMs,
+          ...patch,
+        },
+      })
+    }
+    return (
+      <div className="wfc-error-editor">
+        <div className="wfc-error-title">{t('inspector.errorHandling')}</div>
+        <p className="wfc-inspector-hint">{t('inspector.retryHint')}</p>
+        <label className="wfc-field wfc-check">
+          <input
+            type="checkbox"
+            checked={retryEnabled}
+            onChange={(event) => {
+              const checked = event.target.checked
+              if (checked) {
+                updateRetryConfig({
+                  enabled: true,
+                  maxRetries: retry?.maxRetries ?? STUDIO_RETRY_DEFAULTS.maxRetries,
+                  retryIntervalMs: retry?.retryIntervalMs ?? STUDIO_RETRY_DEFAULTS.retryIntervalMs,
+                  ...(backoff ? { exponentialBackoff: backoff } : {}),
+                })
+              } else {
+                updateRetryConfig({ enabled: false })
+              }
+            }}
+          />
+          <span>{t('inspector.retryOnFailure')}</span>
+        </label>
+        {retryEnabled && (
+          <>
+            <div className="wfc-error-grid">
+              <label className="wfc-field">
+                <span>{t('inspector.retryMax')}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  step={1}
+                  value={retry?.maxRetries ?? STUDIO_RETRY_DEFAULTS.maxRetries}
+                  onChange={(event) => updateRetryConfig({
+                    maxRetries: clampIntegerInput(event.target.value, 1, 10, retry?.maxRetries ?? STUDIO_RETRY_DEFAULTS.maxRetries),
+                  })}
+                />
+              </label>
+              <label className="wfc-field">
+                <span>{t('inspector.retryInterval')}</span>
+                <input
+                  type="number"
+                  min={100}
+                  max={5000}
+                  step={100}
+                  value={retry?.retryIntervalMs ?? STUDIO_RETRY_DEFAULTS.retryIntervalMs}
+                  onChange={(event) => updateRetryConfig({
+                    retryIntervalMs: clampIntegerInput(event.target.value, 100, 5000, retry?.retryIntervalMs ?? STUDIO_RETRY_DEFAULTS.retryIntervalMs),
+                  })}
+                />
+              </label>
+            </div>
+            <label className="wfc-field wfc-check">
+              <input
+                type="checkbox"
+                checked={backoff?.enabled === true}
+                onChange={(event) => patchBackoff({ enabled: event.target.checked })}
+              />
+              <span>{t('inspector.retryBackoff')}</span>
+            </label>
+            <p className="wfc-inspector-hint">{t('inspector.retryBackoffHint')}</p>
+            {backoff?.enabled === true && (
+              <div className="wfc-error-grid">
+                <label className="wfc-field">
+                  <span>{t('inspector.retryMultiplier')}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    step={0.1}
+                    value={backoff.multiplier}
+                    onChange={(event) => patchBackoff({
+                      multiplier: clampNumberInput(event.target.value, 1, 10, backoff.multiplier),
+                    })}
+                  />
+                </label>
+                <label className="wfc-field">
+                  <span>{t('inspector.retryMaxInterval')}</span>
+                  <input
+                    type="number"
+                    min={100}
+                    max={600000}
+                    step={100}
+                    value={backoff.maxIntervalMs}
+                    onChange={(event) => patchBackoff({
+                      maxIntervalMs: clampIntegerInput(event.target.value, 100, 600000, backoff.maxIntervalMs),
+                    })}
+                  />
+                </label>
+              </div>
+            )}
+          </>
+        )}
+        <label className="wfc-field">
+          <span>{t('inspector.errorStrategy')}</span>
+          <select
+            value={strategy}
+            onChange={(event) => updateErrorStrategy(event.target.value as StudioErrorStrategy | 'none')}
+          >
+            <option value="none">{t('inspector.errorStrategyNone')}</option>
+            <option value="default-value">{t('inspector.errorStrategyDefault')}</option>
+            <option value="fail-branch">{t('inspector.errorStrategyFailBranch')}</option>
+          </select>
+        </label>
+        <p className="wfc-inspector-hint">{t('inspector.errorHandlingHint')}</p>
+        {strategy === 'fail-branch' && (
+          <p className="wfc-inspector-hint">{t('inspector.failBranchHint')}</p>
+        )}
+        {strategy === 'default-value' && (
+          <div className="wfc-error-defaults">
+            <div className="wfc-error-subtitle">{t('inspector.defaultValues')}</div>
+            <p className="wfc-inspector-hint">{t('inspector.defaultValuesHint')}</p>
+            {defaults.map((item, index) => (
+              <div className="wfc-error-default-row" key={`${item.key}-${index}`}>
+                {selectedData.kind === 'code' ? (
+                  <input
+                    value={item.key}
+                    placeholder={t('inspector.defaultValueKeyPlaceholder')}
+                    aria-label={t('inspector.defaultValueKey')}
+                    onChange={(event) => patchDefault(index, { key: event.target.value.slice(0, 80) })}
+                  />
+                ) : (
+                  <span className="wfc-error-default-key">{item.key}</span>
+                )}
+                {selectedData.kind === 'code' ? (
+                  <select
+                    value={item.type}
+                    aria-label={t('inspector.defaultValueType')}
+                    onChange={(event) => patchDefault(index, { type: event.target.value as StudioDefaultValueType })}
+                  >
+                    {STRUCTURED_DEFAULT_VALUE_TYPES.map((type) => (
+                      <option key={type} value={type}>{type}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="wfc-error-default-type">{item.type}</span>
+                )}
+                <input
+                  value={item.value}
+                  aria-label={`${t('inspector.defaultValueValue')} ${item.key}`}
+                  onChange={(event) => patchDefault(index, { value: event.target.value.slice(0, 20_000) })}
+                />
+                {selectedData.kind === 'code' && (
+                  <button
+                    type="button"
+                    className="wfc-btn is-ghost wfc-error-default-remove"
+                    onClick={() => setDefaults(defaults.filter((_, i) => i !== index))}
+                  >
+                    {t('inspector.defaultValueRemove')}
+                  </button>
+                )}
+              </div>
+            ))}
+            {selectedData.kind === 'code' && (
+              <div className="wfc-msg-add">
+                <button
+                  type="button"
+                  className="wfc-btn is-ghost"
+                  onClick={() => setDefaults([...defaults, { key: '', type: 'string', value: '' }])}
+                >
+                  {t('inspector.defaultValueAdd')}
+                </button>
+              </div>
+            )}
+            <p className="wfc-inspector-hint">{t('inspector.defaultValueErrorsHint')}</p>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   const updateConditions = useCallback((updater: (current: IfElseCondition[]) => IfElseCondition[]) => {
     if (selectedId === null) return
     setNodes((nds) => nds.map((node) => {
@@ -2172,12 +2494,12 @@ function StudioPage({ locale }: StudioPageProps) {
         ...(preview ? (preview.kind === 'single' ? { onlyNodeId: preview.nodeId } : { stopAtNodeId: preview.nodeId }) : {}),
       }, (event) => {
         if (event.type === 'run-start') {
-          setLiveRun({ startedAt: event.at, nodes: [], tokens: {}, reasoning: {} })
+          setLiveRun({ startedAt: event.at, nodes: [], tokens: {}, reasoning: {}, retries: {} })
           setRunMarks({})
         } else if (event.type === 'node-start') {
           setRunMarks((current) => ({ ...current, [event.nodeId]: 'running' }))
           setLiveRun((current) => {
-            const base = current ?? { startedAt: Date.now(), nodes: [], tokens: {}, reasoning: {} }
+            const base = current ?? { startedAt: Date.now(), nodes: [], tokens: {}, reasoning: {}, retries: {} }
             return {
               ...base,
               nodes: [...base.nodes, {
@@ -2205,20 +2527,48 @@ function StudioPage({ locale }: StudioPageProps) {
               reasoning: { ...current.reasoning, [event.nodeId]: (current.reasoning[event.nodeId] ?? '') + event.delta },
             }
           })
-        } else if (event.type === 'node-end') {
-          setRunMarks((current) => ({ ...current, [event.nodeId]: 'done' }))
+        } else if (event.type === 'node-retry') {
+          setRunMarks((current) => ({ ...current, [event.nodeId]: 'running' }))
           setLiveRun((current) => {
             if (!current) return current
             return {
               ...current,
-              nodes: current.nodes.map((node) => node.nodeId === event.nodeId ? { ...node, status: 'done' } : node),
+              tokens: { ...current.tokens, [event.nodeId]: '' },
+              reasoning: { ...current.reasoning, [event.nodeId]: '' },
+              retries: {
+                ...(current.retries ?? {}),
+                [event.nodeId]: {
+                  attempt: event.attempt,
+                  maxRetries: event.maxRetries,
+                  message: event.error.message,
+                },
+              },
+            }
+          })
+        } else if (event.type === 'node-end') {
+          const failedFallback = event.step.fallback === 'fail-branch'
+          setRunMarks((current) => ({ ...current, [event.nodeId]: failedFallback ? 'error' : 'done' }))
+          setLiveRun((current) => {
+            if (!current) return current
+            const tokens = { ...current.tokens }
+            if (event.step.fallback === 'fail-branch') tokens[event.nodeId] = ''
+            else if (event.step.fallback === 'default-value') tokens[event.nodeId] = event.step.output
+            return {
+              ...current,
+              ...(event.step.fallback ? { reasoning: { ...current.reasoning, [event.nodeId]: '' } } : {}),
+              tokens,
+              nodes: current.nodes.map((node) => node.nodeId === event.nodeId
+                ? { ...node, status: failedFallback ? 'error' : 'done' }
+                : node),
             }
           })
         } else if (event.type === 'run-end') {
           final.result = event.result
           setRunMarks((current) => {
             const next: Record<string, RunMark> = { ...current }
-            for (const key of Object.keys(next)) next[key] = 'done'
+            for (const key of Object.keys(next)) {
+              if (next[key] === 'running') next[key] = 'done'
+            }
             return next
           })
           setRunResult(event.result)
@@ -3585,6 +3935,7 @@ function StudioPage({ locale }: StudioPageProps) {
                 </label>
               )}
               {selectedData.kind === 'end' && <p className="wfc-inspector-hint">{t('inspector.endHint')}</p>}
+              {renderErrorHandlingEditor()}
             </>
           ) : (
             <p className="wfc-inspector-empty">{t('inspector.empty')}</p>
@@ -3688,6 +4039,15 @@ function StudioPage({ locale }: StudioPageProps) {
                             {step.branch === 'true' ? t('run.branchTrue') : t('run.branchFalse')}
                           </span>
                         )}
+                        {step.fallback === 'default-value' && (
+                          <span className="wfc-branch-chip is-fallback-default">{t('run.fallbackDefault')}</span>
+                        )}
+                        {step.fallback === 'fail-branch' && (
+                          <span className="wfc-branch-chip is-fallback-fail">{t('run.fallbackFailBranch')}</span>
+                        )}
+                        {(step.retries ?? 0) > 0 && (
+                          <span className="wfc-branch-chip is-retry">{t('run.retries')} {step.retries}</span>
+                        )}
                         {step.provider && step.model ? `${step.provider}/${step.model} · ` : ''}
                         {step.ms} ms
                       </span>
@@ -3734,15 +4094,26 @@ function StudioPage({ locale }: StudioPageProps) {
                   : <span className="wfc-run-waiting">{t('run.liveWaiting')}</span>}
               </div>
               <div className="wfc-live-nodes">
-                {liveRun.nodes.map((node) => (
-                  <div key={`${node.nodeId}-${node.index}`} className={`wfc-live-node is-${node.status}`}>
-                    <span className={`wfc-step-dot wfc-step-${node.nodeType}`} />
-                    <span>{node.title}</span>
-                    <span className="wfc-live-state">
-                      {node.status === 'running' ? t('run.nodeRunning') : t('run.nodeDone')}
-                    </span>
-                  </div>
-                ))}
+                {liveRun.nodes.map((node) => {
+                  const retry = liveRun.retries?.[node.nodeId]
+                  return (
+                    <div
+                      key={`${node.nodeId}-${node.index}`}
+                      className={`wfc-live-node is-${node.status}`}
+                      title={node.status === 'running' && retry ? retry.message : undefined}
+                    >
+                      <span className={`wfc-step-dot wfc-step-${node.nodeType}`} />
+                      <span>{node.title}</span>
+                      <span className="wfc-live-state">
+                        {node.status === 'running'
+                          ? retry
+                            ? `${t('run.retrying')} ${retry.attempt}/${retry.maxRetries}`
+                            : t('run.nodeRunning')
+                          : node.status === 'error' ? t('run.nodeError') : t('run.nodeDone')}
+                      </span>
+                    </div>
+                  )
+                })}
               </div>
             </>
           ) : (

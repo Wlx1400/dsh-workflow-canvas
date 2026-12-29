@@ -351,3 +351,18 @@
 - 真实 DSH：临时工作流 `开始("I love this product...") → LLM → 结束`，Schema 含 `sentiment (enum)/confidence (0-1)/summary`，`structuredOutputEnabled=true`、`separateReasoning=true`、`maxTokens=300`；运行成功 **777 ms**，`qwen-token-plan-cn/deepseek-v4.1-flash`，最终输出 `{"sentiment":"positive","confidence":0.98,"summary":"User loves the product, praising its speed and reliability."}`；运行历史 fields 含 `reasoning_content`（87 字符）、`structured_output` 与 `structured_output.sentiment/confidence/summary`；usage total 313。真实 GUI：字段页显示 3 个字段，可切 JSON Schema 页；点击「+ 添加字段」新增 `field4` 并标脏，重载丢弃未保存修改。
 - 验证后恢复默认工作流/index/runs（default SHA-256 `ECBC91B0…` 一致），移除测试应用/临时脚本/备份。截图 `docs/screenshot-structured-output.jpg`。
 - 限制：DSH 无原生 response_format，采用提示词回退（模型可能不遵守 Schema）；可视化字段页仅支持根 object 的顶层字段（嵌套/数组内部用 JSON Schema 页）；AI 生成 Schema 未实现；JSON Schema 仅支持子集关键字（$ref 等未支持）；校验失败不自动重试（留给 Block C）；流式 token 仍是原始文本，节点成功后的最终 text 才规范化为校验后的 JSON。
+
+## 8. LLM 节点错误处理（Block C，2026-12-29）
+
+- 数据/共享：`StudioNodeData` 新增 `retryConfig`（enable/maxRetries/retryIntervalMs，可选 `exponentialBackoff`）、`errorStrategy`（default-value/fail-branch）、`defaultValues[]`；`StudioRunStep` 新增 `retries`/`fallback`。`normalizeWorkflow` 归一化并将重试/间隔/乘数限制在 1–10、100–5000ms、1–10、100–600000ms；default-value 时 LLM/Agent 自动补 `text`、HTTP 自动补 `text/status/headers`。
+- Host：新增 `src/host/error-handling.ts` 与 `src/host/node-runner.ts`。节点执行先按 `retryConfig` 重试（408/429/5xx 等可恢复错误；取消与 400 配置错误不重试），每次重试发出 `node-retry`；耗尽后按策略：
+  - `default-value`：写入默认输出与 `error_message`/`error_type`，沿正常出口继续；
+  - `fail-branch`：输出错误信息，沿异常出口继续；
+  - 无策略：抛出最后错误。`errorHandling` 同样适用于 HTTP/Code/Agent；`runSingleNode` 支持重试与 default-value，异常分支因无图上下文不执行。
+- 图校验：`errorStrategy=fail-branch` 要求恰好一条 `fail-branch` 出线，仍要求普通出线；未知/错配句柄报 `INVALID_GRAPH`。
+- Client：LLM/HTTP/Code/Agent Inspector 增加「异常处理」区（重试开关、1–10 次、100–5000ms、指数退避乘数/最大间隔、策略下拉、默认值编辑器）；启用 fail-branch 时节点底部显示橙色 `error` 出口并可连线；异常边使用橙色虚线；流式 `node-retry` 清空失败尝试的部分输出并显示重试状态；步骤显示重试次数与默认值/异常分支标记；fail-branch 节点标红但运行继续；可用变量面板列出 `error_type`/`error_message`。
+- Dify DSL：`retry_config`（`retry_enabled` 或旧 `enabled`、`max_retries`、`retry_interval`、`exponential_backoff`）、`error_strategy`、`default_value`、`fail-branch` 出线双向映射；HTTP 默认值 body/status_code ↔ text/status；类型保留并在导出时转换。Dify 0.10.0 引擎不支持退避块，本插件按文档/DSL 实现并执行；Dify 0.10.0 也没有独立备用模型字段（用异常分支接第二 LLM 节点实现）。
+- 测试：新增 `tests/error-handling-smoke.mjs`（重试成功/上限/关闭、node-retry 事件、固定/指数退避、default-value/HTTP/Code、fail-branch 正常与异常路径、缺边校验、单节点回退、保存归一化）；`dify-dsl-smoke` 增加 retry/backoff/error/default/fail-branch 往返；`package.json` check 增至 17 个 smoke。
+- 真实 DSH：临时工作流「LLM 异常处理验证（Block C）」—主 LLM（default-value，text=REAL-FALLBACK）→备用 LLM（fail-branch）→正常结束；异常出口→异常处理→异常结束。两 LLM 均用不存在的 provider 且重试 1 次/间隔 100ms。真实运行成功 223ms：两节点各重试 1 次后分别回退/转异常分支，`error_type=NO_ADAPTER`；输出 `default=REAL-FALLBACK; error=NO_ADAPTER; message=LLM 调用失败：no adapter registered for provider "invalid-provider-blockc"`；GUI 验证默认值编辑器、重试开关与数值、异常策略、橙色 error 出口/异常边、画布状态与步骤标记；截图 `docs/screenshot-error-handling.jpg`、`docs/screenshot-error-handling-steps.jpg`、`docs/screenshot-fail-branch.jpg`。
+- 验证后恢复默认工作流/index/runs（default SHA-256 `ECBC91B0…` 一致，runs=1，仅 default 应用），清理备份/临时脚本/研究下载物。
+- 限制：独立备用模型字段未实现（见上）；不保存逐次重试日志；`error_type` 为插件错误码；默认值内部按字符串传递；`array[file]` 仅文本保留；仅运行节点不执行异常分支；错误处理未覆盖 Tool 节点（未实现）。

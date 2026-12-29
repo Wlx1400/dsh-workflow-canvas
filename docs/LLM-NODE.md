@@ -1,4 +1,4 @@
-# LLM 节点（对齐 Dify 文档，Block A/B）
+# LLM 节点（对齐 Dify 文档，Block A/B/C）
 
 日期：2026-12-29
 依据：Dify 文档《[大语言模型](https://docs.dify.ai/zh/self-host/use-dify/nodes/llm.md)》（用户提供 2026-12-29 版本）。
@@ -7,8 +7,9 @@
 
 - **Block A（2026-12-29）**：多角色提示词、DSH 支持的模型参数、推理内容分离与流式输出、Dify DSL 映射与兼容策略；
 - **Block B（2026-12-29）**：结构化输出（JSON Schema / 可视化字段编辑、提示词回退、JSON 解析与 Schema 校验、`structured_output` 输出与顶层字段变量、Dify DSL 映射）。
+- **Block C（2026-12-29）**：错误处理——重试（最大次数/间隔/指数退避）、默认值回退、异常分支、`error_message`/`error_type` 输出、流式 `node-retry`、Dify DSL 映射；同时覆盖 HTTP/Code/Agent 的同类能力。
 
-错误重试/回退、上下文与引用、跨节点模型配置、Jinja2、文件/视觉、记忆等仍列在后续 Block。
+上下文与引用、跨节点模型配置、Jinja2、文件/视觉、记忆等仍列在后续 Block。
 
 ## 1. 已实现（Block A）
 
@@ -60,7 +61,7 @@
 
 ### 2.1 自动化
 
-- 新增 `tests/llm-node-smoke.mjs` 与 `tests/llm-structured-output-smoke.mjs`；`package.json` 的 `check` 增加两个套件。全部 16 个 smoke + client smoke + `tsc` + 构建通过。
+- 新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs` 与 `tests/error-handling-smoke.mjs`；`package.json` 的 `check` 增加三个套件。全部 17 个 smoke + client smoke + `tsc` + 构建通过。
 - 覆盖：
   - 4 条不同角色消息的顺序、角色、模板替换、durable message id/source 与 `promptMessages` 优先于旧字段；
   - `temperature`、`maxTokens`、`reasoningEffort` 透传；
@@ -71,6 +72,7 @@
   - 保存/加载后的消息与数值归一化（未知角色丢弃、maxTokens 取整）。
 - 更新 `tests/dify-dsl-smoke.mjs` 的 prompt 角色/参数/Jinja2/不支持参数断言。
 - 结构化输出覆盖（见 §6）：提示词注入、围栏/散文中的 JSON 解析、嵌套对象/数组/枚举/边界/附加字段校验、`structured_output` 与顶层字段、下游变量引用、`MISMATCH`/`INVALID`/`SCHEMA_INVALID` 错误、旧 systemPrompt/prompt 路径、保存/加载归一化；Dify DSL 的 `structured_output_enabled`/`structured_output.schema` 往返断言。
+- 错误处理覆盖（见 §7 / [ERROR-HANDLING.md](./ERROR-HANDLING.md)）：重试成功/上限/关闭、`node-retry` 事件、固定与指数退避、default-value（LLM/HTTP/Code 与 error 字段）、fail-branch 路由/成功回退/缺边校验、单节点回退、保存归一化；Dify DSL 的 retry/error/default/fail-branch 往返。
 
 ### 2.2 真实 DSH（0.4.0-rc.1 Desktop）
 
@@ -100,17 +102,19 @@
 | Jinja2 模板 | 未实现 | 导入时 warning 跳过；后续可引入模板引擎（Block F） |
 | 流式结果 | 已实现 | 文本 `node-token`；新增推理 `node-reasoning` |
 | 推理标签分离（`<think>`，`reasoning_format`） | 已实现 | 原生 reasoning 始终单独；`<think>` 由开关控制 |
-| 错误重试/回退（最大次数、间隔、退避、默认值/备用模型/错误路由） | 未实现 | Block C |
+| 错误重试/回退（最大次数、间隔、退避、默认值/备用模型/错误路由） | **已实现（默认值/异常分支/重试/退避）** | **Block C**：`retry_config`（含 `exponential_backoff`）、`default_value`、`error_strategy=fail-branch` 与异常出口；独立「备用模型」字段在 Dify 0.10.0 中不存在，可用异常分支连接另一个 LLM 节点实现（见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)） |
 
 ## 4. 下一块建议
 
 按对 LLM 节点实用性的影响排序：
 
-1. **Block C：错误处理** —— retry（次数/间隔/退避）、备用模型回退、默认值回退；错误路由需要引擎增加错误边支持。
-2. **Block D：上下文与引用** —— context 选择器、把知识检索 sources 与 LLM 输出关联、引用/来源展示。
-3. **Block E：跨节点共享模型配置** —— 工作流环境变量（含 LLM 类型）+ 节点模型字段的变量模式。
-4. **Block F：Jinja2、文件/视觉** —— 需评估模板引擎与附件输入；记忆（Chatflow）在本插件 workflow 模式下暂不适用。
-5. **Block B 后续**：AI 生成 Schema、可视化嵌套对象/数组编辑、原生结构化输出（需 DSH 适配器提供 response_format）。
+Block C 已完成（见 §7）。按剩余功能对 LLM 节点实用性的影响排序：
+
+1. **Block D：上下文与引用** —— context 选择器、把知识检索 sources 与 LLM 输出关联、引用/来源展示。
+2. **Block E：跨节点共享模型配置** —— 工作流环境变量（含 LLM 类型）+ 节点模型字段的变量模式。
+3. **Block F：Jinja2、文件/视觉** —— 需评估模板引擎与附件输入；记忆（Chatflow）在本插件 workflow 模式下暂不适用。
+4. **Block B 后续**：AI 生成 Schema、可视化嵌套对象/数组编辑、原生结构化输出（需 DSH 适配器提供 response_format）。
+5. **更远的 Dify 对齐**：Question Classifier、Parameter Extractor、Tool、Iteration/Loop、Document Extractor、List Operator 等节点；以及 Chatflow 专属的记忆/对话变量。
 
 ## 5. 给后续开发的约束
 
@@ -154,3 +158,19 @@
 - 自动化：`tests/llm-structured-output-smoke.mjs`（提示词注入顺序与 system 合并、带围栏/散文 JSON 解析、嵌套对象/数组/枚举/边界/附加字段校验、`structured_output` 与顶层字段输出、下游模板变量、`MISMATCH`/`INVALID`/`SCHEMA_INVALID` 错误、无效 Schema 不调用模型、旧字段路径、保存/加载归一化）；`dify-dsl-smoke` 增加 `structured_output_enabled`/`structured_output.schema` 往返；共 16 个 smoke 通过。
 - 真实 DSH 0.4.0-rc.1：临时工作流 `LLM 结构化输出验证`（`开始 → LLM → 结束`；消息要求对产品反馈返回 sentiment/confidence/summary，`structuredOutputEnabled=true`、`separateReasoning=true`、`maxTokens=300`）运行成功：777 ms，`qwen-token-plan-cn/deepseek-v4.1-flash`；最终输出规范化 JSON `{"sentiment":"positive","confidence":0.98,"summary":"User loves the product, praising its speed and reliability."}`；运行历史 `fields` 含 `reasoning_content`（87 字符）、`structured_output` 及 `structured_output.sentiment/confidence/summary`；`usage.totalTokens=313`。界面验证：字段页显示 3 个字段并可切换到 JSON Schema 页；点击「+ 添加字段」新增 `field4` 并标脏；随后重载丢弃未保存修改。
 - 验证后恢复默认工作流/索引/历史（default SHA-256 `ECBC91B0…` 一致），移除测试应用与临时脚本。截图：[screenshot-structured-output.jpg](./screenshot-structured-output.jpg)。
+
+## 7. Block C：错误处理（2026-12-29）
+
+完整说明、DSL 字段、限制与截图见 **[ERROR-HANDLING.md](./ERROR-HANDLING.md)**；这里记录 LLM 节点相关摘要：
+
+- **Inspector**：新增「失败时重试」（最大 1–10 次、间隔 100–5000ms，可选指数退避乘数/最大间隔）与「异常处理策略」（中断 / 使用默认值继续 / 走异常分支）。LLM/Agent 默认值含 `text`；HTTP 默认值含 `text`/`status`/`headers`（对应 Dify `body`/`status_code`/`headers`）；Code 可手动添加输出字段。
+- **运行**：最多重试 `maxRetries` 次；只重试 408/429/5xx 等可恢复错误，取消与 400 配置错误不重试。重试耗尽后按策略：
+  - `default-value`：默认值成为节点输出（`text` 作为 `{{input}}`），同时输出 `error_message`/`error_type`，沿普通出口继续；
+  - `fail-branch`：节点底部出现橙色 `error` 出口；失败时沿该出口继续，错误字段与错误信息传给下游；成功时仍走普通 `out`。
+  - 节点步骤带 `retries` 与 `fallback`；运行面板显示「重试 N」「默认值」「异常分支」标记；失败分支节点在画布上标红，运行整体仍继续。
+- **流式**：新增 `node-retry` 事件（`attempt`/`maxRetries`/`delayMs`/`error`）；一个节点仍只有一次 `node-start`；Client 收到后清空该节点失败尝试的 token/推理内容。取消会中断重试等待。
+- **Dify DSL**：双向映射 `retry_config`（`retry_enabled`/旧 `enabled`、`max_retries`、`retry_interval`、`exponential_backoff`）、`error_strategy`、`default_value` 与 `fail-branch` 出线。Dify 0.10.0 的 Graphon 引擎只使用固定间隔；插件按文档/DSL 实现了退避块，这属于对当前 Dify 引擎的增强。
+- **备用模型**：Dify 0.10.0 没有独立的「备用模型」字段；推荐用 `fail-branch` 连接另一个 LLM/Agent 节点实现（不同 provider/model）。本插件不另造不兼容字段。
+- **自动化**：新增 `tests/error-handling-smoke.mjs`，`dify-dsl-smoke` 增加 retry/error/default/fail-branch 往返；共 17 个 smoke + client smoke + `tsc` + 构建通过。
+- **真实 DSH**：临时工作流中主 LLM 使用 default-value、备用 LLM 使用 fail-branch，两者都指向不存在的 provider 并开启 1 次重试；运行成功（223 ms），两个 LLM 的 `retries=1`、`fallback` 分别为 `default-value`/`fail-branch`，`error_type=NO_ADAPTER`；最终输出 `default=REAL-FALLBACK; error=NO_ADAPTER; message=LLM 调用失败：no adapter registered for provider "invalid-provider-blockc"`。界面已验证默认值编辑器、重试开关/数值、异常策略、橙色异常出口与连线、画布状态标记和步骤标记。截图：[screenshot-error-handling.jpg](./screenshot-error-handling.jpg)、[screenshot-error-handling-steps.jpg](./screenshot-error-handling-steps.jpg)、[screenshot-fail-branch.jpg](./screenshot-fail-branch.jpg)。验证后恢复默认数据（default SHA-256 `ECBC91B0…` 一致）。
+- **限制**：独立备用模型字段未实现（见上）；无逐次重试日志详情；`error_type` 为插件错误码；默认值在插件内部按字符串传递；文件类型默认值 `array[file]` 仅文本保留；仅运行节点不执行异常分支。

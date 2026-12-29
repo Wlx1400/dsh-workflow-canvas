@@ -1,9 +1,12 @@
 import { StudioError } from './errors'
-import { executeNode, type NodeExecutionOutcome } from './nodes'
+import type { NodeExecutionOutcome } from './nodes'
+import { runNodeAttempts } from './node-runner'
+import { defaultFallbackOutcome, failBranchOutcome, isCancellationError } from './error-handling'
 import type { StudioHostConfig } from './storage'
 import type { StudioRunEvent } from '../shared/run-events'
 import type {
   StudioEdge,
+  StudioErrorStrategy,
   StudioNode,
   StudioRunResult,
   StudioRunStep,
@@ -84,7 +87,10 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
       }
     } else {
       const handle = edgeHandle(edge)
-      if (handle !== 'out') throw invalid(`节点「${source.data.title}」不支持名为「${handle}」的出线`)
+      const failBranchAllowed = handle === 'fail-branch' && source.data.errorStrategy === 'fail-branch'
+      if (handle !== 'out' && !failBranchAllowed) {
+        throw invalid(`节点「${source.data.title}」不支持名为「${handle}」的出线`)
+      }
     }
     outgoing.set(edge.source, [...(outgoing.get(edge.source) ?? []), edge])
     incoming.set(edge.target, [...(incoming.get(edge.target) ?? []), edge])
@@ -105,6 +111,7 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
     } else {
       if (inEdges.length === 0) throw invalid(`节点「${node.data.title}」缺少入线`)
       requireOutgoing(index, node, 'out')
+      if (node.data.errorStrategy === 'fail-branch') requireOutgoing(index, node, 'fail-branch')
     }
   }
 
@@ -203,9 +210,9 @@ export async function runWorkflow(
     order += 1
     emit({ type: 'node-start', at: Date.now(), nodeId: node.id, nodeType: node.type, title: node.data.title, index: order })
     const startedAt = Date.now()
-    let outcome: NodeExecutionOutcome
+    let attempt: Awaited<ReturnType<typeof runNodeAttempts>>
     try {
-      outcome = await executeNode(node.type, { node, input, variables, outputs, config, ctx, ...(onEvent ? { emit } : {}), ...(signal ? { signal } : {}) })
+      attempt = await runNodeAttempts({ node, input, variables, outputs, config, ctx, ...(onEvent ? { emit } : {}), ...(signal ? { signal } : {}) })
     } catch (error) {
       // A node that failed because the run was cancelled must surface as
       // RUN_CANCELLED, never as a wrapped "node ... failed" error.
@@ -217,6 +224,30 @@ export async function runWorkflow(
       throw new StudioError(`节点「${node.data.title}」失败：${message}`, 'NODE_ERROR', 500)
     }
     if (signal?.aborted) throw cancelled()
+
+    let outcome: NodeExecutionOutcome
+    let fallback: StudioErrorStrategy | undefined
+    const retries = attempt.retries
+    if (attempt.outcome) {
+      outcome = attempt.outcome
+    } else {
+      const error = attempt.error ?? new StudioError('节点执行失败', 'NODE_ERROR', 500)
+      if (isCancellationError(error)) {
+        throw new StudioError(`节点「${node.data.title}」失败：${error.message}`, error.code, error.status)
+      }
+      if (node.data.errorStrategy === 'default-value') {
+        const fallbackOutcome = defaultFallbackOutcome(node, error)
+        outcome = { text: fallbackOutcome.text, fields: fallbackOutcome.fields }
+        fallback = 'default-value'
+      } else if (node.data.errorStrategy === 'fail-branch') {
+        const fallbackOutcome = failBranchOutcome(error)
+        outcome = { text: fallbackOutcome.text, fields: fallbackOutcome.fields }
+        fallback = 'fail-branch'
+      } else {
+        throw new StudioError(`节点「${node.data.title}」失败：${error.message}`, error.code, error.status)
+      }
+      if (signal?.aborted) throw cancelled()
+    }
     const ms = Date.now() - startedAt
     outputs[node.id] = { text: outcome.text, ...(outcome.fields ?? {}) }
     const step: StudioRunStep = {
@@ -231,6 +262,8 @@ export async function runWorkflow(
     if (outcome.fields && Object.keys(outcome.fields).length > 0) step.fields = { ...outcome.fields }
     if (outcome.provider) step.provider = outcome.provider
     if (outcome.model) step.model = outcome.model
+    if (retries > 0) step.retries = retries
+    if (fallback) step.fallback = fallback
     steps.push(step)
     emit({ type: 'node-end', at: Date.now(), nodeId: node.id, step })
 
@@ -277,9 +310,11 @@ export async function runWorkflow(
       return result
     }
 
-    const handle = node.type === 'if-else'
-      ? (typeof outcome.branch === 'boolean' ? (outcome.branch ? 'true' : 'false') : undefined)
-      : 'out'
+    const handle = fallback === 'fail-branch'
+      ? 'fail-branch'
+      : node.type === 'if-else'
+        ? (typeof outcome.branch === 'boolean' ? (outcome.branch ? 'true' : 'false') : undefined)
+        : 'out'
     if (!handle) throw invalid(`条件分支「${node.data.title}」没有返回分支结果`)
     const edges = (index.outgoing.get(node.id) ?? []).filter((edge) => edgeHandle(edge) === handle)
     if (edges.length !== 1) throw invalid(`节点「${node.data.title}」没有可用的「${handle}」出线`)

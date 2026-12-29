@@ -24,8 +24,12 @@
  */
 
 import {
+  ERROR_HANDLING_NODE_KINDS,
   HTTP_METHODS,
   effectiveLlmPromptMessages,
+  normalizeDefaultValues,
+  normalizeErrorStrategy,
+  normalizeRetryConfig,
   normalizeWorkflow,
   StudioValidationError,
 } from './workflow'
@@ -35,6 +39,7 @@ import type {
   IfElseCondition,
   LlmPromptMessage,
   LlmPromptRole,
+  StudioDefaultValue,
   StudioEdge,
   StudioNode,
   StudioNodeData,
@@ -72,6 +77,121 @@ export interface DifyImportResult {
 export interface DifyExportResult {
   dsl: Record<string, unknown>
   warnings: string[]
+}
+
+const ERROR_HANDLING_KINDS = ERROR_HANDLING_NODE_KINDS as readonly string[]
+
+/** Dify default-value keys -> Studio output keys. */
+const DIFY_DEFAULT_KEY_MAP: Partial<Record<StudioNodeKind, Record<string, string>>> = {
+  http: { body: 'text', status_code: 'status' },
+}
+
+/** Studio output keys -> Dify default-value keys. */
+const STUDIO_DEFAULT_KEY_MAP: Partial<Record<StudioNodeKind, Record<string, string>>> = {
+  http: { text: 'body', status: 'status_code' },
+}
+
+function isErrorHandlingKind(kind: StudioNodeKind): boolean {
+  return ERROR_HANDLING_KINDS.includes(kind)
+}
+
+/** Import Dify `default_value` entries, mapping node-specific output keys. */
+function importDifyDefaultValues(kind: StudioNodeKind, raw: unknown, warnings: string[]): StudioDefaultValue[] {
+  const mapped = DIFY_DEFAULT_KEY_MAP[kind] ?? {}
+  const out: StudioDefaultValue[] = []
+  const seen = new Set<string>()
+  for (const item of normalizeDefaultValues(raw)) {
+    if (item.key === 'error_message' || item.key === 'error_type') continue
+    const key = mapped[item.key] ?? item.key
+    if (seen.has(key)) {
+      warnings.push(`Dify 节点默认值字段 "${item.key}" 映射后重复，已跳过`)
+      continue
+    }
+    seen.add(key)
+    out.push({ ...item, key })
+  }
+  return out
+}
+
+/** Convert one Studio default value to the typed value Dify DSL expects. */
+function exportDefaultValue(item: StudioDefaultValue, warnings: string[], label: string): unknown | undefined {
+  const raw = item.value
+  if (item.type === 'string') return raw
+  if (item.type === 'array[file]') {
+    warnings.push(`${label} 的文件类型默认值 "${item.key}" 仅作为文本保留，Dify 侧需要重新配置文件`)
+    return raw
+  }
+  if (item.type === 'number') {
+    const parsed = raw.trim() === '' ? Number.NaN : Number(raw)
+    if (!Number.isFinite(parsed)) {
+      warnings.push(`${label} 默认值 "${item.key}" 不是合法数字，已忽略`)
+      return undefined
+    }
+    return parsed
+  }
+  if (item.type === 'boolean') {
+    const normalized = raw.trim().toLowerCase()
+    if (normalized === 'true') return true
+    if (normalized === 'false') return false
+    warnings.push(`${label} 默认值 "${item.key}" 不是合法布尔值，已忽略`)
+    return undefined
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (item.type === 'object') {
+      if (!isRecord(parsed)) {
+        warnings.push(`${label} 默认值 "${item.key}" 不是 JSON 对象，已忽略`)
+        return undefined
+      }
+      return parsed
+    }
+    if (!Array.isArray(parsed)) {
+      warnings.push(`${label} 默认值 "${item.key}" 不是 JSON 数组，已忽略`)
+      return undefined
+    }
+    return parsed
+  } catch {
+    warnings.push(`${label} 默认值 "${item.key}" 不是合法 JSON（${item.type}），已忽略`)
+    return undefined
+  }
+}
+
+/** Export Studio defaults to Dify `default_value`, mapping node-specific keys and types. */
+function exportDifyDefaultValues(
+  kind: StudioNodeKind,
+  values: StudioDefaultValue[],
+  warnings: string[],
+  label: string,
+): Array<{ key: string; type: string; value: unknown }> {
+  const mapped = STUDIO_DEFAULT_KEY_MAP[kind] ?? {}
+  const out: Array<{ key: string; type: string; value: unknown }> = []
+  for (const item of values) {
+    if (item.key === 'error_message' || item.key === 'error_type') continue
+    const value = exportDefaultValue(item, warnings, label)
+    if (value === undefined) continue
+    out.push({ key: mapped[item.key] ?? item.key, type: item.type, value })
+  }
+  return out
+}
+
+/** Export Studio retry settings to Dify `retry_config` (with optional backoff). */
+function exportDifyRetryConfig(data: StudioNodeData): Record<string, unknown> | undefined {
+  const retry = data.retryConfig
+  if (!retry) return undefined
+  return {
+    retry_enabled: retry.enabled,
+    max_retries: retry.maxRetries,
+    retry_interval: retry.retryIntervalMs,
+    ...(retry.exponentialBackoff
+      ? {
+          exponential_backoff: {
+            enabled: retry.exponentialBackoff.enabled,
+            multiplier: retry.exponentialBackoff.multiplier,
+            max_interval: retry.exponentialBackoff.maxIntervalMs,
+          },
+        }
+      : {}),
+  }
 }
 
 /** Dify block type -> Studio node kind. */
@@ -863,12 +983,39 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         break
       }
     }
+    const retryRaw = entry.data.retry_config
+    const errorStrategyRaw = entry.data.error_strategy
+    const defaultsRaw = entry.data.default_value
+    if (isErrorHandlingKind(entry.kind)) {
+      const retryConfig = normalizeRetryConfig(retryRaw)
+      if (retryConfig) nodeData.retryConfig = retryConfig
+      const strategy = normalizeErrorStrategy(errorStrategyRaw)
+      if (errorStrategyRaw !== undefined && errorStrategyRaw !== 'none' && strategy === undefined) {
+        warnings.push(`节点「${title || entry.id}」的 error_strategy="${String(errorStrategyRaw)}" 不支持，已忽略`)
+      }
+      if (strategy === 'default-value') {
+        nodeData.errorStrategy = 'default-value'
+        const defaults = importDifyDefaultValues(entry.kind, defaultsRaw, warnings)
+        if (defaults.length > 0) nodeData.defaultValues = defaults
+        else if (defaultsRaw !== undefined) warnings.push(`节点「${title || entry.id}」的 default_value 为空或全部无效，已忽略`)
+      } else if (strategy === 'fail-branch') {
+        nodeData.errorStrategy = 'fail-branch'
+        if (defaultsRaw !== undefined) {
+          warnings.push(`节点「${title || entry.id}」的 error_strategy 为 fail-branch，default_value 已忽略`)
+        }
+      } else if (defaultsRaw !== undefined) {
+        warnings.push(`节点「${title || entry.id}」存在 default_value 但未设置 default-value 策略，已忽略`)
+      }
+    } else if (retryRaw !== undefined || errorStrategyRaw !== undefined || defaultsRaw !== undefined) {
+      warnings.push(`节点「${title || entry.id}」类型 ${entry.kind} 不支持错误处理配置，已忽略 retry_config/error_strategy/default_value`)
+    }
     studioNodes.push({ id: entry.id, type: entry.kind, position: entry.position, data: nodeData })
   }
 
   // Edges: drop edges touching skipped/unknown nodes, map handles.
   const keptIds = new Set(studioNodes.map((node) => node.id))
   const kindById = new Map(studioNodes.map((node) => [node.id, node.type]))
+  const nodeById = new Map(studioNodes.map((node) => [node.id, node]))
   const studioEdges: StudioEdge[] = []
   const usedEdgeIds = new Set<string>()
   let edgeIndex = 0
@@ -888,8 +1035,16 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
       continue
     }
     let sourceHandle = 'out'
-    if (kindById.get(source) === 'if-else') {
-      const handle = asString(rawEdge.sourceHandle) ?? ''
+    const rawHandle = asString(rawEdge.sourceHandle) ?? ''
+    if (rawHandle === 'fail-branch') {
+      if (nodeById.get(source)?.data.errorStrategy === 'fail-branch') {
+        sourceHandle = 'fail-branch'
+      } else {
+        warnings.push(`连线 ${source} → ${target} 使用异常出口，但源节点未启用异常分支，已删除`)
+        continue
+      }
+    } else if (kindById.get(source) === 'if-else') {
+      const handle = rawHandle
       const firstCaseId = ifElseFirstCase.get(source)
       if (handle === 'true') sourceHandle = 'true'
       else if (handle === 'false') sourceHandle = 'false'
@@ -900,6 +1055,8 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
           warnings.push(`条件分支出线句柄 "${handle}" 不是第一个 case，已按 false 分支处理`)
         }
       }
+    } else if (rawHandle !== '' && rawHandle !== 'out') {
+      warnings.push(`节点「${nodeById.get(source)?.data.title || source}」的出线句柄 "${rawHandle}" 不支持，已按 out 处理`)
     }
     let edgeId = asString(rawEdge.id) ?? ''
     if (edgeId === '' || usedEdgeIds.has(edgeId)) {
@@ -919,6 +1076,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
   const outgoing = new Map<string, number>()
   const trueOut = new Map<string, number>()
   const falseOut = new Map<string, number>()
+  const failBranchOut = new Map<string, number>()
   for (const edge of studioEdges) {
     incoming.set(edge.target, (incoming.get(edge.target) ?? 0) + 1)
     outgoing.set(edge.source, (outgoing.get(edge.source) ?? 0) + 1)
@@ -926,6 +1084,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
       if (edge.sourceHandle === 'true') trueOut.set(edge.source, (trueOut.get(edge.source) ?? 0) + 1)
       if (edge.sourceHandle === 'false') falseOut.set(edge.source, (falseOut.get(edge.source) ?? 0) + 1)
     }
+    if (edge.sourceHandle === 'fail-branch') failBranchOut.set(edge.source, (failBranchOut.get(edge.source) ?? 0) + 1)
   }
   for (const node of studioNodes) {
     if (node.type === 'start') continue
@@ -940,6 +1099,9 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
       if ((trueOut.get(node.id) ?? 0) !== 1 || (falseOut.get(node.id) ?? 0) !== 1) {
         warnings.push(`条件分支「${node.data.title || node.id}」需要恰好一条 true 和一条 false 出线`)
       }
+    }
+    if (node.data.errorStrategy === 'fail-branch' && (failBranchOut.get(node.id) ?? 0) !== 1) {
+      warnings.push(`节点「${node.data.title || node.id}」启用了异常分支，需要恰好一条 fail-branch 出线`)
     }
   }
 
@@ -1009,10 +1171,34 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
   const nodes: DifyNodeDraft[] = []
   for (const node of normalized.workflow.graph.nodes) {
     const data = node.data
+    const errorData: Record<string, unknown> = {}
+    if (isErrorHandlingKind(node.type)) {
+      const retryConfig = exportDifyRetryConfig(data)
+      if (retryConfig) errorData.retry_config = retryConfig
+      if (data.errorStrategy) {
+        errorData.error_strategy = data.errorStrategy
+        if (data.errorStrategy === 'default-value') {
+          const defaults = exportDifyDefaultValues(
+            node.type,
+            data.defaultValues ?? [],
+            warnings,
+            `节点「${data.title || node.id}」`,
+          )
+          if (defaults.length === 0) {
+            warnings.push(`节点「${data.title || node.id}」启用了 default-value 但没有可导出的默认值`)
+          }
+          errorData.default_value = defaults
+        } else if (data.errorStrategy === 'fail-branch') {
+          const hasFailEdge = normalized.workflow.graph.edges.some((edge) => edge.source === node.id && edge.sourceHandle === 'fail-branch')
+          if (!hasFailEdge) warnings.push(`节点「${data.title || node.id}」启用了异常分支但没有连接 fail-branch 出线`)
+        }
+      }
+    }
     const base = {
       type: KIND_TO_DIFY_TYPE[node.type],
       title: data.title,
       desc: '',
+      ...errorData,
     }
     switch (node.type) {
       case 'start': {

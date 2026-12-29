@@ -86,6 +86,61 @@ export interface LlmPromptMessage {
   text: string
 }
 
+/** Node kinds that expose Dify-style error handling in the editor. */
+export const ERROR_HANDLING_NODE_KINDS: readonly StudioNodeKind[] = ['llm', 'http', 'code', 'agent']
+
+export type StudioErrorStrategy = 'default-value' | 'fail-branch'
+
+export type StudioDefaultValueType =
+  | 'string'
+  | 'number'
+  | 'boolean'
+  | 'object'
+  | 'array[string]'
+  | 'array[number]'
+  | 'array[boolean]'
+  | 'array[object]'
+  | 'array[file]'
+
+export const STUDIO_DEFAULT_VALUE_TYPES: readonly StudioDefaultValueType[] = [
+  'string', 'number', 'boolean', 'object',
+  'array[string]', 'array[number]', 'array[boolean]', 'array[object]',
+  'array[file]',
+]
+
+/**
+ * Error fallback output (Dify `default_value` entries). Values are kept as
+ * strings internally because Studio workflow variables are text-only; the
+ * original Dify type is preserved for DSL round-tripping and typed conversion
+ * on export.
+ */
+export interface StudioDefaultValue {
+  key: string
+  type: StudioDefaultValueType
+  value: string
+}
+
+/** Dify's optional exponential retry backoff (fixture/DSL field names). */
+export interface StudioExponentialBackoff {
+  enabled: boolean
+  multiplier: number
+  maxIntervalMs: number
+}
+
+export interface StudioRetryConfig {
+  enabled: boolean
+  maxRetries: number
+  retryIntervalMs: number
+  exponentialBackoff?: StudioExponentialBackoff
+}
+
+export const STUDIO_RETRY_DEFAULTS = {
+  maxRetries: 3,
+  retryIntervalMs: 1000,
+  backoffMultiplier: 2,
+  backoffMaxIntervalMs: 10_000,
+} as const
+
 export interface StudioNodeData {
   kind: StudioNodeKind
   title: string
@@ -143,6 +198,12 @@ export interface StudioNodeData {
   topK?: number
   /** knowledge-retrieval node: minimum BM25 score (>= 0); defaults to 0. */
   scoreThreshold?: number
+  /** Retry policy for eligible nodes (Dify `retry_config`). */
+  retryConfig?: StudioRetryConfig
+  /** Error fallback strategy; absent means fail the whole run (Dify `error_strategy`). */
+  errorStrategy?: StudioErrorStrategy
+  /** Fallback outputs used when errorStrategy is `default-value` (Dify `default_value`). */
+  defaultValues?: StudioDefaultValue[]
 }
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD'
@@ -195,6 +256,10 @@ export interface StudioRunStep {
   fields?: Record<string, string>
   provider?: string
   model?: string
+  /** Number of automatic retries performed before this step finished or fell back. */
+  retries?: number
+  /** Set when the step finished through error handling rather than a successful attempt. */
+  fallback?: StudioErrorStrategy
 }
 
 export interface StudioRunResult {
@@ -330,6 +395,102 @@ function boundedString(value: unknown, max: number): string | undefined {
 
 function finiteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const parsed = finiteNumber(value)
+  if (parsed === undefined) return fallback
+  return Math.min(max, Math.max(min, parsed))
+}
+
+function defaultText(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'string') return value.slice(0, 20_000)
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  try {
+    return JSON.stringify(value).slice(0, 20_000)
+  } catch {
+    return ''
+  }
+}
+
+/** Normalize retry settings from Studio camelCase or Dify/Graphon snake_case. */
+export function normalizeRetryConfig(raw: unknown): StudioRetryConfig | undefined {
+  if (!isRecord(raw)) return undefined
+  const enabled = typeof raw.retry_enabled === 'boolean' ? raw.retry_enabled : raw.enabled === true
+  const maxRetries = Math.floor(clampNumber(raw.maxRetries ?? raw.max_retries, 1, 10, STUDIO_RETRY_DEFAULTS.maxRetries))
+  const retryIntervalMs = Math.round(clampNumber(
+    raw.retryIntervalMs ?? raw.retry_interval ?? raw.retryInterval,
+    100,
+    5000,
+    STUDIO_RETRY_DEFAULTS.retryIntervalMs,
+  ))
+  const rawBackoff = isRecord(raw.exponentialBackoff)
+    ? raw.exponentialBackoff
+    : isRecord(raw.exponential_backoff)
+      ? raw.exponential_backoff
+      : undefined
+  let exponentialBackoff: StudioExponentialBackoff | undefined
+  if (rawBackoff) {
+    exponentialBackoff = {
+      enabled: rawBackoff.enabled === true,
+      multiplier: clampNumber(rawBackoff.multiplier, 1, 10, STUDIO_RETRY_DEFAULTS.backoffMultiplier),
+      maxIntervalMs: Math.round(clampNumber(
+        rawBackoff.maxIntervalMs ?? rawBackoff.max_interval,
+        100,
+        600_000,
+        STUDIO_RETRY_DEFAULTS.backoffMaxIntervalMs,
+      )),
+    }
+  }
+  return {
+    enabled,
+    maxRetries,
+    retryIntervalMs,
+    ...(exponentialBackoff ? { exponentialBackoff } : {}),
+  }
+}
+
+/** Normalize default fallback outputs; values are stringified for Studio variables. */
+export function normalizeDefaultValues(raw: unknown): StudioDefaultValue[] {
+  if (!Array.isArray(raw)) return []
+  const out: StudioDefaultValue[] = []
+  const keys = new Set<string>()
+  for (const item of raw.slice(0, 32)) {
+    if (!isRecord(item)) continue
+    const key = (boundedString(item.key, 80) ?? '').trim()
+    if (key === '' || keys.has(key)) continue
+    keys.add(key)
+    const type = typeof item.type === 'string' && (STUDIO_DEFAULT_VALUE_TYPES as readonly string[]).includes(item.type)
+      ? item.type as StudioDefaultValueType
+      : 'string'
+    out.push({ key, type, value: defaultText(item.value) })
+  }
+  return out
+}
+
+export function normalizeErrorStrategy(raw: unknown): StudioErrorStrategy | undefined {
+  return raw === 'default-value' || raw === 'fail-branch' ? raw : undefined
+}
+
+/**
+ * Dify's default-value form is auto-populated from a node's output fields.
+ * Studio has no declared Code outputs, so Code gets an empty list and the UI
+ * lets users add keys manually; other eligible kinds start with their primary
+ * outputs (HTTP maps Dify body/status_code to Studio text/status).
+ */
+export function defaultErrorOutputs(kind: StudioNodeKind): StudioDefaultValue[] {
+  if (kind === 'llm' || kind === 'agent') {
+    return [{ key: 'text', type: 'string', value: '' }]
+  }
+  if (kind === 'http') {
+    return [
+      { key: 'text', type: 'string', value: '' },
+      { key: 'status', type: 'number', value: '0' },
+      { key: 'headers', type: 'object', value: '{}' },
+    ]
+  }
+  return []
 }
 
 function safePosition(value: unknown): { x: number; y: number } {
@@ -519,6 +680,19 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       const scoreThreshold = finiteNumber(data.scoreThreshold)
       if (scoreThreshold !== undefined && scoreThreshold >= 0) {
         nodeData.scoreThreshold = Math.min(scoreThreshold, 1_000_000)
+      }
+    }
+    if ((ERROR_HANDLING_NODE_KINDS as readonly string[]).includes(nodeKind)) {
+      const retryConfig = normalizeRetryConfig(data.retryConfig ?? data.retry_config)
+      if (retryConfig) nodeData.retryConfig = retryConfig
+      const errorStrategy = normalizeErrorStrategy(data.errorStrategy ?? data.error_strategy)
+      const defaultValues = normalizeDefaultValues(data.defaultValues ?? data.default_value)
+      if (errorStrategy === 'default-value') {
+        nodeData.errorStrategy = 'default-value'
+        const seeded = defaultValues.length > 0 ? defaultValues : defaultErrorOutputs(nodeKind)
+        if (seeded.length > 0) nodeData.defaultValues = seeded
+      } else if (errorStrategy === 'fail-branch') {
+        nodeData.errorStrategy = 'fail-branch'
       }
     }
     nodes.push({ id, type: nodeKind, position: safePosition(rawNode.position), data: nodeData })

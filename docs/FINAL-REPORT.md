@@ -8,7 +8,7 @@
 - 已作为独立插件安装为 `workflow-canvas`（DSH 侧栏 **DSH Workflow Canvas**，主面板工作台），使用 DSH 模型服务与官方 Agent 运行时，数据仅写入 `~/.dsh/workflow-canvas/`。
 - 完成 P0 技术验证（React Flow 画布、Start→LLM→End、保存/加载/运行、持久化，以及 Dify 画布复用性评估）与 P1 核心阶段（11 类节点、图引擎、分支/变量、DSL 子集、调试/流式/取消/历史等）。
 - 启动并交付 P2 首批能力：运行监控、本地知识库与知识检索节点、工作流复制、**发布为 DSH 工具 `workflow_canvas_run`**。
-- 最终测试（含 2026-12-29 LLM Block A/B 新增套件）：16 个 Host/端到端 smoke 套件 + Client bundle smoke + `tsc --noEmit` + esbuild 构建**全部通过**（0 失败）。
+- 最终测试（含 2026-12-29 LLM Block A/B/C 新增套件）：17 个 Host/端到端 smoke 套件 + Client bundle smoke + `tsc --noEmit` + esbuild 构建**全部通过**（0 失败）。
 - 旧插件 `dsh-Visual-Workflow` 最近 24 小时 0 个文件改动；数据目录恢复为 `exports/ + workflows/default.json + index.json + 旧 workflow.json`。
 
 ## 2. 架构
@@ -132,14 +132,14 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - **迁移与验证**：移除旧插件 bundle（数据未动）→ 原数据目录整体迁移到 `~/.dsh/workflow-canvas`（保留 default 工作流、1 条运行历史、导出文件；default SHA-256 `ECBC91B0…` 一致）→ 目录更名为 `dsh-workflow-canvas` → 重建 pnpm `node_modules`（目录移动后 junction 仍指向旧路径，导致 `yaml` 无法解析）→ 安装并启用 `dsh-workflow-canvas`、清除 profile 中残留的旧 junction。
   - 真实 GUI：侧栏仅有「DSH Workflow Canvas」；打开后加载用户已保存工作流（`已保存 08:43:41`、历史 (1)、LLM `qwen-token-plan-cn / deepseek-v4.1-flash`），模型下拉列出「DSH 默认模型」+ 22 个模型；新接口探测返回 401（路由已注册），旧接口 405（已移除）。
   - 工具：`cordis_inspect` 确认 `workflow_canvas_run` 已注册（旧工具未再出现）。
-  - `tsc`、构建、16 个 smoke 套件、client smoke 在更名后的新目录全部通过。
+  - `tsc`、构建、17 个 smoke 套件、client smoke 在更名后的新目录全部通过。
 - **Git**：`Wlx1400/dsh-workflow-canvas`（先以私有仓库上传，随后设为公开）；更名前版本已先推送（当时远端 HEAD `b0d0ccf`），更名作为后续提交推送。历史截图保留为更名前验证记录；`docs/screenshot-workflow-canvas.jpg` 为当前界面。
 
 ## 12. 许可证与公开仓库（2026-12-29）
 
 - **本项目许可**：原创代码与文档采用 **Apache License 2.0**（根目录 `LICENSE`，Copyright 2026 Wlx1400；`package.json` `license: Apache-2.0`）；`NOTICE` 提供版权与来源声明；`third_party/Dify-LICENSE.txt` 为 Dify 许可证参考副本，`third_party/README.md` 记录获取来源与用途。
 - **来源核查**：本插件为独立实现，未包含 Dify 源码、前端组件、LOGO 或其他 Dify 素材；与 Dify 工作流前端代码的行级比对仅匹配通用样板与 DSL 字段（11 行），无代码段复用。Dify 名称仅用于说明 DSL 兼容性，README 与 NOTICE 均含商标/非关联声明。
-- **公开与下载**：仓库已设为公开，可通过 `git clone`、GitHub **Code → Download ZIP** 或 [Releases v0.3.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.3.0)（含 LLM Block A/B）随时下载；README 新增「获取与安装（公开仓库）」。GitHub 许可证识别为 Apache-2.0，匿名 API 确认 `private: false`。
+- **公开与下载**：仓库已设为公开，可通过 `git clone`、GitHub **Code → Download ZIP** 或 [Releases v0.4.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.4.0)（含 LLM Block A/B/C）随时下载；README 新增「获取与安装（公开仓库）」。GitHub 许可证识别为 Apache-2.0，匿名 API 确认 `private: false`。
 - **Dify 许可证要点**：Dify 采用修改版 Apache 2.0（多租户商业授权、前端 LOGO/版权保留、外观专利提示等附加条款）；本项目不使用 Dify 源码/前端，故附参考副本与声明而不将其作为本项目许可证。该说明为工程层面记录，不构成法律意见；商业发行前建议专业审查。
 - **界面品牌**：清理界面头部残留的旧字母标识（`D` → `W`），更新当前界面截图；历史验证截图保留为更名前记录。
 
@@ -160,3 +160,12 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - **Dify DSL**：`structured_output_enabled`/`structured_output.schema` 双向映射（启用缺 schema 或未启用但有 schema 时 warning 忽略）；AI 生成 Schema、模型「不支持」标记不迁移。
 - **验证**：新增 `tests/llm-structured-output-smoke.mjs`（提示词注入、围栏/散文解析、嵌套/数组/枚举/边界/额外字段、错误码、旧路径、保存归一化）；`dify-dsl-smoke` 增加 structured_output 往返；共 16 个 smoke 通过。真实 DSH 0.4.0-rc.1 临时工作流 `开始 → LLM → 结束`（反馈分类，Schema 含 sentiment enum / confidence 0–1 / summary）成功：777 ms，模型 `qwen-token-plan-cn/deepseek-v4.1-flash`，输出规范化 JSON `{"sentiment":"positive","confidence":0.98,"summary":"User loves the product, praising its speed and reliability."}`；`fields` 含 `reasoning_content`（87 字符）、`structured_output` 及三个顶层字段；tokens 313。界面验证：字段页显示 3 个字段、可切 JSON Schema 页、点击「+ 添加字段」新增 `field4` 并标脏，重载丢弃未保存修改。截图 [screenshot-structured-output.jpg](./screenshot-structured-output.jpg)。验证后恢复默认数据（default SHA-256 `ECBC91B0…` 一致）。
 - **未完成**：AI 生成 Schema、嵌套对象/数组的可视化字段编辑（当前用 JSON Schema 页）、原生 response_format（DSH 未提供）、校验失败重试/回退（Block C）。
+
+## 15. LLM 节点错误处理 Block C（2026-12-29）
+
+- **配置与界面**：LLM/HTTP/Code/Agent Inspector 新增「异常处理」——重试开关（最大 1–10 次、间隔 100–5000ms，可选指数退避乘数与最大间隔）、策略（中断 / 使用默认值继续 / 走异常分支）、默认值编辑器（LLM/Agent `text`；HTTP `text`/`status`/`headers`；Code 自定义字段）；节点步骤新增 `retries`/`fallback`。
+- **运行**：先重试（408/429/5xx 等可恢复错误；取消与 400 配置错误不重试），再按策略回退。`default-value` 写入默认输出与 `error_message`/`error_type` 并走正常出口；`fail-branch` 沿橙色 `error` 出口继续，仍保留正常出口。异常策略要求恰好一条 `fail-branch` 出线；单节点运行支持重试/default-value，不执行异常分支。
+- **流式与画布**：新增 `node-retry` 事件；Client 清空失败尝试的部分 token/推理、显示重试状态；异常分支节点标红后运行继续；步骤显示重试次数、默认值/异常分支标记；可用变量列出 `error_type`/`error_message`。
+- **Dify DSL**：`retry_config`（含 `exponential_backoff`，兼容旧 `enabled`）、`error_strategy`、`default_value`、`fail-branch` 出线双向映射；HTTP 默认值键映射为 body/status_code/headers；类型保留并在导出时转换。Dify 0.10.0 没有独立备用模型字段，用异常分支连接另一 LLM 节点实现；其 Graphon 引擎不使用退避块，本插件按文档/DSL 实现。
+- **验证**：新增 `tests/error-handling-smoke.mjs`；`dify-dsl-smoke` 增加错误处理往返；共 17 个 smoke + client smoke + `tsc` + 构建全部通过。真实 DSH 0.4.0-rc.1 临时工作流（主 LLM default-value + 备用 LLM fail-branch，均使用无效 provider 并开启 1 次重试）运行成功 223 ms：两个节点各重试 1 次后分别回退/转异常分支，`error_type=NO_ADAPTER`；最终输出 `default=REAL-FALLBACK; error=NO_ADAPTER; message=LLM 调用失败：no adapter registered for provider "invalid-provider-blockc"`。GUI 已核验重试/策略编辑器、默认值、橙色异常出口与连线、画布/步骤标记；截图 [screenshot-error-handling.jpg](./screenshot-error-handling.jpg)、[screenshot-error-handling-steps.jpg](./screenshot-error-handling-steps.jpg)、[screenshot-fail-branch.jpg](./screenshot-fail-branch.jpg)。验证后恢复默认数据（default SHA-256 `ECBC91B0…` 一致）。
+- **限制**：独立备用模型字段未实现；不保存逐次重试日志；`error_type` 为插件错误码；默认值在插件内部按字符串传递；`array[file]` 仅文本保留；Tool 节点未实现。

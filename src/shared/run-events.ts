@@ -24,6 +24,17 @@ export type StudioRunEvent =
   | { type: 'node-token'; at: number; nodeId: string; delta: string }
   /** Separate reasoning stream (native DSH reasoning and separated `<think>` content). */
   | { type: 'node-reasoning'; at: number; nodeId: string; delta: string }
+  /** A failed node attempt is being retried; clients should discard that attempt's partial stream. */
+  | {
+    type: 'node-retry'
+    at: number
+    nodeId: string
+    /** 1-based retry number (the first retry is 1). */
+    attempt: number
+    maxRetries: number
+    delayMs: number
+    error: { message: string; code: string }
+  }
   | { type: 'node-end'; at: number; nodeId: string; step: StudioRunStep }
   | { type: 'run-end'; at: number; result: StudioRunResult }
   | { type: 'run-error'; at: number; error: { message: string; code: string } }

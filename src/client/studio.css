@@ -1970,3 +1970,133 @@
     grid-template-columns: 190px minmax(0, 1fr);
   }
 }
+
+/* Error handling: retry / default-value / fail-branch */
+.workflow-canvas .react-flow__handle.wfc-handle-error {
+  border-color: var(--dsw-alias-state-warning-primary, #e59a3a);
+}
+
+.workflow-canvas .react-flow__handle.wfc-handle-error:hover {
+  background: var(--dsw-alias-state-warning-primary, #e59a3a);
+}
+
+.wfc-fail-branch-label {
+  position: absolute;
+  left: 50%;
+  bottom: -19px;
+  transform: translateX(-50%);
+  color: var(--dsw-alias-state-warning-primary, #e59a3a);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+.wfc-error-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--wfc-border);
+}
+
+.wfc-error-title {
+  color: var(--wfc-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.wfc-error-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wfc-error-grid .wfc-field {
+  min-width: 0;
+}
+
+.wfc-error-defaults {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--wfc-border);
+  border-radius: 8px;
+  background: var(--wfc-surface-2);
+}
+
+.wfc-error-subtitle {
+  color: var(--wfc-text);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.wfc-error-default-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wfc-error-default-row > input,
+.wfc-error-default-row > select {
+  min-width: 0;
+  border: 1px solid var(--wfc-border);
+  border-radius: 7px;
+  background: var(--wfc-surface);
+  color: var(--wfc-text);
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  outline: none;
+  flex: 1;
+}
+
+.wfc-error-default-row > select {
+  flex: none;
+  width: 92px;
+  padding-right: 2px;
+}
+
+.wfc-error-default-key {
+  flex: none;
+  min-width: 64px;
+  color: var(--wfc-text);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.wfc-error-default-type {
+  flex: none;
+  color: var(--wfc-muted);
+  font-size: 9px;
+}
+
+.wfc-btn.wfc-error-default-remove {
+  flex: none;
+  padding: 4px 6px;
+  font-size: 10px;
+}
+
+.wfc-live-node.is-error {
+  border-color: var(--wfc-danger);
+}
+
+.wfc-live-node.is-error .wfc-live-state {
+  color: var(--wfc-danger);
+}
+
+.wfc-branch-chip.is-fallback-default {
+  color: var(--dsw-alias-state-warning-primary, #e59a3a);
+}
+
+.wfc-branch-chip.is-fallback-fail {
+  color: #e59a3a;
+}
+
+.wfc-branch-chip.is-retry {
+  color: var(--wfc-muted);
+}

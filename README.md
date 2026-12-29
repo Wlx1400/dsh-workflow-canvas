@@ -8,7 +8,7 @@
 
 > 历史截图说明：下文部分验证截图产生于更名之前，保留当时的界面标题作为历史记录；当前界面以本图为准。
 
-> 当前状态（2026-12-29 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。16 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A + Block B（见 [LLM 节点](docs/LLM-NODE.md)）。
+> 当前状态（2026-12-29 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。17 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A + Block B + Block C（见 [LLM 节点](docs/LLM-NODE.md)）。
 
 ## P1 首批进展（2026-12-28）
 
@@ -107,17 +107,22 @@
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 
-## LLM 节点增强（Dify 对齐 Block A/B，2026-12-29）
+## LLM 节点增强（Dify 对齐 Block A/B/C，2026-12-29）
 
 - **多角色提示消息**：LLM Inspector 改为可排序的消息列表（system/user/assistant，可多条），每条消息支持变量；旧 `systemPrompt` + `prompt` 工作流自动折叠为消息并可继续运行；Dify DSL 导入/导出保留角色与顺序。
 - **模型参数**：temperature、max_tokens（`maxTokens`）、reasoning_effort（沿用节点级模型覆盖）。DSH 当前未暴露 top_p/频率惩罚/存在惩罚，默认 pi-ai 适配器拒绝 stop，因此这些控件暂不提供并在 Dify DSL 导入时给出 warning。
 - **推理内容分离**：DSH 原生 reasoning 始终单独写入 `reasoning_content`；打开「启用 `<think>` 推理标签分离」后标签内容从 `text` 剥离；新增流式 `node-reasoning` 事件与运行面板「推理过程」；下游可引用 `{{#nodes.<id>.reasoning_content#}}`。
 - **结构化输出（Block B）**：LLM Inspector 新增「启用结构化输出」——「字段」可视化编辑器可增删顶层字段并编辑类型（string/number/integer/boolean/object/array/enum）、必填、描述、枚举值；「JSON Schema」页可直接编辑 Schema 文本。DSH 无原生 `response_format`，运行时通过提示词注入 Schema（Dify 回退方式），对模型输出做代码围栏/散文容错解析与 Schema 校验（嵌套对象/数组/枚举/附加字段/边界/组合等常见关键字）；成功后输出规范化 JSON、`structured_output` 字段及 `structured_output.<key>` 顶层字段变量；错误码 `LLM_STRUCTURED_OUTPUT_SCHEMA_INVALID` / `INVALID` / `MISMATCH`。Dify DSL 双向映射 `structured_output_enabled`/`structured_output.schema`。AI 生成 Schema 与原生结构化输出未实现。
-- 详见 [docs/LLM-NODE.md](docs/LLM-NODE.md)（含 Dify 文档逐项覆盖矩阵与下一块计划）；新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs`。
+- **错误处理（Block C）**：LLM / HTTP / Code / Agent Inspector 新增「异常处理」——失败时重试（最大 1–10 次、间隔 100–5000ms，可选指数退避）、策略「使用默认值继续」或「走异常分支」。默认值编辑器按节点输出字段配置（LLM/Agent `text`，HTTP `text`/`status`/`headers`，Code 可添加字段）；失败时自动输出 `error_message` 与 `error_type`。异常分支节点底部有橙色 `error` 出口，需连接到处理节点；成功时仍走正常出口。流式运行新增 `node-retry` 事件并在客户端丢弃失败尝试的部分输出；步骤显示重试次数与回退标记。Dify DSL 双向映射 `retry_config`（含 `exponential_backoff`）、`error_strategy`、`default_value` 与异常分支出线。Dify 0.10.0 没有独立备用模型字段，可用异常分支连接第二个 LLM 节点实现。
+- 详见 [docs/LLM-NODE.md](docs/LLM-NODE.md)（含 Dify 文档逐项覆盖矩阵与下一块计划）与 [docs/ERROR-HANDLING.md](docs/ERROR-HANDLING.md)；新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs`、`tests/error-handling-smoke.mjs`。
 
 ![DSH Workflow Canvas LLM 节点多角色消息与推理内容](docs/screenshot-llm-node.jpg)
 
 ![DSH Workflow Canvas LLM 节点结构化输出](docs/screenshot-structured-output.jpg)
+
+![DSH Workflow Canvas 异常处理：默认值回退与运行结果](docs/screenshot-error-handling.jpg)
+
+![DSH Workflow Canvas 异常分支出口与配置](docs/screenshot-fail-branch.jpg)
 
 ## P0 验证状态（2026-12-28）
 
@@ -136,7 +141,7 @@
 
 - `git clone https://github.com/Wlx1400/dsh-workflow-canvas.git`
 - 或在 GitHub 页面点击 **Code → Download ZIP**。
-- 或从 [Releases v0.3.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.3.0) 下载 **Source code (zip)**（含 LLM 节点 Block A/B 与 [LLM-NODE.md](docs/LLM-NODE.md)）。
+- 或从 [Releases v0.4.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.4.0) 下载 **Source code (zip)**（含 LLM 节点 Block A/B/C 与 [LLM-NODE.md](docs/LLM-NODE.md)、[ERROR-HANDLING.md](docs/ERROR-HANDLING.md)）。
 - 在 DSH 的「插件」页添加本地目录，或在 Agent 中用 `plugin_manager install_bundle` 指向克隆/解压后的目录。
 - 安装后插件行为 `workflow-canvas`，侧栏入口显示 **DSH Workflow Canvas**；数据默认保存在 `~/.dsh/workflow-canvas/`。
 

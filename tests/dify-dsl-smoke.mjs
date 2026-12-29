@@ -564,5 +564,149 @@ assert.throws(
 assert.throws(() => exportDifyDsl({ version: '9.9.9', kind: 'app', app: { mode: 'workflow', name: 'x' }, workflow: { graph: { nodes: [], edges: [] } } }),
   (e) => e instanceof DifyDslError)
 
+// ---------------------------------------------------------------------------
+// Error handling: retry_config (+ exponential_backoff), error_strategy,
+// default_value and fail-branch edges.
+// ---------------------------------------------------------------------------
+const errorHandlingDifyDsl = {
+  kind: 'app',
+  app: { name: 'error handling' },
+  workflow: {
+    graph: {
+      nodes: [
+        {
+          id: 's', type: 'custom', position: { x: 0, y: 0 },
+          data: {
+            type: 'start', title: '开始',
+            variables: [{ variable: 'input', label: 'input', type: 'text-input', required: false, default: 'go' }],
+          },
+        },
+        {
+          id: 'l', type: 'custom', position: { x: 0, y: 0 },
+          data: {
+            type: 'llm', title: 'LLM',
+            prompt_template: [{ role: 'user', text: 'hello' }],
+            model: { provider: 'openai', name: 'gpt-4o', mode: 'chat', completion_params: { temperature: 0.5 } },
+            context: { enabled: false, variable_selector: [] }, vision: { enabled: false },
+            error_strategy: 'default-value',
+            default_value: [{ key: 'text', type: 'string', value: 'fallback' }],
+            retry_config: {
+              retry_enabled: true,
+              max_retries: 4,
+              retry_interval: 200,
+              exponential_backoff: { enabled: true, multiplier: 2, max_interval: 1000 },
+            },
+          },
+        },
+        { id: 'e', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'end', title: '结束', outputs: [] } },
+      ],
+      edges: [
+        { id: 's-l', source: 's', target: 'l', sourceHandle: 'source', targetHandle: 'target' },
+        { id: 'l-e', source: 'l', target: 'e', sourceHandle: 'source', targetHandle: 'target' },
+      ],
+    },
+  },
+}
+const importedErrorHandling = importDifyDsl(errorHandlingDifyDsl)
+const importedErrorLlm = byId(importedErrorHandling.workflow, 'l').data
+assert.equal(importedErrorLlm.errorStrategy, 'default-value')
+assert.deepEqual(importedErrorLlm.defaultValues, [{ key: 'text', type: 'string', value: 'fallback' }])
+assert.deepEqual(importedErrorLlm.retryConfig, {
+  enabled: true,
+  maxRetries: 4,
+  retryIntervalMs: 200,
+  exponentialBackoff: { enabled: true, multiplier: 2, maxIntervalMs: 1000 },
+})
+const errorHandlingExport = exportDifyDsl(importedErrorHandling.workflow).dsl
+const exportedErrorLlm = errorHandlingExport.workflow.graph.nodes.find((n) => n.id === 'l')
+assert.equal(exportedErrorLlm.data.error_strategy, 'default-value')
+assert.deepEqual(exportedErrorLlm.data.default_value, [{ key: 'text', type: 'string', value: 'fallback' }])
+assert.deepEqual(exportedErrorLlm.data.retry_config, {
+  retry_enabled: true,
+  max_retries: 4,
+  retry_interval: 200,
+  exponential_backoff: { enabled: true, multiplier: 2, max_interval: 1000 },
+})
+
+// Fail branch: legacy retry_config.enabled is accepted; the fail-branch edge and
+// the error strategy survive import/export, and default_value is dropped.
+const failBranchDifyDsl = JSON.parse(JSON.stringify(errorHandlingDifyDsl))
+const failBranchLlmData = failBranchDifyDsl.workflow.graph.nodes.find((n) => n.id === 'l').data
+failBranchLlmData.error_strategy = 'fail-branch'
+delete failBranchLlmData.default_value
+failBranchLlmData.retry_config = { enabled: true, max_retries: 1, retry_interval: 100 }
+failBranchDifyDsl.workflow.graph.nodes.push({
+  id: 'a', type: 'custom', position: { x: 0, y: 0 },
+  data: { type: 'answer', title: '异常回答', answer: 'fallback' },
+})
+failBranchDifyDsl.workflow.graph.edges.push({
+  id: 'l-a', source: 'l', target: 'a', sourceHandle: 'fail-branch', targetHandle: 'target',
+})
+const importedFailBranch = importDifyDsl(failBranchDifyDsl)
+const importedFailBranchLlm = byId(importedFailBranch.workflow, 'l').data
+assert.equal(importedFailBranchLlm.errorStrategy, 'fail-branch')
+assert.equal(importedFailBranchLlm.defaultValues, undefined)
+assert.deepEqual(importedFailBranchLlm.retryConfig, { enabled: true, maxRetries: 1, retryIntervalMs: 100 })
+assert.ok(importedFailBranch.workflow.workflow.graph.edges.some((e) => e.source === 'l' && e.sourceHandle === 'fail-branch'))
+const failBranchExport = exportDifyDsl(importedFailBranch.workflow).dsl
+const exportedFailBranchLlm = failBranchExport.workflow.graph.nodes.find((n) => n.id === 'l')
+assert.equal(exportedFailBranchLlm.data.error_strategy, 'fail-branch')
+assert.equal(exportedFailBranchLlm.data.default_value, undefined)
+assert.equal(exportedFailBranchLlm.data.retry_config.retry_enabled, true)
+assert.ok(failBranchExport.workflow.graph.edges.some((e) => e.source === 'l' && e.sourceHandle === 'fail-branch'))
+
+// HTTP default-value keys/types map between Dify body/status_code and Studio text/status.
+const httpErrorHandlingDifyDsl = {
+  kind: 'app',
+  app: { name: 'http error handling' },
+  workflow: {
+    graph: {
+      nodes: [
+        {
+          id: 's', type: 'custom', position: { x: 0, y: 0 },
+          data: {
+            type: 'start', title: '开始',
+            variables: [{ variable: 'input', type: 'text-input', default: 'go' }],
+          },
+        },
+        {
+          id: 'h', type: 'custom', position: { x: 0, y: 0 },
+          data: {
+            type: 'http-request', title: 'HTTP', method: 'get', url: 'https://example.com',
+            headers: '', params: '', body: { type: 'none', data: '' },
+            authorization: { type: 'no-auth' }, timeout: {},
+            error_strategy: 'default-value',
+            default_value: [
+              { key: 'body', type: 'string', value: 'http fallback' },
+              { key: 'status_code', type: 'number', value: 503 },
+              { key: 'headers', type: 'object', value: { 'x-fallback': '1' } },
+            ],
+          },
+        },
+        { id: 'e', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'end', title: '结束', outputs: [] } },
+      ],
+      edges: [
+        { id: 's-h', source: 's', target: 'h', sourceHandle: 'source', targetHandle: 'target' },
+        { id: 'h-e', source: 'h', target: 'e', sourceHandle: 'source', targetHandle: 'target' },
+      ],
+    },
+  },
+}
+const importedHttpError = importDifyDsl(httpErrorHandlingDifyDsl)
+const importedHttpData = byId(importedHttpError.workflow, 'h').data
+assert.deepEqual(importedHttpData.defaultValues, [
+  { key: 'text', type: 'string', value: 'http fallback' },
+  { key: 'status', type: 'number', value: '503' },
+  { key: 'headers', type: 'object', value: '{"x-fallback":"1"}' },
+])
+const httpErrorExport = exportDifyDsl(importedHttpError.workflow).dsl
+const exportedHttpData = httpErrorExport.workflow.graph.nodes.find((n) => n.id === 'h').data
+assert.equal(exportedHttpData.error_strategy, 'default-value')
+assert.deepEqual(exportedHttpData.default_value, [
+  { key: 'body', type: 'string', value: 'http fallback' },
+  { key: 'status_code', type: 'number', value: 503 },
+  { key: 'headers', type: 'object', value: { 'x-fallback': '1' } },
+])
+
 await rm(tmpDir, { recursive: true, force: true })
 console.log('[dify-dsl-smoke] OK: import (8 node types + tool skip), export structure, roundtrip, multi-case/legacy/error paths verified')

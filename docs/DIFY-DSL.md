@@ -43,6 +43,8 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
 
 `assigner`（variable-assigner 的旧别名）也被接受。
 
+> **错误处理（Block C）**：`llm`/`code`/`http-request`/`agent` 的 `retry_config`（`retry_enabled` 或旧 `enabled`、`max_retries`、`retry_interval`、`exponential_backoff`）、`error_strategy`（`default-value`/`fail-branch`）与 `default_value[]` 双向映射；HTTP 默认值键 `body`/`status_code`/`headers` ↔ 插件 `text`/`status`/`headers`，默认值类型保留、运行时按文本处理。`fail-branch` 出线保留；详见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)。
+
 ## 运算符映射（import / export 双向）
 
 | Dify | Studio | | Dify | Studio |
@@ -75,14 +77,14 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 
 - Import 容错：版本 0.1.0–0.7.0 均可（不依赖单一版本）；`version` 缺失按 0.1.0 处理；节点字段缺省容错；`data.type` 缺失时回退 `node.type`。
 - Export 输出：`{version:'0.7.0', kind:'app', app:{name, mode:'workflow'}, workflow:{graph:{nodes,edges}}}`；节点 `type:'custom'`、`data.type` 用 Dify 类型名（`http` → `http-request`）。
-- 句柄：Dify 非 if-else 边的 `source`/`target`/空/省略句柄 → `out`/`in`；if-else 边 `true`/`false` 或第一个 case_id → `true`，其余 → `false`。
+- 句柄：Dify 非 if-else 边的 `source`/`target`/空/省略句柄 → `out`/`in`；异常分支边 `fail-branch` 在源节点启用 `fail-branch` 策略时保留，否则删除并 warning；if-else 边 `true`/`false` 或第一个 case_id → `true`，其余 → `false`。
 - 节点 id：尽量保留原 id（含 `.`/空格等非法字符或为空时清理为 `[A-Za-z0-9_-]` 并去重，边与文本中的变量引用同步改写，附 warning）。边 id 保留，重复/缺失时重生成。
 - 跳过节点后：删除引用它的边；若 resulting 图缺 start 或没有任何终端（End/Answer）或无支持节点 → 抛 `DifyDslError`（带 code）；缺入线/缺出线/条件分支句柄不全等结构问题写入 `warnings`（不阻断导入，运行时会给出明确错误）。
 
 ## 已知限制
 
 1. **不是 Dify 的通用 DAG 调度器**：DSH 引擎是确定性路径遍历（唯一 start、至少一个终端 End/Answer、普通节点单出线、if-else 恰好 true/false 各一条）。导入的复杂 Dify 图（多分支合并、迭代、并行）可能结构合法但运行受限。
-2. LLM 的 Dify 模型配置不导入（DSH 用默认路由）；export 的 provider/model 为占位 `dsh-default`。提示消息的角色/顺序与 temperature/max_tokens/reasoning_effort 已双向映射；top_p、frequency penalty、presence penalty、stop 等 DSH 不可用参数导入时 warning 忽略。structured_output_enabled/structured_output.schema 双向映射；导入后在 DSH 侧以提示词回退 + 本地校验执行（DSH 无原生 response_format），AI 生成 Schema 与模型能力标记不迁移。
+2. LLM 的 Dify 模型配置不导入（DSH 用默认路由）；export 的 provider/model 为占位 `dsh-default`。提示消息的角色/顺序与 temperature/max_tokens/reasoning_effort 已双向映射；top_p、frequency penalty、presence penalty、stop 等 DSH 不可用参数导入时 warning 忽略。structured_output_enabled/structured_output.schema 双向映射；导入后在 DSH 侧以提示词回退 + 本地校验执行（DSH 无原生 response_format），AI 生成 Schema 与模型能力标记不迁移。retry_config/error_strategy/default_value 与异常分支出线已双向映射（见上）。
 3. 多 case 条件分支有损（见支持矩阵）。
 4. Code 节点契约不同：Dify `main()` 接收 `**kwargs` 展开的变量；DSH `main(inputs)` 接收 `{input, vars, nodes}`。导入的代码若按 Dify 签名写，运行时会失败（需在 DSH 中改写）。
 5. HTTP：DSH 不跟随重定向、禁止私网/内网地址（SSRF 边界）；导入/导出均提醒。timeout 秒/毫秒启发式：≤120 视为秒。
@@ -90,6 +92,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 7. 导入结果不保证可运行（只保证 `normalizeWorkflow` 合法 + start/end 存在）；结构性问题以 warnings 提示。
 8. Answer 节点只映射模板与图结构；Dify Chatflow 的 `variables` 声明、流式回答/人工输入等不迁移；多 Answer、无 End 的工作流在 Dify 侧兼容性未验证。
 9. 知识检索节点仅映射 TopK/阈值与结构：Dify `dataset_ids` 不映射到本地知识库（需在 DSH 重新选择），自定义查询模板导出为 `sys.query` 占位，reranking/weights 丢弃；多知识库/dataset 组合不迁移。
+10. **异常处理差异**：Dify 0.10.0 的 Graphon 仅使用固定间隔重试，不使用 `exponential_backoff`（插件按 DSL/文档实现并执行）；插件不重试取消与 400 配置错误；没有独立「备用模型」字段（可用 fail-branch 接另一 LLM 节点）；`error_type` 为插件错误码；默认值在插件内部以字符串传递，`array[file]` 仅文本保留。
 
 ## 测试
 
@@ -99,7 +102,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 node tests/dify-dsl-smoke.mjs
 ```
 
-覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径。
+覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径；以及 retry_config/exponential_backoff、error_strategy、default_value、fail-branch 出线、HTTP 默认值键/类型映射（Block C）。
 
 ## Host / Client 集成（2026-12-28，lead 接入）
 

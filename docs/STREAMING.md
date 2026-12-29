@@ -23,7 +23,7 @@
 ```
 run-start
 node-start(index=1, start)   node-end
-node-start(index=2, llm)     node-token*   node-end
+node-start(index=2, llm)     (node-token | node-reasoning)*   node-end
 node-start(index=3, end)     node-end
 run-end
 ```
@@ -33,6 +33,7 @@ run-end
 | `run-start` | `at` | `runWorkflow` 开始执行时（图校验之前）发出的第一个事件 |
 | `node-start` | `at`, `nodeId`, `nodeType`, `title`, `index` | 在实际执行某节点**之前**发出；`index` 为沿活跃路径的执行顺序，从 1 开始 |
 | `node-token` | `at`, `nodeId`, `delta` | 仅 LLM 节点：每个 `text-delta` 增量同步发出一次；`delta` 为该次增量的文本。所有 `node-token.delta` 按顺序拼接等于该节点最终输出文本 |
+| `node-reasoning` | `at`, `nodeId`, `delta` | 仅 LLM 节点且存在推理内容时发出：DSH 原生 `reasoning-delta` 始终触发；开启 `<think>` 标签分离后，标签内文本也走此事件。所有 `node-reasoning.delta` 拼接并去除首尾空白后等于 `step.fields.reasoning_content`。`text` 中不再包含已分离的 `<think>` 内容 |
 | `node-end` | `at`, `nodeId`, `step` | 节点完成、`StudioRunStep` 构造并发出；`step` 与最终 `run-end.result.steps` 中对应元素内容一致 |
 | `run-end` | `at`, `result` | 成功到达结束节点后发出；`result` 与 `/workflow-canvas/run` 返回的 `StudioRunResult` 一致 |
 | `run-error` | `at`, `error: { message, code }` | 流已开始后发生任何运行期错误（图校验、节点失败、LLM 超时等）时，由 HTTP 端点发出**恰好一次**，随后结束流；不会再有 `run-end` |
@@ -48,6 +49,7 @@ run-end
 - `POST /workflow-canvas/run` 行为完全不变：无事件、返回 `{ ok: true, value: StudioRunResult }` JSON。
 - `runWorkflow(ctx, config, workflow, requestedInput?, onEvent?)`：新增的 `onEvent` 为可选参数，旧签名调用（4 参）不受影响；不传 `onEvent` 时引擎行为与之前完全一致。
 - `ModelCallRequest.onTextDelta` 为可选回调；回调内部异常被 try/catch 忽略，绝不中断模型调用。
+- `ModelCallRequest.onReasoningDelta` 为可选回调；不提供时仍会累积 `reasoning_content`，只是不发实时 `node-reasoning` 事件。未产生推理的模型不会发出 `node-reasoning`，旧事件序列保持不变。
 - `NodeExecutionInput.emit` 为可选事件通道，仅在流式运行时由引擎注入。
 - 跨站防护、请求体大小限制、错误码等安全与错误语义与 `/run` 相同。
 
@@ -55,6 +57,7 @@ run-end
 
 - `src/client/index.tsx`：新增 `callStudioStream(endpoint, args, onEvent, timeoutMs)`，用 `fetch` + `ReadableStream` + `TextDecoder` 按 `\n` 分帧解析 NDJSON；非 2xx/非 `ndjson` 响应按现有 JSON 错误信封解析；收到 `run-error` 转为 `StudioApiError(message, code)`。
 - `handleRun` 改为调用 `/run-stream`；维护 `liveRun = { startedAt, nodes[{nodeId,nodeType,title,index,status}], tokens }`：`node-start` 追加执行中节点，`node-token` 按 nodeId 累加，`node-end` 标记完成，`run-end` 设置最终结果并退出实时态；`run-error`/断流/超时清空实时态并显示错误。
+- LLM 节点推理（2026-12-29 追加）：`liveRun` 增加 `reasoning: Record<nodeId, string>`；`node-reasoning` 按 nodeId 累加，运行面板在「实时输出」上方显示「推理过程」区。完成后的 `reasoning_content` 在步骤 `fields` 中展示（空值不显示），并可通过 `{{#nodes.<id>.reasoning_content#}}` 供下游使用。
 - 运行面板新增实时分支：显示「正在运行…」、`实时输出 · <当前节点>`、流式文本 + 光标、「等待模型输出…」占位，以及节点进度列表（执行中/完成）；完成后无缝切换到现有最终输出 + 步骤明细。
 - 仅当流正常结束时才进入完成态；若流在 `run-end` 前结束，客户端报 `STREAM_INCOMPLETE`。
 - 未实现 `/run` 降级：Client 与服务端同版本发布；若旧 Host 不支持 `/run-stream`，会显示错误而非回退。

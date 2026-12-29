@@ -9,7 +9,7 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
 - **画布**：拖拽添加节点、连线；节点属性面板；保存/加载；运行并查看输出、步骤与变量；**撤销/重做**（工具栏 ↶/↷ 与快捷键）；运行态节点标记（执行中蓝色 / 完成绿色 ✓ / 失败红色 `!`）。
 - **节点**：
   - `开始`：用户输入；
-  - `LLM`：System Prompt、Prompt 模板、模型覆盖下拉（留空跟随 DSH 默认模型）、温度、推理强度；显示生效模型；
+  - `LLM`：有序多角色提示消息（system/user/assistant，可增删/排序，每条支持变量，兼容旧的 System Prompt + Prompt 字段）；模型覆盖（留空跟随 DSH 默认模型）、温度、最大输出 Token、推理强度；推理标签分离开关；显示生效模型。DSH 原生 reasoning 始终单独记录，开启分离后 `<think>` 标签内容从 text 移入 `reasoning_content` 并支持流式 `node-reasoning`。详见 [LLM-NODE.md](./LLM-NODE.md)；
   - `模板`（template-transform）：用模板拼装文本与变量；
   - `条件分支`（if-else）：AND/OR 条件（12 种比较运算符），true / false 两个出口；
   - `变量赋值`（variable-assigner）：写入工作流变量，供下游引用；
@@ -19,16 +19,17 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
   - `结束`：汇总上游输出。
   - `回答`（answer）：Chatflow 风格终端节点，用回答模板（默认 `{{input}}`，支持变量）渲染输出；可替代 End，允许多个回答分支；没有出线。
   - `知识检索`（knowledge-retrieval）：对本地知识库执行 BM25 检索；选择知识库、查询模板（默认 `{{input}}`）、Top K（1–10）、得分阈值；输出格式化的命中块文本（`[n] 标题 (chunk, score)` + 正文），fields 含 kbId/kbName/count/totalChunks/topK/tookMs/sources；可接 LLM/Answer 下游；详见 [KNOWLEDGE-NODE.md](./KNOWLEDGE-NODE.md)。
-- **变量写法**（LLM prompt / systemPrompt、模板、条件左右值、变量赋值值）：
+- **变量写法**（LLM 提示消息、模板、条件左右值、变量赋值值）：
   - `{{input}}`：上游输出文本；
   - `{{#nodes.<节点ID>.text#}}`：引用某节点输出（`{{#<节点ID>.text#}}` 为简写）；
   - `{{#vars.<变量名>#}}`：引用变量赋值节点写入的变量。
+  - `{{#nodes.<LLM节点ID>.reasoning_content#}}`：引用 LLM 节点单独输出的推理内容（原生 reasoning 始终可用；`<think>` 标签需开启分离）。
   - 节点属性面板会显示当前节点的 ID；未解析的 `{{#...#}}` 会报错（`VARIABLE_NOT_FOUND`）。
-  - LLM / 模板 / 条件分支 / 变量赋值 / HTTP 节点的 Inspector 底部有「可用变量」折叠面板；点击条目复制引用。
+- LLM / 模板 / 条件分支 / 变量赋值 / HTTP 节点/知识检索节点的 Inspector 底部有「可用变量」折叠面板（LLM 额外列出 `reasoning_content`）；点击条目复制引用。
 - **分支**：条件成立走绿色 `true` 边，不成立走红色 `false` 边；未选中的分支不执行。
 - **持久化**：启动时读取 `index.json` 与 `workflows/<id>.json`（原子写；兼容 P0 v0.1.0 工作流并迁移为 v0.2.0；容忍 UTF-8 BOM；损坏文件隔离回退；旧单文件 `workflow.json` 首次迁移后保留为备份）。
 - **运行**：使用 DSH 默认模型（LLM 节点）；`{{#nodes.<id>.text#}}` 与 `{{#vars.<name>#}}` 可用于 LLM 提示词；步骤明细显示分支、耗时、模型与 token 用量（如有）。
-- **流式运行**：运行面板实时显示当前节点与节点进度（执行中/完成）；LLM 节点逐 token 显示输出（带光标），等待首 token 时显示「等待模型输出…」；完成后展示最终输出与步骤明细。Host 事件契约见 [STREAMING.md](./STREAMING.md)。
+- **流式运行**：运行面板实时显示当前节点与节点进度（执行中/完成）；LLM 节点逐 token 显示输出（带光标），推理内容实时显示在「推理过程」区，等待首 token 时显示「等待模型输出…」；完成后展示最终输出与步骤明细。Host 事件契约见 [STREAMING.md](./STREAMING.md)。
 - **取消运行**：流式运行期间工具栏「运行」变为红色「停止」，运行面板标题右侧也有「停止运行」；点击后中止当前节点（LLM/Agent/HTTP/Code 透传取消信号，同步节点在边界停止），断开 `/run-stream`；界面显示「运行已取消」，运行中节点标红，历史记录该次为失败（`RUN_CANCELLED`）；`/run` 一次性接口不支持取消。详见 [CANCEL.md](./CANCEL.md)。
 - **运行历史**：每次运行（成功/失败、`/run` 或 `/run-stream`）按工作流记录到 `runs/<appId>.json`，保留最近 20 次；运行面板「历史 (N)」展示成功/失败、开始时间、耗时、流式标记与结果预览，点击可回放完整输出/步骤或错误信息；支持确认后清空。详见 [RUN-HISTORY.md](./RUN-HISTORY.md)。
 - **单节点调试（运行到此节点）**：选中节点后点击 Inspector 的「▶ 运行到此节点」；从「开始」沿真实路径执行到目标节点即停止，不执行后续节点、不写入运行历史；运行面板显示「运行到此节点 · 节点名」与提示，并只列出已执行到的步骤。实现为「从开始运行到目标节点」，不是孤立执行单个节点。详见 [NODE-DEBUG.md](./NODE-DEBUG.md)。
@@ -50,11 +51,11 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
 1. 从左侧面板**点击或拖拽**节点到画布（基础：开始/结束/回答；模型：LLM/Agent；逻辑与数据：模板/条件分支/变量赋值；知识库：知识检索；代码与网络：代码/HTTP）；点击会把节点添加到画布中心附近并选中；
 2. 普通节点从其右侧圆点拖到下一个节点左侧圆点；条件分支从 `true` / `false` 出口分别连线；
 3. 选中节点，在右侧编辑：
-   - LLM：System Prompt、Prompt 模板；
+   - LLM：提示消息列表（角色、内容、增删/排序）、模型参数（温度、最大输出 Token、推理强度、推理标签分离）；
    - 模板：模板内容；
    - 条件分支：AND/OR、条件列表（左值、运算符、右值）；
    - 变量赋值：变量名与值。
-4. 点击 **保存** 持久化；点击 **运行** 执行；运行中底部实时显示当前节点、节点进度与 LLM 流式文本，完成后显示最终输出、每个执行步骤、分支、变量与 token 用量；
+4. 点击 **保存** 持久化；点击 **运行** 执行；运行中底部实时显示当前节点、节点进度与 LLM 流式文本/推理过程，完成后显示最终输出、每个执行步骤、分支、变量与 token 用量；
 5. 点击 **重新加载** 可恢复已保存版本。
 6. 顶部应用下拉切换工作流；**新建** / **复制** / **删除** 管理应用；改名称后 **保存** 即重命名；**导入 DSL** / **导出 DSL** 处理 Dify 0.7.0 子集。
 7. 工具栏 **↶ / ↷** 或 `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y` 撤销与重做；在输入框内时快捷键用于文本编辑。
@@ -75,6 +76,7 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
 - 知识库 v1：支持粘贴/API 传 text 与客户端读取纯文本文件（txt/md/json/csv/log，≤300k 字符），无 PDF/DOCX/二进制解析；BM25 词法检索（无 embedding/向量、无 rerank、无增量索引）；中文以 bigram 为主、单字 CJK 查询 BM25 零命中时回退字符级匹配（多字查询保持纯 BM25；无分词/语义）；每次查询读盘建索引，适合小规模（每库几篇文档/几百块）；无权限隔离；Dify DSL 的知识检索映射为占位（dataset_ids 需重绑、自定义查询模板不保留）；
 - 发布为 DSH 工具：单工具覆盖所有已保存应用，无按应用单独启停/鉴权；工具结果不含完整步骤明细、不支持 preview/stopAt；工具调用在历史/监控中记为 `source:'run'`，无法与本地 `/run` 区分；Agent 的工具根/preset 需可见该工具；未提供外部 Web/API 发布（受 DSH Web 外层鉴权边界约束）；
 - 流式输出仅 LLM 节点逐 token；Agent/HTTP/Code 等节点只显示节点开始/结束进度；取消仅对 `/run-stream` 生效，`/run` 不可取消；同步节点（模板/条件/变量赋值）只在节点边界响应取消；Agent 取消走官方 cancel 语义；
+- LLM 节点当前支持 temperature、maxTokens（max_tokens）、reasoningEffort；DSH 未暴露 top_p / frequency_penalty / presence_penalty，且默认 pi-ai 适配器拒绝 stop，因此这些参数暂不提供（Dify DSL 导入会 warning 忽略）。多角色消息/推理分离/Dify DSL 映射详见 [LLM-NODE.md](./LLM-NODE.md)；结构化输出、错误重试/回退、上下文引用、LLM 环境变量、Jinja2、文件/视觉、记忆等仍待后续分块实现；
 - 模型下拉选项来自 DSH 当前模型目录；推理强度为自由文本（off/low/high/max 以实际适配器为准）；节点级覆盖不校验目录成员资格；
 - Code 节点运行在 DSH 只读文件沙箱中（不能写文件；不阻断网络）；HTTP 节点不跟随重定向；SSRF 仍存在 DNS rebinding 残余风险；
 - Agent 节点是单轮任务；需要审批的工具调用会挂起等待，须在超时前到对应会话批准；取消与 `timeoutMs` 超时真实路径均已验证（停止/超时会中止 Agent 工具循环并 kill 正在运行的子进程，会话以 aborted(hook) 收敛，见 AGENT-NODE §11/§12）；审批挂起/批准与 preset 错误仍未真实验证；未指定 cwd 时工具运行在 DSH 默认目录（编程任务请填目标仓库）；模型覆盖为自由选择目录中的 provider/model，不校验组合可用性，实际路由错误由运行时报出；

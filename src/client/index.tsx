@@ -22,10 +22,14 @@ import studioCss from './studio.css'
 import {
   COMPARISON_OPERATORS,
   HTTP_METHODS,
+  LLM_PROMPT_ROLES,
   STUDIO_NODE_KINDS,
   defaultWorkflow,
+  effectiveLlmPromptMessages,
   type ComparisonOperator,
   type IfElseCondition,
+  type LlmPromptMessage,
+  type LlmPromptRole,
   type StudioNodeData,
   type StudioNodeKind,
   type StudioRunResult,
@@ -92,6 +96,19 @@ const zh = {
   'inspector.systemPrompt': 'System Prompt（可选）',
   'inspector.prompt': 'Prompt 模板',
   'inspector.promptHint': '使用 {{input}} 引用上游输出的文本。',
+  'inspector.promptMessages': '提示消息',
+  'inspector.promptMessagesHint': '每条消息都支持 {{input}}、{{#nodes.<id>.<field>#}}、{{#vars.<name>#}}；系统消息通常放在最前面。',
+  'inspector.messageRole': '消息角色',
+  'inspector.roleSystem': '系统',
+  'inspector.roleUser': '用户',
+  'inspector.roleAssistant': '助手',
+  'inspector.addMessage': '+ 添加消息',
+  'inspector.addSystem': '+ 系统',
+  'inspector.addUser': '+ 用户',
+  'inspector.addAssistant': '+ 助手',
+  'inspector.moveMessageUp': '上移',
+  'inspector.moveMessageDown': '下移',
+  'inspector.removeMessage': '删除',
   'inspector.model': '模型',
   'inspector.modelDefault': 'DSH 默认模型',
   'inspector.modelNone': '未检测到可用模型',
@@ -200,6 +217,7 @@ const zh = {
   'run.output': '最终输出',
   'run.live': '实时输出',
   'run.liveWaiting': '等待模型输出…',
+  'run.reasoning': '推理过程',
   'run.nodeRunning': '执行中…',
   'run.nodeDone': '完成',
   'run.defaultInput': '请输入要处理的内容',
@@ -281,6 +299,10 @@ const zh = {
   'inspector.modelOverrideHint': '留空则使用 DSH 当前默认模型；可选择节点级模型覆盖，并设置温度与推理强度。',
   'inspector.temperature': '温度（可选，0–2）',
   'inspector.reasoningEffort': '推理强度（可选）',
+  'inspector.maxTokens': '最大输出 Token（可选）',
+  'inspector.separateReasoning': '启用 <think> 推理标签分离',
+  'inspector.separateReasoningHint': '开启后，<think>…</think> 内容从 text 移入 reasoning_content；DSH 原生 reasoning 始终单独输出。',
+  'inspector.llmParamsHint': 'DSH LLM 服务当前支持 temperature、max_tokens、reasoning_effort；top_p、频率惩罚、存在惩罚、stop 目前不可用。',
   'inspector.vars': '可用变量',
   'inspector.varInput': '上游输出',
   'inspector.varPrefix': '变量',
@@ -356,6 +378,19 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.systemPrompt': 'System prompt (optional)',
   'inspector.prompt': 'Prompt template',
   'inspector.promptHint': 'Use {{input}} for the upstream text.',
+  'inspector.promptMessages': 'Prompt messages',
+  'inspector.promptMessagesHint': 'Each message supports {{input}}, {{#nodes.<id>.<field>#}} and {{#vars.<name>#}}; system messages usually come first.',
+  'inspector.messageRole': 'Message role',
+  'inspector.roleSystem': 'System',
+  'inspector.roleUser': 'User',
+  'inspector.roleAssistant': 'Assistant',
+  'inspector.addMessage': '+ Add message',
+  'inspector.addSystem': '+ System',
+  'inspector.addUser': '+ User',
+  'inspector.addAssistant': '+ Assistant',
+  'inspector.moveMessageUp': 'Move up',
+  'inspector.moveMessageDown': 'Move down',
+  'inspector.removeMessage': 'Remove',
   'inspector.model': 'Model',
   'inspector.modelDefault': 'DSH default model',
   'inspector.modelNone': 'No model available',
@@ -464,6 +499,7 @@ const en: Record<keyof typeof zh, string> = {
   'run.output': 'Final output',
   'run.live': 'Streaming',
   'run.liveWaiting': 'Waiting for model output…',
+  'run.reasoning': 'Reasoning',
   'run.nodeRunning': 'running…',
   'run.nodeDone': 'done',
   'run.defaultInput': 'Enter the text to process',
@@ -545,6 +581,10 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.modelOverrideHint': 'Leave empty to use the current DSH default. You can override provider/model per node and set temperature and reasoning effort.',
   'inspector.temperature': 'Temperature (optional, 0–2)',
   'inspector.reasoningEffort': 'Reasoning effort (optional)',
+  'inspector.maxTokens': 'Max output tokens (optional)',
+  'inspector.separateReasoning': 'Separate <think> reasoning tags',
+  'inspector.separateReasoningHint': 'When enabled, <think>…</think> content moves from text into reasoning_content; native DSH reasoning is always streamed separately.',
+  'inspector.llmParamsHint': 'The DSH LLM service currently accepts temperature, max_tokens and reasoning_effort; top_p, frequency penalty, presence penalty and stop are not available yet.',
   'inspector.vars': 'Available variables',
   'inspector.varInput': 'upstream output',
   'inspector.varPrefix': 'variable',
@@ -615,6 +655,7 @@ interface LiveRunState {
   startedAt: number
   nodes: LiveRunNode[]
   tokens: Record<string, string>
+  reasoning: Record<string, string>
 }
 
 interface SavePayload {
@@ -866,7 +907,7 @@ function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labe
   const id = `node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
   let data: StudioNodeData
   if (kind === 'start') data = { kind, title: labels.start, input: labels.input }
-  else if (kind === 'llm') data = { kind, title: labels.llm, systemPrompt: '', prompt: '{{input}}' }
+  else if (kind === 'llm') data = { kind, title: labels.llm, promptMessages: [{ role: 'user', text: '{{input}}' }] }
   else if (kind === 'template-transform') data = { kind, title: labels.template, template: '{{input}}' }
   else if (kind === 'if-else') {
     data = {
@@ -950,6 +991,12 @@ function nodePreview(data: StudioNodeData): string {
   }
   if (data.kind === 'agent') {
     return `Agent · ${data.presetId || 'standard'}\n${data.prompt?.trim() || '{{input}}'}`
+  }
+  if (data.kind === 'llm') {
+    const messages = effectiveLlmPromptMessages(data)
+    const lastUser = [...messages].reverse().find((message) => message.role === 'user')?.text.trim() || '{{input}}'
+    const model = data.provider && data.model ? `${data.provider} / ${data.model}` : ''
+    return model ? `${model}\n${lastUser}` : lastUser
   }
   if (data.kind === 'knowledge-retrieval') {
     return `知识检索${data.knowledgeBaseId ? '' : '（未选择知识库）'}\n${data.query?.trim() || '{{input}}'}\nTop K ${data.topK ?? 3}`
@@ -1318,6 +1365,7 @@ function StudioPage({ locale }: StudioPageProps) {
       if (data.kind === 'start') refs.push({ ref: `{{#nodes.${item.id}.input#}}`, label: `${title} · input` })
       if (data.kind === 'if-else') refs.push({ ref: `{{#nodes.${item.id}.result#}}`, label: `${title} · result` })
       if (data.kind === 'http') refs.push({ ref: `{{#nodes.${item.id}.status#}}`, label: `${title} · status` })
+      if (data.kind === 'llm') refs.push({ ref: `{{#nodes.${item.id}.reasoning_content#}}`, label: `${title} · reasoning_content` })
       if (data.kind === 'knowledge-retrieval') {
         refs.push({ ref: `{{#nodes.${item.id}.count#}}`, label: `${title} · count` })
         refs.push({ ref: `{{#nodes.${item.id}.sources#}}`, label: `${title} · sources` })
@@ -1336,6 +1384,9 @@ function StudioPage({ locale }: StudioPageProps) {
     : null
   const liveText = liveRun
     ? liveRun.nodes.map((node) => liveRun.tokens[node.nodeId] ?? '').join('')
+    : ''
+  const liveReasoning = liveRun
+    ? liveRun.nodes.map((node) => liveRun.reasoning[node.nodeId] ?? '').join('')
     : ''
 
   const renderModelOverride = () => {
@@ -1389,6 +1440,102 @@ function StudioPage({ locale }: StudioPageProps) {
     setNodes((nds) => nds.map((node) => node.id === selectedId ? { ...node, data: { ...node.data, ...patch } } : node))
     markDirty()
   }, [markDirty, selectedId, setNodes])
+
+  const updateLlmPromptMessages = useCallback((next: LlmPromptMessage[]) => {
+    updateSelectedData({ promptMessages: next, systemPrompt: undefined, prompt: undefined })
+  }, [updateSelectedData])
+
+  const llmRoleLabel = (role: LlmPromptRole): string => {
+    if (role === 'system') return t('inspector.roleSystem')
+    if (role === 'assistant') return t('inspector.roleAssistant')
+    return t('inspector.roleUser')
+  }
+
+  const renderLlmPromptEditor = () => {
+    if (!selectedData || selectedData.kind !== 'llm') return null
+    const messages = effectiveLlmPromptMessages(selectedData)
+    const setMessages = (next: LlmPromptMessage[]): void => updateLlmPromptMessages(next)
+    const addMessage = (role: LlmPromptRole): void => { setMessages([...messages, { role, text: '' }]) }
+    const changeMessage = (index: number, patch: Partial<LlmPromptMessage>): void => {
+      setMessages(messages.map((message, i) => i === index ? { ...message, ...patch } : message))
+    }
+    const removeMessage = (index: number): void => {
+      if (messages.length <= 1) return
+      setMessages(messages.filter((_, i) => i !== index))
+    }
+    const moveMessage = (index: number, delta: number): void => {
+      const target = index + delta
+      if (target < 0 || target >= messages.length) return
+      const next = [...messages]
+      const [item] = next.splice(index, 1)
+      next.splice(target, 0, item)
+      setMessages(next)
+    }
+    return (
+      <div className="wfc-field">
+        <span>{t('inspector.promptMessages')}</span>
+        <div className="wfc-msg-list">
+          {messages.map((message, index) => (
+            <div className="wfc-msg" key={index}>
+              <div className="wfc-msg-head">
+                <select
+                  className="wfc-msg-role"
+                  value={message.role}
+                  aria-label={t('inspector.messageRole')}
+                  onChange={(event) => changeMessage(index, { role: event.target.value as LlmPromptRole })}
+                >
+                  {LLM_PROMPT_ROLES.map((role) => <option key={role} value={role}>{llmRoleLabel(role)}</option>)}
+                </select>
+                <span className="wfc-msg-actions">
+                  <button
+                    type="button"
+                    className="wfc-btn is-ghost wfc-msg-action"
+                    onClick={() => moveMessage(index, -1)}
+                    disabled={index === 0}
+                    aria-label={t('inspector.moveMessageUp')}
+                    title={t('inspector.moveMessageUp')}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className="wfc-btn is-ghost wfc-msg-action"
+                    onClick={() => moveMessage(index, 1)}
+                    disabled={index === messages.length - 1}
+                    aria-label={t('inspector.moveMessageDown')}
+                    title={t('inspector.moveMessageDown')}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    className="wfc-btn is-ghost wfc-msg-action"
+                    onClick={() => removeMessage(index)}
+                    disabled={messages.length <= 1}
+                    title={t('inspector.removeMessage')}
+                  >
+                    {t('inspector.removeMessage')}
+                  </button>
+                </span>
+              </div>
+              <textarea
+                value={message.text}
+                onChange={(event) => changeMessage(index, { text: event.target.value })}
+                rows={message.role === 'system' ? 3 : 4}
+                placeholder={message.role === 'assistant' ? t('inspector.roleAssistant') : '{{input}}'}
+              />
+            </div>
+          ))}
+        </div>
+        <div className="wfc-msg-add">
+          <button type="button" className="wfc-btn is-ghost" onClick={() => addMessage('system')}>{t('inspector.addSystem')}</button>
+          <button type="button" className="wfc-btn is-ghost" onClick={() => addMessage('user')}>{t('inspector.addUser')}</button>
+          <button type="button" className="wfc-btn is-ghost" onClick={() => addMessage('assistant')}>{t('inspector.addAssistant')}</button>
+        </div>
+        <small>{t('inspector.promptMessagesHint')}</small>
+      </div>
+    )
+  }
 
   const updateConditions = useCallback((updater: (current: IfElseCondition[]) => IfElseCondition[]) => {
     if (selectedId === null) return
@@ -1558,12 +1705,12 @@ function StudioPage({ locale }: StudioPageProps) {
         ...(preview ? (preview.kind === 'single' ? { onlyNodeId: preview.nodeId } : { stopAtNodeId: preview.nodeId }) : {}),
       }, (event) => {
         if (event.type === 'run-start') {
-          setLiveRun({ startedAt: event.at, nodes: [], tokens: {} })
+          setLiveRun({ startedAt: event.at, nodes: [], tokens: {}, reasoning: {} })
           setRunMarks({})
         } else if (event.type === 'node-start') {
           setRunMarks((current) => ({ ...current, [event.nodeId]: 'running' }))
           setLiveRun((current) => {
-            const base = current ?? { startedAt: Date.now(), nodes: [], tokens: {} }
+            const base = current ?? { startedAt: Date.now(), nodes: [], tokens: {}, reasoning: {} }
             return {
               ...base,
               nodes: [...base.nodes, {
@@ -1581,6 +1728,14 @@ function StudioPage({ locale }: StudioPageProps) {
             return {
               ...current,
               tokens: { ...current.tokens, [event.nodeId]: (current.tokens[event.nodeId] ?? '') + event.delta },
+            }
+          })
+        } else if (event.type === 'node-reasoning') {
+          setLiveRun((current) => {
+            if (!current) return current
+            return {
+              ...current,
+              reasoning: { ...current.reasoning, [event.nodeId]: (current.reasoning[event.nodeId] ?? '') + event.delta },
             }
           })
         } else if (event.type === 'node-end') {
@@ -2481,25 +2636,7 @@ function StudioPage({ locale }: StudioPageProps) {
               )}
               {selectedData.kind === 'llm' && (
                 <>
-                  <label className="wfc-field">
-                    <span>{t('inspector.systemPrompt')}</span>
-                    <textarea
-                      value={selectedData.systemPrompt ?? ''}
-                      onChange={(event) => updateSelectedData({ systemPrompt: event.target.value })}
-                      rows={4}
-                      placeholder="You are a helpful assistant."
-                    />
-                  </label>
-                  <label className="wfc-field">
-                    <span>{t('inspector.prompt')}</span>
-                    <textarea
-                      value={selectedData.prompt ?? ''}
-                      onChange={(event) => updateSelectedData({ prompt: event.target.value })}
-                      rows={7}
-                      placeholder="{{input}}"
-                    />
-                    <small>{t('inspector.promptHint')}</small>
-                  </label>
+                  {renderLlmPromptEditor()}
                   {renderModelOverride()}
                   <label className="wfc-field">
                     <span>{t('inspector.temperature')}</span>
@@ -2524,6 +2661,35 @@ function StudioPage({ locale }: StudioPageProps) {
                       spellCheck={false}
                     />
                   </label>
+                  <label className="wfc-field">
+                    <span>{t('inspector.maxTokens')}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={selectedData.maxTokens ?? ''}
+                      onChange={(event) => {
+                        const raw = event.target.value
+                        if (raw === '') {
+                          updateSelectedData({ maxTokens: undefined })
+                          return
+                        }
+                        const value = Number(raw)
+                        updateSelectedData({ maxTokens: Number.isFinite(value) ? value : undefined })
+                      }}
+                      placeholder="—"
+                    />
+                  </label>
+                  <label className="wfc-field wfc-check">
+                    <input
+                      type="checkbox"
+                      checked={selectedData.separateReasoning === true}
+                      onChange={(event) => updateSelectedData({ separateReasoning: event.target.checked ? true : undefined })}
+                    />
+                    <span>{t('inspector.separateReasoning')}</span>
+                  </label>
+                  <p className="wfc-inspector-hint">{t('inspector.separateReasoningHint')}</p>
+                  <p className="wfc-inspector-hint">{t('inspector.llmParamsHint')}</p>
                   <div className="wfc-model-note">
                     <span>{t('inspector.model')}</span>
                     <strong>
@@ -3061,10 +3227,10 @@ function StudioPage({ locale }: StudioPageProps) {
                     <div className="wfc-step-body">
                       <div><span>input</span><pre>{step.input || '—'}</pre></div>
                       <div><span>output</span><pre>{step.output || '—'}</pre></div>
-                      {step.fields && Object.keys(step.fields).length > 0 && (
+                      {step.fields && Object.entries(step.fields).some(([key, value]) => !(key === 'reasoning_content' && value === '')) && (
                         <div>
                           <span>fields</span>
-                          <pre>{Object.entries(step.fields).map(([key, value]) => `${key}=${value}`).join('\n')}</pre>
+                          <pre>{Object.entries(step.fields).filter(([key, value]) => !(key === 'reasoning_content' && value === '')).map(([key, value]) => `${key}=${value}`).join('\n')}</pre>
                         </div>
                       )}
                     </div>
@@ -3088,6 +3254,12 @@ function StudioPage({ locale }: StudioPageProps) {
                 {t('run.live')}
                 {liveActiveNode && <span className="wfc-run-live-node"> · {liveActiveNode.title}</span>}
               </div>
+              {liveReasoning && (
+                <div className="wfc-run-reasoning" aria-live="polite">
+                  <div className="wfc-run-reasoning-label">{t('run.reasoning')}</div>
+                  <pre>{liveReasoning}</pre>
+                </div>
+              )}
               <div className="wfc-run-output wfc-run-live" aria-live="polite">
                 {liveText
                   ? <>{liveText}<span className="wfc-caret" aria-hidden="true" /></>

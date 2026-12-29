@@ -8,7 +8,7 @@
 
 > 历史截图说明：下文部分验证截图产生于更名之前，保留当时的界面标题作为历史记录；当前界面以本图为准。
 
-> 当前状态（2026-12-29 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。14 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布。
+> 当前状态（2026-12-29 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。15 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A（见 [LLM 节点](docs/LLM-NODE.md)）。
 
 ## P1 首批进展（2026-12-28）
 
@@ -20,7 +20,7 @@
 - **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 11 类节点映射（含 Answer、知识检索；Agent 为占位导出/简化导入，知识检索为占位导出/需重绑数据集；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/workflow-canvas/exports/*.dify.yml`。
 - **Agent 节点**：通过 DSH 官方 `agents.create` + `followup` 运行真实 Agent（带工具循环、权限/审批/沙箱），可使用 preset、工作目录（cwd）、超时与步数软上限；会话按 DSH 正常会话持久化。详见 [docs/AGENT-NODE.md](docs/AGENT-NODE.md)。
 - **撤销/重做**：工具栏 ↶ / ↷ 或 `Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl/Cmd+Y`；覆盖节点/连线增删、移动、属性编辑与重命名（350 ms 防抖、最多 50 步，输入框聚焦时保留原生文本撤销）；窄面板下工具栏自动分组换行。
-- **流式运行**：`POST /workflow-canvas/run-stream`（NDJSON）逐步推送 `node-start / node-token / node-end / run-end`；运行面板实时显示当前节点、节点进度与 LLM 逐 token 文本，完成后切换到最终输出与步骤明细；`/run` 一次性接口保持兼容。详见 [docs/STREAMING.md](docs/STREAMING.md)。
+- **流式运行**：`POST /workflow-canvas/run-stream`（NDJSON）逐步推送 `node-start / node-token / node-reasoning / node-end / run-end`；运行面板实时显示当前节点、节点进度与 LLM 逐 token 文本/推理过程，完成后切换到最终输出与步骤明细；`/run` 一次性接口保持兼容。详见 [docs/STREAMING.md](docs/STREAMING.md)。
 - **取消运行**：流式运行中工具栏「运行」变为红色「停止」，运行面板也有「停止运行」；点击后断开 `/run-stream`，Host 通过 `AbortSignal` 中止当前节点（LLM/Agent/HTTP/Code 透传，同步节点在边界停止），取消的运行以 `RUN_CANCELLED` 失败记录进入历史；`/run` 不支持取消。详见 [docs/CANCEL.md](docs/CANCEL.md)。
 - **运行历史**：每次运行（含失败）按工作流持久化到 `runs/<appId>.json`，保留最近 20 次；运行面板「历史 (N)」可查看成功/失败列表并回放结果或错误，支持清空（确认）；每条记录含输入、结果/错误、耗时、来源（run/stream）与时间。详见 [docs/RUN-HISTORY.md](docs/RUN-HISTORY.md)。
 - **单节点调试（运行到此节点）**：选中节点后点击 Inspector 的「▶ 运行到此节点」，从「开始」沿真实路径执行到该节点即停止；不执行后续节点、不写入运行历史；运行面板显示「运行到此节点 · 节点名」与当前输出、已执行步骤。详见 [docs/NODE-DEBUG.md](docs/NODE-DEBUG.md)。
@@ -107,6 +107,15 @@
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 
+## LLM 节点增强（Dify 对齐 Block A，2026-12-29）
+
+- **多角色提示消息**：LLM Inspector 改为可排序的消息列表（system/user/assistant，可多条），每条消息支持变量；旧 `systemPrompt` + `prompt` 工作流自动折叠为消息并可继续运行；Dify DSL 导入/导出保留角色与顺序。
+- **模型参数**：temperature、max_tokens（`maxTokens`）、reasoning_effort（沿用节点级模型覆盖）。DSH 当前未暴露 top_p/频率惩罚/存在惩罚，默认 pi-ai 适配器拒绝 stop，因此这些控件暂不提供并在 Dify DSL 导入时给出 warning。
+- **推理内容分离**：DSH 原生 reasoning 始终单独写入 `reasoning_content`；打开「启用 `<think>` 推理标签分离」后标签内容从 `text` 剥离；新增流式 `node-reasoning` 事件与运行面板「推理过程」；下游可引用 `{{#nodes.<id>.reasoning_content#}}`。
+- 详见 [docs/LLM-NODE.md](docs/LLM-NODE.md)（含 Dify 文档逐项覆盖矩阵与下一块计划）；新增 `tests/llm-node-smoke.mjs`。
+
+![DSH Workflow Canvas LLM 节点多角色消息与推理内容](docs/screenshot-llm-node.jpg)
+
 ## P0 验证状态（2026-12-28）
 
 - 类型检查、构建、Host 冒烟、Client bundle 冒烟全部通过；
@@ -164,7 +173,7 @@ docs/DETAIL.md           插件详情页文档
 
 - Client 通过同源 `POST /workflow-canvas/{bootstrap,save,run}` 访问 Host（同源来源校验；无 token）。
 - Host 将工作流保存到 `$DSH_HOME/workflow-canvas/index.json`（activeId + apps）与 `workflows/<id>.json`（原子写；旧 `workflow.json` 首次迁移并保留备份）。
-- `run`：校验单链路 → Start 输出用户输入 → LLM 节点用 `{{input}}` 渲染 Prompt → 通过 `ctx.llm.stream()` 调用 DSH 默认模型 → End 输出最终文本。
+- `run`：校验单链路 → Start 输出用户输入 → LLM 节点渲染多角色消息（缺省回退旧 system/user 模板）→ 通过 `ctx.llm.stream()` 调用 DSH 模型（可带 temperature / maxTokens / reasoningEffort）→ 收集文本与 `reasoning_content` → End 输出最终文本。
 - Client bundle：React 走宿主模块表，`@xyflow/react` 与 CSS 文本内联；不引入 `@deepseek-ai/*` 运行时代码。
 
 ## 独立性与边界

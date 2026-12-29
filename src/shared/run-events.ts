@@ -5,7 +5,7 @@ import type { StudioNodeKind, StudioRunResult, StudioRunStep } from './workflow'
  * `POST /workflow-canvas/run-stream` (one JSON object per line).
  *
  * Event order for a successful run:
- *   run-start -> (node-start -> node-token* -> node-end)* -> run-end
+ *   run-start -> (node-start -> (node-token | node-reasoning)* -> node-end)* -> run-end
  * Any failure after the stream starts is reported as a single `run-error`;
  * pre-flight failures (bad request, untrusted origin) use the normal JSON error
  * envelope with a non-2xx status instead.
@@ -22,6 +22,8 @@ export type StudioRunEvent =
     index: number
   }
   | { type: 'node-token'; at: number; nodeId: string; delta: string }
+  /** Separate reasoning stream (native DSH reasoning and separated `<think>` content). */
+  | { type: 'node-reasoning'; at: number; nodeId: string; delta: string }
   | { type: 'node-end'; at: number; nodeId: string; step: StudioRunStep }
   | { type: 'run-end'; at: number; result: StudioRunResult }
   | { type: 'run-error'; at: number; error: { message: string; code: string } }

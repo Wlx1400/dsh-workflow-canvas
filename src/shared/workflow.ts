@@ -75,6 +75,17 @@ export interface VariableAssignment {
   value: string
 }
 
+/** Roles supported by the LLM node's chat prompt messages (Dify-style). */
+export type LlmPromptRole = 'system' | 'user' | 'assistant'
+
+export const LLM_PROMPT_ROLES: readonly LlmPromptRole[] = ['system', 'user', 'assistant']
+
+/** One ordered chat message in the LLM node's prompt. */
+export interface LlmPromptMessage {
+  role: LlmPromptRole
+  text: string
+}
+
 export interface StudioNodeData {
   kind: StudioNodeKind
   title: string
@@ -86,11 +97,17 @@ export interface StudioNodeData {
   systemPrompt?: string
   /** LLM node: prompt template; `{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}`. */
   prompt?: string
+  /** LLM node: ordered chat messages (system/user/assistant). When present this wins over the legacy systemPrompt/prompt pair. */
+  promptMessages?: LlmPromptMessage[]
   /** LLM node: optional explicit route override; otherwise the DSH default model is used. */
   provider?: string
   model?: string
   reasoningEffort?: string
   temperature?: number
+  /** LLM node: optional output token cap (DSH GenerateOptions.maxTokens). */
+  maxTokens?: number
+  /** LLM node: split `<think>…</think>` tags out of the answer into reasoning_content. Native DSH reasoning is always kept separate. */
+  separateReasoning?: boolean
   /** template-transform node: output template. */
   template?: string
   /** if-else node: combine conditions with and/or. */
@@ -190,6 +207,27 @@ export interface StudioRunResult {
 }
 
 export const STUDIO_WORKFLOW_VERSION = '0.2.0'
+
+/**
+ * Effective LLM prompt messages for editing, execution and DSL export.
+ * New workflows store `promptMessages`; legacy workflows keep a single
+ * optional system prompt plus one user prompt and are folded into the same
+ * ordered message list here.
+ */
+export function effectiveLlmPromptMessages(
+  data: Pick<StudioNodeData, 'promptMessages' | 'systemPrompt' | 'prompt'>,
+): LlmPromptMessage[] {
+  if (Array.isArray(data.promptMessages) && data.promptMessages.length > 0) {
+    return data.promptMessages.map((message) => ({ role: message.role, text: message.text }))
+  }
+  const messages: LlmPromptMessage[] = []
+  if (typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== '') {
+    messages.push({ role: 'system', text: data.systemPrompt })
+  }
+  const prompt = typeof data.prompt === 'string' && data.prompt.trim() !== '' ? data.prompt : '{{input}}'
+  messages.push({ role: 'user', text: prompt })
+  return messages
+}
 
 const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   start: '开始',
@@ -391,8 +429,24 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       if (model !== undefined) nodeData.model = model
       if (reasoningEffort !== undefined) nodeData.reasoningEffort = reasoningEffort
       if (nodeKind === 'llm') {
+        const rawMessages = data.promptMessages
+        if (Array.isArray(rawMessages)) {
+          const messages: LlmPromptMessage[] = []
+          for (const rawMessage of rawMessages.slice(0, 64)) {
+            if (!isRecord(rawMessage)) continue
+            const role = rawMessage.role === 'system' || rawMessage.role === 'user' || rawMessage.role === 'assistant'
+              ? rawMessage.role
+              : undefined
+            if (!role) continue
+            messages.push({ role, text: boundedString(rawMessage.text, 32_000) ?? '' })
+          }
+          if (messages.length > 0) nodeData.promptMessages = messages
+        }
         const temperature = finiteNumber(data.temperature)
         if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
+        const maxTokens = finiteNumber(data.maxTokens)
+        if (maxTokens !== undefined && maxTokens >= 1 && maxTokens <= 1_000_000) nodeData.maxTokens = Math.floor(maxTokens)
+        if (data.separateReasoning === true) nodeData.separateReasoning = true
       }
     }
     if (nodeKind === 'template-transform') {

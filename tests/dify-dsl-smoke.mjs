@@ -157,11 +157,15 @@ assert.ok(!wf.workflow.graph.edges.some((e) => e.source === 'tool_1' || e.target
 assert.equal(byId(wf, 'start_node').data.input, 'hello dify')
 assert.ok(warningIncluded(imported.warnings, /2 个输入变量/))
 
-// llm: prompt_template -> systemPrompt/prompt, sys.query + start var -> {{input}},
+// llm: prompt_template -> ordered promptMessages, sys.query + start var -> {{input}},
 // temperature kept, provider/model NOT written, model warning
 const llm = byId(wf, 'llm_1').data
-assert.equal(llm.systemPrompt, 'You are concise. User: {{input}}')
-assert.equal(llm.prompt, 'Answer: {{input}} and {{input}}')
+assert.deepEqual(llm.promptMessages, [
+  { role: 'system', text: 'You are concise. User: {{input}}' },
+  { role: 'user', text: 'Answer: {{input}} and {{input}}' },
+])
+assert.equal(llm.systemPrompt, undefined)
+assert.equal(llm.prompt, undefined)
 assert.equal(llm.temperature, 0.3)
 assert.equal(llm.provider, undefined)
 assert.equal(llm.model, undefined)
@@ -284,8 +288,10 @@ const roundtripped = importDifyDsl(dsl)
 const wf2 = roundtripped.workflow
 assert.equal(wf2.workflow.graph.nodes.length, 8)
 assert.equal(byId(wf2, 'start_node').data.input, 'hello dify')
-assert.equal(byId(wf2, 'llm_1').data.systemPrompt, 'You are concise. User: {{input}}')
-assert.equal(byId(wf2, 'llm_1').data.prompt, 'Answer: {{input}} and {{input}}')
+assert.deepEqual(byId(wf2, 'llm_1').data.promptMessages, [
+  { role: 'system', text: 'You are concise. User: {{input}}' },
+  { role: 'user', text: 'Answer: {{input}} and {{input}}' },
+])
 assert.equal(byId(wf2, 'llm_1').data.temperature, 0.3)
 assert.equal(byId(wf2, 'code_1').data.language, 'python')
 assert.equal(byId(wf2, 'http_1').data.method, 'POST')
@@ -302,6 +308,78 @@ assert.deepEqual(byId(wf2, 'assign_1').data.assignments, [
 // second export of the roundtripped workflow is structurally stable
 const exported2 = exportDifyDsl(wf2)
 assert.equal(JSON.stringify(exported2.dsl.workflow.graph.nodes), JSON.stringify(difyNodes))
+
+// --- LLM prompt roles, parameters and unsupported Dify fields ---
+const llmExtra = importDifyDsl({
+  kind: 'app',
+  app: { name: 'llm extra' },
+  workflow: {
+    graph: {
+      nodes: [
+        { id: 's', type: 'custom', data: { type: 'start', variables: [] } },
+        {
+          id: 'l', type: 'custom',
+          data: {
+            type: 'llm', title: 'LLM',
+            prompt_template: [
+              { role: 'system', text: 'sys' },
+              { role: 'user', text: 'hi' },
+              { role: 'assistant', text: 'hello' },
+              { role: 'user', text: '{{#sys.query#}}' },
+              { role: 'user', edition_type: 'jinja2', jinja2_text: '{% for x in y %}{{ x }}{% endfor %}' },
+              { role: 'tool', text: 'ignored' },
+            ],
+            model: {
+              provider: 'openai',
+              name: 'gpt-4o',
+              mode: 'chat',
+              completion_params: {
+                temperature: 0.7,
+                max_tokens: 256,
+                stop: ['END', ''],
+                top_p: 0.9,
+                frequency_penalty: 0.5,
+                presence_penalty: 0.1,
+                reasoning_effort: 'high',
+                reasoning_format: 'separated',
+              },
+            },
+          },
+        },
+        { id: 'e', type: 'custom', data: { type: 'end' } },
+      ],
+      edges: [
+        { id: 'e1', source: 's', target: 'l' },
+        { id: 'e2', source: 'l', target: 'e' },
+      ],
+    },
+  },
+})
+const extra = byId(llmExtra.workflow, 'l').data
+assert.deepEqual(extra.promptMessages, [
+  { role: 'system', text: 'sys' },
+  { role: 'user', text: 'hi' },
+  { role: 'assistant', text: 'hello' },
+  { role: 'user', text: '{{input}}' },
+])
+assert.equal(extra.temperature, 0.7)
+assert.equal(extra.maxTokens, 256)
+assert.equal(extra.reasoningEffort, 'high')
+assert.equal(extra.separateReasoning, true)
+assert.ok(warningIncluded(llmExtra.warnings, /Jinja2/))
+assert.ok(warningIncluded(llmExtra.warnings, /role="tool"/))
+assert.ok(warningIncluded(llmExtra.warnings, /top_p/))
+assert.ok(warningIncluded(llmExtra.warnings, /stop/))
+assert.ok(warningIncluded(llmExtra.warnings, /frequency_penalty/))
+assert.ok(warningIncluded(llmExtra.warnings, /presence_penalty/))
+assert.ok(warningIncluded(llmExtra.warnings, /模型配置/))
+
+const llmExtraExport = exportDifyDsl(llmExtra.workflow)
+const llmExtraNode = llmExtraExport.dsl.workflow.graph.nodes.find((n) => n.id === 'l')
+assert.deepEqual(llmExtraNode.data.prompt_template.map((m) => m.role), ['system', 'user', 'assistant', 'user'])
+assert.equal(llmExtraNode.data.model.completion_params.max_tokens, 256)
+assert.equal(llmExtraNode.data.model.completion_params.reasoning_effort, 'high')
+assert.equal(llmExtraNode.data.model.completion_params.stop, undefined)
 
 // ---------------------------------------------------------------------------
 // 2. Multi-case if-else: only the first case is kept, warning + edge dropped.
@@ -401,7 +479,7 @@ const legacyImported = importDifyDsl(legacy)
 const lw = legacyImported.workflow
 // dotted id sanitized; references rewritten
 assert.ok(byId(lw, 'llm_x'), 'sanitized id llm_x exists')
-assert.equal(byId(lw, 'llm_x').data.prompt, 'echo {{#llm_x.text#}}')
+assert.deepEqual(byId(lw, 'llm_x').data.promptMessages, [{ role: 'user', text: 'echo {{#llm_x.text#}}' }])
 assert.ok(legacyImported.warnings.some((w) => /重写/.test(w)), 'id rewrite warning')
 // http: array headers, string body, numeric timeout (45s -> 45000ms)
 assert.deepEqual(byId(lw, 'h').data.headers, [{ name: 'X-A', value: '1' }])
@@ -416,7 +494,7 @@ assert.equal(lc.conditions[1].operator, 'equals')
 assert.equal(lc.conditions[1].left, '{{#vars.user_id#}}')
 assert.ok(warningIncluded(legacyImported.warnings, /weird-op/))
 // legacy prompt_template as a single object works
-assert.equal(byId(lw, 'llm_x').data.prompt, 'echo {{#llm_x.text#}}')
+assert.deepEqual(byId(lw, 'llm_x').data.promptMessages, [{ role: 'user', text: 'echo {{#llm_x.text#}}' }])
 
 // ---------------------------------------------------------------------------
 // 4. Error paths.

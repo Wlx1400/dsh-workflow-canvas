@@ -25,6 +25,7 @@
 
 import {
   HTTP_METHODS,
+  effectiveLlmPromptMessages,
   normalizeWorkflow,
   StudioValidationError,
 } from './workflow'
@@ -32,6 +33,8 @@ import type {
   ComparisonOperator,
   HttpMethod,
   IfElseCondition,
+  LlmPromptMessage,
+  LlmPromptRole,
   StudioEdge,
   StudioNode,
   StudioNodeData,
@@ -456,6 +459,33 @@ function convertLlmPromptTemplate(value: unknown, warnings: string[]): { system:
   return { system, user }
 }
 
+/**
+ * Full prompt-template conversion for LLM nodes: preserves system/user/assistant
+ * ordering and repetition. Jinja2 items are reported and skipped until the
+ * template engine supports them.
+ */
+function convertDifyPromptMessages(value: unknown, warnings: string[]): LlmPromptMessage[] {
+  const items = Array.isArray(value) ? value : isRecord(value) ? [value] : []
+  const messages: LlmPromptMessage[] = []
+  for (const item of items) {
+    if (!isRecord(item)) continue
+    const roleRaw = asString(item.role) ?? 'user'
+    if (roleRaw !== 'system' && roleRaw !== 'user' && roleRaw !== 'assistant') {
+      warnings.push(`LLM prompt 中 role="${roleRaw}" 的消息不支持，已丢弃`)
+      continue
+    }
+    const role: LlmPromptRole = roleRaw
+    const edition = asString(item.edition_type)
+    const plain = asString(item.text)
+    if (edition === 'jinja2' || (plain === undefined && typeof item.jinja2_text === 'string')) {
+      warnings.push(`LLM prompt 的 Jinja2 模板（${roleRaw}）暂不支持，已跳过该消息`)
+      continue
+    }
+    messages.push({ role, text: plain ?? '' })
+  }
+  return messages
+}
+
 function convertDifyCondition(
   raw: unknown,
   ctx: ImportRefContext,
@@ -632,9 +662,13 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         break
       }
       case 'llm': {
-        const { system, user } = convertLlmPromptTemplate(entry.data.prompt_template, warnings)
-        if (system.length > 0) nodeData.systemPrompt = convertImportText(system.join('\n\n'), ctx)
-        nodeData.prompt = convertImportText(user.join('\n\n'), ctx)
+        const promptMessages = convertDifyPromptMessages(entry.data.prompt_template, warnings)
+          .map((message) => ({ role: message.role, text: convertImportText(message.text, ctx) }))
+        if (promptMessages.length > 0) {
+          nodeData.promptMessages = promptMessages
+        } else {
+          warnings.push('LLM 节点没有可导入的提示消息，回退为 {{input}}')
+        }
         const model = isRecord(entry.data.model) ? entry.data.model : undefined
         if (model) {
           const provider = asString(model.provider)
@@ -643,8 +677,29 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
             warnings.push(`LLM 节点模型配置（${provider ?? '?'}/${modelName ?? '?'}）未导入：DSH 使用默认模型路由`)
           }
           const completionParams = isRecord(model.completion_params) ? model.completion_params : undefined
-          const temperature = completionParams ? asFiniteNumber(completionParams.temperature) : undefined
-          if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
+          if (completionParams) {
+            const temperature = asFiniteNumber(completionParams.temperature)
+            if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
+            const maxTokens = asFiniteNumber(completionParams.max_tokens) ?? asFiniteNumber(completionParams.maxTokens)
+            if (maxTokens !== undefined && maxTokens >= 1) nodeData.maxTokens = Math.min(1_000_000, Math.floor(maxTokens))
+            const effort = asString(completionParams.reasoning_effort) ?? asString(completionParams.reasoningEffort)
+            if (effort !== undefined) nodeData.reasoningEffort = effort.slice(0, 100)
+            for (const unsupported of ['stop', 'top_p', 'frequency_penalty', 'presence_penalty', 'seed', 'top_k', 'min_p', 'repetition_penalty', 'logit_bias']) {
+              if (completionParams[unsupported] !== undefined) {
+                warnings.push(`LLM 参数 ${unsupported} 在 DSH 中不支持，已忽略`)
+              }
+            }
+            const completionFormat = asString(completionParams.reasoning_format)
+            if (completionFormat === 'separated') nodeData.separateReasoning = true
+            else if (completionFormat !== undefined && completionFormat !== 'tagged') {
+              warnings.push(`LLM 参数 reasoning_format="${completionFormat}" 不支持，已忽略`)
+            }
+          }
+          const nodeFormat = asString(entry.data.reasoning_format)
+          if (nodeFormat === 'separated') nodeData.separateReasoning = true
+          else if (nodeFormat !== undefined && nodeFormat !== 'tagged') {
+            warnings.push(`LLM 节点 reasoning_format="${nodeFormat}" 不支持，已忽略`)
+          }
         }
         if (isRecord(entry.data.context) && entry.data.context.enabled === true) {
           warnings.push('LLM 节点的 context（知识库上下文）不支持，已忽略')
@@ -990,16 +1045,16 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         break
       }
       case 'llm': {
-        const promptItems: Array<Record<string, unknown>> = []
-        if (typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== '') {
-          promptItems.push({ role: 'system', text: convertExportText(data.systemPrompt) })
-        }
-        const userText = typeof data.prompt === 'string' && data.prompt.trim() !== ''
-          ? convertExportText(data.prompt)
-          : '{{#sys.query#}}'
-        promptItems.push({ role: 'user', text: userText })
+        const promptItems = effectiveLlmPromptMessages(data).map((message) => ({
+          role: message.role,
+          text: convertExportText(message.text),
+        }))
         const completionParams: Record<string, unknown> = {}
         if (typeof data.temperature === 'number') completionParams.temperature = data.temperature
+        if (typeof data.maxTokens === 'number') completionParams.max_tokens = data.maxTokens
+        if (typeof data.reasoningEffort === 'string' && data.reasoningEffort !== '') {
+          completionParams.reasoning_effort = data.reasoningEffort
+        }
         nodes.push({
           id: node.id,
           type: 'custom',

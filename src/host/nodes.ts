@@ -62,29 +62,46 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
   async llm(exec) {
     const data = exec.node.data
     const context = templateContext(exec)
-    const promptSource = typeof data.prompt === 'string' && data.prompt.trim() !== '' ? data.prompt : '{{input}}'
-    const promptText = resolveTemplate(promptSource, context)
-    const systemPrompt = typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== ''
-      ? resolveTemplate(data.systemPrompt, context)
+    const promptMessageList = Array.isArray(data.promptMessages) ? data.promptMessages : []
+    const useMessages = promptMessageList.length > 0
+    const promptMessages = useMessages
+      ? promptMessageList.map((message) => ({ role: message.role, text: resolveTemplate(message.text, context) }))
       : undefined
+    let resolvedPrompt: string | undefined
+    let systemPrompt: string | undefined
+    if (!useMessages) {
+      const promptSource = typeof data.prompt === 'string' && data.prompt.trim() !== '' ? data.prompt : '{{input}}'
+      resolvedPrompt = resolveTemplate(promptSource, context)
+      systemPrompt = typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== ''
+        ? resolveTemplate(data.systemPrompt, context)
+        : undefined
+    }
     const result = await callModel(exec.ctx, exec.config, {
-      ...(systemPrompt !== undefined ? { systemPrompt } : {}),
-      userText: promptText,
+      ...(promptMessages ? { messages: promptMessages } : {
+        ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+        userText: resolvedPrompt,
+      }),
       ...(data.provider ? { provider: data.provider } : {}),
       ...(data.model ? { model: data.model } : {}),
       ...(data.reasoningEffort ? { reasoningEffort: data.reasoningEffort } : {}),
       ...(typeof data.temperature === 'number' ? { temperature: data.temperature } : {}),
+      ...(typeof data.maxTokens === 'number' ? { maxTokens: data.maxTokens } : {}),
+      ...(data.separateReasoning === true ? { separateReasoning: true } : {}),
       ...(exec.signal ? { signal: exec.signal } : {}),
       ...(exec.emit
         ? {
           onTextDelta: (delta: string) => {
             exec.emit?.({ type: 'node-token', at: Date.now(), nodeId: exec.node.id, delta })
           },
+          onReasoningDelta: (delta: string) => {
+            exec.emit?.({ type: 'node-reasoning', at: Date.now(), nodeId: exec.node.id, delta })
+          },
         }
         : {}),
     })
     return {
       text: result.text,
+      fields: { reasoning_content: result.reasoning ?? '' },
       ...(result.usage ? { usage: result.usage } : {}),
       provider: result.provider,
       model: result.model,

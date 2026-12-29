@@ -8,7 +8,7 @@
 - 已作为独立插件安装为 `workflow-canvas`（DSH 侧栏 **DSH Workflow Canvas**，主面板工作台），使用 DSH 模型服务与官方 Agent 运行时，数据仅写入 `~/.dsh/workflow-canvas/`。
 - 完成 P0 技术验证（React Flow 画布、Start→LLM→End、保存/加载/运行、持久化，以及 Dify 画布复用性评估）与 P1 核心阶段（11 类节点、图引擎、分支/变量、DSL 子集、调试/流式/取消/历史等）。
 - 启动并交付 P2 首批能力：运行监控、本地知识库与知识检索节点、工作流复制、**发布为 DSH 工具 `workflow_canvas_run`**。
-- 最终测试：14 个 Host/端到端 smoke 套件 + Client bundle smoke + `tsc --noEmit` + esbuild 构建**全部通过**（0 失败）。
+- 最终测试（含 2026-12-29 LLM Block A 新增套件）：15 个 Host/端到端 smoke 套件 + Client bundle smoke + `tsc --noEmit` + esbuild 构建**全部通过**（0 失败）。
 - 旧插件 `dsh-Visual-Workflow` 最近 24 小时 0 个文件改动；数据目录恢复为 `exports/ + workflows/default.json + index.json + 旧 workflow.json`。
 
 ## 2. 架构
@@ -33,7 +33,7 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 | 节点 | 能力要点 |
 | --- | --- |
 | 开始 start | 默认输入；运行时输入/单节点输入可覆盖 |
-| LLM | DSH 模型流式调用；System/Prompt 模板；节点级 provider/model/温度/推理强度覆盖；`node-token` 流式输出 |
+| LLM | DSH 模型流式调用；有序多角色提示消息（system/user/assistant，可增删/排序，兼容旧 System/Prompt）；节点级 provider/model/温度/maxTokens/推理强度；原生 reasoning 与 `<think>` 分离、`node-reasoning` 流式输出、`reasoning_content` 输出变量；详见 [LLM-NODE.md](./LLM-NODE.md) |
 | Agent | DSH 官方 `agents.create` + `followup`/`whenIdle`；工具循环、权限/审批/沙箱；preset、cwd、超时、步数软上限、模型/推理强度覆盖；取消/超时走官方 `cancel` |
 | 模板 template-transform | 文本拼装与变量引用 |
 | 条件分支 if-else | AND/OR 多条件、12 种比较运算符、true/false 双出口（绿/红边） |
@@ -49,9 +49,9 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 ## 4. 画布与运行体验
 
 - React Flow 画布：分组节点面板（点击 / Enter/Space / 拖拽添加；点击落在画布中心附近）、自定义节点（类型色、if-else 双出口）、MiniMap 已移除以避免窄画布遮挡、minZoom 0.2、容器查询响应式布局（约 175% 界面缩放下验证）。
-- Inspector：全部节点字段编辑；条件/变量赋值列表；LLM/Agent 模型覆盖；知识检索选择知识库/query/TopK/阈值；「可用变量」折叠面板（点击复制引用；排除终端节点；含 knowledge 的 count/sources）。
+- Inspector：全部节点字段编辑；条件/变量赋值列表；LLM 提示消息编辑与参数（温度、maxTokens、推理标签分离）；Agent 模型覆盖；知识检索选择知识库/query/TopK/阈值；「可用变量」折叠面板（点击复制引用；排除终端节点；含 LLM 的 reasoning_content、knowledge 的 count/sources）。
 - 运行调试：
-  - 流式 `POST /run-stream` NDJSON：节点进度 + LLM token；实时面板 + 画布节点运行态（蓝/绿 ✓/红 `!`）；
+  - 流式 `POST /run-stream` NDJSON：节点进度 + LLM token + 推理 `node-reasoning`；实时面板（文本 + 推理过程）+ 画布节点运行态（蓝/绿 ✓/红 `!`）；
   - 取消：停止按钮/停止运行 → 断连 → AbortSignal → LLM/Agent/HTTP/Code 透传；历史记 `RUN_CANCELLED`；
   - 运行到此节点（`stopAtNodeId`）：从 Start 按真实路径执行到目标；不写历史；
   - 仅运行节点（`onlyNodeId`）：只执行单节点、手动输入、上下文为空；不写历史；仅 `/run-stream`；
@@ -114,7 +114,7 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 ## 9. 提交与文档索引
 
 - 截至 2026-12-29 更名与迁移里程碑：共 27 个提交（自 P0 `a60a3f5` 起累计 90 文件、约 +22.2k 行 / -1.2k 行）；此后的许可与公开提交见 Git 历史。
-- 专题文档：`P0-VERIFICATION.md`、`P1.0-DESIGN.md`、`P1-PLAN.md`、`P1-PROGRESS.md`、`DETAIL.md`、`DIFY-DSL.md`、`NODE-DEBUG.md`、`SINGLE-NODE.md`、`STREAMING.md`、`CANCEL.md`、`RUN-HISTORY.md`、`MONITOR.md`、`KNOWLEDGE.md`、`KNOWLEDGE-NODE.md`、`AGENT-NODE.md`、`PUBLISH.md`、`FINAL-REPORT.md`（本文件）。
+- 专题文档：`P0-VERIFICATION.md`、`P1.0-DESIGN.md`、`P1-PLAN.md`、`P1-PROGRESS.md`、`DETAIL.md`、`DIFY-DSL.md`、`NODE-DEBUG.md`、`SINGLE-NODE.md`、`STREAMING.md`、`CANCEL.md`、`RUN-HISTORY.md`、`MONITOR.md`、`KNOWLEDGE.md`、`KNOWLEDGE-NODE.md`、`AGENT-NODE.md`、`PUBLISH.md`、`LLM-NODE.md`、`FINAL-REPORT.md`（本文件）。
 - 截图：`docs/screenshot-*.jpg`（P0、P1 分支、Code、HTTP、导入、Agent、Agent 模型、撤销、流式、历史、运行态、运行到此节点、取消、Agent 取消/超时、Answer、监控、知识库、知识库文件、知识检索、发布工具、单节点、复制）。
 
 ## 10. 交付后修复（2026-12-29）
@@ -132,7 +132,7 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - **迁移与验证**：移除旧插件 bundle（数据未动）→ 原数据目录整体迁移到 `~/.dsh/workflow-canvas`（保留 default 工作流、1 条运行历史、导出文件；default SHA-256 `ECBC91B0…` 一致）→ 目录更名为 `dsh-workflow-canvas` → 重建 pnpm `node_modules`（目录移动后 junction 仍指向旧路径，导致 `yaml` 无法解析）→ 安装并启用 `dsh-workflow-canvas`、清除 profile 中残留的旧 junction。
   - 真实 GUI：侧栏仅有「DSH Workflow Canvas」；打开后加载用户已保存工作流（`已保存 08:43:41`、历史 (1)、LLM `qwen-token-plan-cn / deepseek-v4.1-flash`），模型下拉列出「DSH 默认模型」+ 22 个模型；新接口探测返回 401（路由已注册），旧接口 405（已移除）。
   - 工具：`cordis_inspect` 确认 `workflow_canvas_run` 已注册（旧工具未再出现）。
-  - `tsc`、构建、14 个 smoke 套件、client smoke 在更名后的新目录全部通过。
+  - `tsc`、构建、15 个 smoke 套件、client smoke 在更名后的新目录全部通过。
 - **Git**：`Wlx1400/dsh-workflow-canvas`（先以私有仓库上传，随后设为公开）；更名前版本已先推送（当时远端 HEAD `b0d0ccf`），更名作为后续提交推送。历史截图保留为更名前验证记录；`docs/screenshot-workflow-canvas.jpg` 为当前界面。
 
 ## 12. 许可证与公开仓库（2026-12-29）
@@ -142,3 +142,12 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - **公开与下载**：仓库已设为公开，可通过 `git clone`、GitHub **Code → Download ZIP** 或 [Releases v0.1.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.1.0) 随时下载；README 新增「获取与安装（公开仓库）」。GitHub 许可证识别为 Apache-2.0，匿名 API 确认 `private: false`。
 - **Dify 许可证要点**：Dify 采用修改版 Apache 2.0（多租户商业授权、前端 LOGO/版权保留、外观专利提示等附加条款）；本项目不使用 Dify 源码/前端，故附参考副本与声明而不将其作为本项目许可证。该说明为工程层面记录，不构成法律意见；商业发行前建议专业审查。
 - **界面品牌**：清理界面头部残留的旧字母标识（`D` → `W`），更新当前界面截图；历史验证截图保留为更名前记录。
+
+## 13. LLM 节点增强：Dify 对齐 Block A（2026-12-29）
+
+- **范围**：按 Dify 文档《大语言模型》逐块复刻的第一块——多角色提示消息、DSH 可支持的模型参数、推理内容分离与流式、Dify DSL 映射；详见 [LLM-NODE.md](./LLM-NODE.md)。
+- **多角色提示**：LLM 节点新增 `promptMessages`（system/user/assistant，可多条/排序），每条支持变量替换；旧 `systemPrompt`+`prompt` 自动折叠兼容，UI 首次编辑后转为新格式；Dify DSL 导入导出保留角色与顺序（assistant 不再丢弃）。
+- **模型参数**：`temperature`、`maxTokens`、`reasoningEffort` 透传 DSH；`top_p`/`frequency_penalty`/`presence_penalty` 因 DSH 接口未暴露而不可用；`stop` 因默认 pi-ai 适配器拒绝（实测 `UNSUPPORTED_OPTION`）而不提供；这些在 Dify DSL 导入时 warning 忽略。
+- **推理**：DSH 原生 `reasoning-delta` 始终写入 `reasoning_content`（真实运行捕获 76 字符）；开启 `separateReasoning` 后 `<think>…</think>` 从 `text` 剥离，支持跨 chunk 标签；新增流式 `node-reasoning` 事件、运行面板「推理过程」、`{{#nodes.<id>.reasoning_content#}}` 下游变量；关闭开关时标签保留在 text（原生 reasoning 仍单独捕获）。
+- **验证**：新增 `tests/llm-node-smoke.mjs`（15 个 smoke 全部通过）；真实 DSH 0.4.0-rc.1 运行临时 4 消息工作流（system/user/assistant/user、maxTokens=64、separateReasoning=true）成功输出 `Blue`（507 ms，模型 `qwen-token-plan-cn/deepseek-v4.1-flash`，reasoning_content 76 字符，tokens 88）；截图 [screenshot-llm-node.jpg](./screenshot-llm-node.jpg)。测试后已恢复默认数据（default SHA-256 `ECBC91B0…` 一致）。
+- **未完成**：结构化输出、错误重试/回退、上下文与引用、跨节点模型配置（环境变量 LLM 类型）、Jinja2、文件/视觉、记忆（Chatflow）；见 LLM-NODE 覆盖矩阵，下一步优先 Block B（结构化输出）。

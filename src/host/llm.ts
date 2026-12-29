@@ -1,5 +1,8 @@
+import { randomUUID } from 'node:crypto'
+
 import { StudioError } from './errors'
 import type { StudioHostConfig } from './storage'
+import type { LlmPromptMessage } from '../shared/workflow'
 
 /**
  * Narrow structural contract for the DSH LLM and default-model services.
@@ -39,20 +42,32 @@ export interface ModelCallUsage {
 
 export interface ModelCallResult {
   text: string
+  /** Reasoning content: native DSH reasoning chunks plus (optionally) `<think>` tag content. */
+  reasoning?: string
   provider: string
   model: string
   usage?: ModelCallUsage
 }
 
 export interface ModelCallRequest {
+  /** Legacy single system prompt; ignored when `messages` is present. */
   systemPrompt?: string
-  userText: string
+  /** Legacy single user prompt; ignored when `messages` is present. */
+  userText?: string
+  /** Ordered Dify-style chat messages; replaces the legacy systemPrompt+userText pair. */
+  messages?: LlmPromptMessage[]
   provider?: string
   model?: string
   reasoningEffort?: string
   temperature?: number
+  /** Optional output cap forwarded as DSH GenerateOptions.maxTokens. */
+  maxTokens?: number
+  /** When true, split `<think>…</think>` tags from the text stream into reasoning. */
+  separateReasoning?: boolean
   /** Optional sink for visible text deltas, invoked synchronously per `text-delta` chunk. */
   onTextDelta?: (delta: string) => void
+  /** Optional sink for reasoning deltas (native DSH reasoning and separated think tags). */
+  onReasoningDelta?: (delta: string) => void
   /** External cancellation (workflow/run cancel); aborts the underlying stream immediately. */
   signal?: AbortSignal
 }
@@ -187,6 +202,99 @@ function cancelledError(): StudioError {
 }
 
 /**
+ * Build durable DSH messages from ordered prompt messages. The DSH LLM
+ * contract expects durable messages for non-user roles (and accepts durable
+ * user messages too); ids are ephemeral because workflow runs are one-shot
+ * hand-built calls and nothing is appended to a session log.
+ */
+function buildDshPromptMessages(
+  messages: LlmPromptMessage[],
+  selection: ModelSelection,
+): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = []
+  for (const message of messages) {
+    if (message.text.trim() === '') continue
+    const base: Record<string, unknown> = {
+      id: randomUUID(),
+      role: message.role,
+      content: [{ type: 'text', text: message.text }],
+    }
+    if (message.role === 'system') {
+      base.source = { kind: 'system-prompt' }
+    } else if (message.role === 'assistant') {
+      base.source = { kind: 'model', provider: selection.provider, model: selection.model }
+    } else {
+      base.source = { kind: 'user' }
+    }
+    out.push(base)
+  }
+  return out
+}
+
+function longestTagPrefixSuffix(value: string, tag: string): number {
+  const max = Math.min(value.length, tag.length - 1)
+  for (let length = max; length > 0; length--) {
+    if (tag.startsWith(value.slice(value.length - length))) return length
+  }
+  return 0
+}
+
+/**
+ * Incremental splitter for `<think>…</think>` blocks in streamed text.
+ * Partial tags at a chunk boundary are buffered until they can be resolved,
+ * and unclosed think blocks flush as reasoning at the end of the stream.
+ */
+function createThinkTagSplitter(
+  emitText: (delta: string) => void,
+  emitReasoning: (delta: string) => void,
+): { feed(delta: string): void; flush(): void } {
+  const open = '<think>'
+  const close = '</think>'
+  let inThink = false
+  let pending = ''
+
+  const drain = (final: boolean): void => {
+    for (;;) {
+      if (!inThink) {
+        const openAt = pending.indexOf(open)
+        if (openAt === -1) {
+          const keep = final ? 0 : longestTagPrefixSuffix(pending, open)
+          const emit = pending.slice(0, pending.length - keep)
+          if (emit !== '') emitText(emit)
+          pending = pending.slice(pending.length - keep)
+          return
+        }
+        if (openAt > 0) emitText(pending.slice(0, openAt))
+        pending = pending.slice(openAt + open.length)
+        inThink = true
+      } else {
+        const closeAt = pending.indexOf(close)
+        if (closeAt === -1) {
+          const keep = final ? 0 : longestTagPrefixSuffix(pending, close)
+          const emit = pending.slice(0, pending.length - keep)
+          if (emit !== '') emitReasoning(emit)
+          pending = pending.slice(pending.length - keep)
+          return
+        }
+        if (closeAt > 0) emitReasoning(pending.slice(0, closeAt))
+        pending = pending.slice(closeAt + close.length)
+        inThink = false
+      }
+    }
+  }
+
+  return {
+    feed(delta: string): void {
+      pending += delta
+      drain(false)
+    },
+    flush(): void {
+      drain(true)
+    },
+  }
+}
+
+/**
  * Stream one model call through the DSH LLM service and return the assembled
  * visible text. The DSH LLM contract guarantees one terminal `finish` chunk;
  * error/aborted finishes are surfaced as StudioError.
@@ -206,15 +314,24 @@ export async function callModel(
     ...(request.model ? { model: request.model } : {}),
     ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
   })
-  const userText = request.userText
+  const explicitMessages = Array.isArray(request.messages) && request.messages.length > 0
+  const dshMessages = explicitMessages
+    ? buildDshPromptMessages(request.messages as LlmPromptMessage[], selection)
+    : [{ role: 'user', content: [{ type: 'text', text: request.userText ?? '' }] }]
+  if (explicitMessages && dshMessages.length === 0) {
+    throw new StudioError('LLM 提示词为空：至少需要一条非空消息', 'LLM_PROMPT_EMPTY', 400)
+  }
   const options: Record<string, unknown> = {
     provider: selection.provider,
     model: selection.model,
-    messages: [{ role: 'user', content: [{ type: 'text', text: userText }] }],
+    messages: dshMessages,
   }
-  if (request.systemPrompt && request.systemPrompt.trim() !== '') options.system = request.systemPrompt
+  if (!explicitMessages && request.systemPrompt && request.systemPrompt.trim() !== '') options.system = request.systemPrompt
   if (selection.reasoningEffort) options.reasoningEffort = selection.reasoningEffort
   if (typeof request.temperature === 'number') options.temperature = request.temperature
+  if (typeof request.maxTokens === 'number' && Number.isFinite(request.maxTokens) && request.maxTokens >= 1) {
+    options.maxTokens = Math.floor(request.maxTokens)
+  }
 
   const timeoutMs = typeof config.requestTimeoutMs === 'number' && config.requestTimeoutMs > 0
     ? config.requestTimeoutMs
@@ -233,26 +350,59 @@ export async function callModel(
   options.signal = controller.signal
 
   let text = ''
+  let reasoning = ''
   const blockTexts: string[] = []
+  const blockReasonings: string[] = []
+  let sawTextDelta = false
+  let sawReasoningDelta = false
   let usage: ModelCallUsage | undefined
   let finishFailure: { message?: string; code?: string } | undefined
   let sawFinish = false
+
+  const emitText = (delta: string): void => {
+    if (delta === '') return
+    text += delta
+    if (request.onTextDelta) {
+      try {
+        request.onTextDelta(delta)
+      } catch {
+        // A failing delta sink must never interrupt the model call.
+      }
+    }
+  }
+  const emitReasoning = (delta: string): void => {
+    if (delta === '') return
+    reasoning += delta
+    if (request.onReasoningDelta) {
+      try {
+        request.onReasoningDelta(delta)
+      } catch {
+        // A failing delta sink must never interrupt the model call.
+      }
+    }
+  }
+  const splitter = request.separateReasoning ? createThinkTagSplitter(emitText, emitReasoning) : undefined
+  const acceptText = (delta: string): void => {
+    if (splitter) splitter.feed(delta)
+    else emitText(delta)
+  }
 
   try {
     for await (const rawChunk of llm.stream(options)) {
       if (!isRecord(rawChunk)) continue
       const type = rawChunk.type
       if (type === 'text-delta' && typeof rawChunk.text === 'string') {
-        text += rawChunk.text
-        if (request.onTextDelta) {
-          try {
-            request.onTextDelta(rawChunk.text)
-          } catch {
-            // A failing delta sink must never interrupt the model call.
-          }
+        sawTextDelta = true
+        acceptText(rawChunk.text)
+      } else if (type === 'reasoning-delta' && typeof rawChunk.text === 'string') {
+        sawReasoningDelta = true
+        emitReasoning(rawChunk.text)
+      } else if (type === 'block-end' && isRecord(rawChunk.block)) {
+        if (rawChunk.block.type === 'text' && typeof rawChunk.block.text === 'string') {
+          blockTexts.push(rawChunk.block.text)
+        } else if (rawChunk.block.type === 'reasoning' && typeof rawChunk.block.text === 'string') {
+          blockReasonings.push(rawChunk.block.text)
         }
-      } else if (type === 'block-end' && isRecord(rawChunk.block) && rawChunk.block.type === 'text' && typeof rawChunk.block.text === 'string') {
-        blockTexts.push(rawChunk.block.text)
       } else if (type === 'usage' && isRecord(rawChunk.usage)) {
         const u = rawChunk.usage
         usage = {
@@ -292,6 +442,15 @@ export async function callModel(
     throw new StudioError(`LLM 调用失败：${finishFailure.message ?? finishFailure.code ?? '未知错误'}`, finishFailure.code ?? 'LLM_FAILED', 502)
   }
   if (!sawFinish) throw new StudioError('LLM 流没有正常结束', 'LLM_INCOMPLETE', 502)
-  if (text === '' && blockTexts.length > 0) text = blockTexts.join('')
-  return { text, provider: selection.provider, model: selection.model, ...(usage ? { usage } : {}) }
+  if (!sawTextDelta && blockTexts.length > 0) acceptText(blockTexts.join(''))
+  splitter?.flush()
+  if (!sawReasoningDelta && blockReasonings.length > 0) emitReasoning(blockReasonings.join(''))
+  const finalReasoning = reasoning.trim()
+  return {
+    text,
+    ...(finalReasoning !== '' ? { reasoning: finalReasoning } : {}),
+    provider: selection.provider,
+    model: selection.model,
+    ...(usage ? { usage } : {}),
+  }
 }

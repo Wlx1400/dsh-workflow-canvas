@@ -330,3 +330,14 @@
   - 真实 Agent 端到端：两个应用（`default`=`开始→Agent→回答`，任务要求调用工具运行 `wf-toolquick` input `agent-tool-ok`；`wf-toolquick`=`开始→回答` 输出 `答复：{{input}}`，activeId 保持 default）。运行 default → Agent **2344 ms** 完成，最终输出 `答复：agent-tool-ok`；`runs/default.json`：source=stream, output=答复：agent-tool-ok, ms=2346；`runs/wf-toolquick.json`：source=run, input=agent-tool-ok, output=答复：agent-tool-ok, ms=1；activeId 仍为 default；截图 `docs/screenshot-publish-tool.jpg`；验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致）、移除测试应用/runs/临时脚本。
 - 测试：新增 `tests/tool-smoke.mjs`（注册形状/注销、active+按 id+按名运行且 active 不变、input 覆盖、空输出渲染、非法参数/未知工作流 reject、取消 RUN_CANCELLED、历史成功/失败/取消 source run、usage、tools 缺失/不支持/register 抛错降级、本地 API 回归）通过；`host`、`run-history`、`monitor`、`stream`、`cancel`、`answer`、`dify-dsl`、`knowledge-node`、`client` 冒烟、tsc、构建全部通过。
 - 限制/未覆盖：单工具覆盖所有应用（无按应用启停/鉴权）；工具结果不含完整步骤明细、不支持 preview/stopAt；工具调用历史 source 记为 run（无法与本地 /run 区分）；Agent 工具根/preset 需可见该工具；外部 Web/API 发布未做（受 DSH Web 外层鉴权边界约束）；真实 Agent 工具取消/按名称解析未单独验证（tool-smoke 覆盖）。发布文档见 [PUBLISH.md](./PUBLISH.md)。
+
+## 6. LLM 节点 Dify 对齐（Block A，2026-12-29）
+
+按用户提供的 Dify 文档《大语言模型》逐块复刻，详见 [LLM-NODE.md](./LLM-NODE.md)。
+
+- 数据/共享：LLM 节点新增 `promptMessages`（system/user/assistant 有序消息）、`maxTokens`、`separateReasoning`；旧的 `systemPrompt`/`prompt` 保留兼容，`effectiveLlmPromptMessages` 统一折叠旧字段；归一化校验消息角色、64 条上限、32k 文本、maxTokens 1–1,000,000 取整。Dify DSL 导入/导出改为保留角色/顺序；`completion_params` 映射 temperature/max_tokens/reasoning_effort/reasoning_format，`stop`/top_p/频率/存在惩罚等 warning 忽略；Jinja2 条目跳过并 warning。
+- Host：`llm.ts` 构造 DSH durable messages（system/user/assistant，一次性 id；assistant source 用当前选择 provider/model）；支持 `GenerateOptions.maxTokens`、temperature、reasoningEffort；捕获 `reasoning-delta` 与 reasoning block，`<think>` 增量解析器支持跨 chunk 标签；`reasoning_content` 字段始终输出；新增 `node-reasoning` 流式事件（`run-events.ts`）；默认 `pi-ai` 适配器拒绝 `stop`，因此不提供 stop 参数。
+- Client：LLM Inspector 改为提示消息列表（角色选择、增删、上移/下移、变量提示）；新增最大输出 Token 输入、推理标签分离开关；运行面板新增「推理过程」区；可用变量增加 `reasoning_content`；LLM 节点副标题显示最后一条 user 消息；新增 i18n 与样式。
+- 测试：新增 `tests/llm-node-smoke.mjs`（4 角色消息顺序/模板/durable source、参数透传、空提示错误、原生 reasoning + 跨 chunk `<think>` 分离、关闭标签分离、`reasoning_content` 下游模板、保存归一化）；更新 `dify-dsl-smoke` 与 `package.json` 的 check（共 15 个 smoke）；`tsc`、构建、15 个 smoke + client smoke 全部通过。
+- 真实 DSH：临时工作流 `开始(blue) → LLM(4 消息: system/user/assistant/user, temperature=0, maxTokens=64, separateReasoning=true) → 结束` 运行成功，输出 `Blue`（507 ms，`qwen-token-plan-cn/deepseek-v4.1-flash`）；`reasoning_content` 76 字符（原生 reasoning），fields 为 `['reasoning_content']`，usage total 88；截图 `docs/screenshot-llm-node.jpg`。验证后恢复默认工作流/index/runs（default SHA-256 `ECBC91B0…` 一致）。
+- 未完成：结构化输出、错误处理重试/回退、上下文/引用、跨节点模型配置（环境变量 LLM）、Jinja2、文件/视觉、记忆（Chatflow）；DSH 未暴露 top_p/频率/存在惩罚、默认 pi-ai 不支持 stop、presets 未实现。下一块建议先做结构化输出（Block B）。

@@ -1,4 +1,4 @@
-# LLM 节点（对齐 Dify 文档，Block A/B/C + AI 生成 + 模型变量）
+# LLM 节点（对齐 Dify 文档，Block A/B/C + AI 生成 + 模型变量 + Jinja2）
 
 日期：2026-12-29
 依据：Dify 文档《[大语言模型](https://docs.dify.ai/zh/self-host/use-dify/nodes/llm.md)》（用户提供 2026-12-29 版本）。
@@ -10,8 +10,9 @@
 - **Block C（2026-12-29）**：错误处理——重试（最大次数/间隔/指数退避）、默认值回退、异常分支、`error_message`/`error_type` 输出、流式 `node-retry`、Dify DSL 映射；同时覆盖 HTTP/Code/Agent 的同类能力。
 - **Block B 补充（2026-12-29）**：AI 生成结构化输出 Schema（见 §8）。
 - **Block E（2026-12-29）**：跨节点共享模型配置——环境变量 LLM 类型与节点模型变量模式（见 §9）。
+- **Block F 部分（2026-12-30）**：Jinja2 提示模板——按消息切换 Jinja2、输入变量映射、Nunjucks 渲染与 Dify DSL 往返（见 §10 与 [JINJA2.md](./JINJA2.md)）。
 
-上下文与引用、Jinja2、文件/视觉、记忆等仍列在后续 Block。
+上下文与引用、文件/视觉、记忆等仍列在后续 Block。
 
 ## 1. 已实现（Block A）
 
@@ -22,6 +23,7 @@
   - 每条消息可选角色，支持上移/下移/删除；
   - 底部 `+ 系统`、`+ 用户`、`+ 助手` 添加消息；至少保留一条消息；
   - 每条消息支持 `{{input}}`、`{{#nodes.<id>.<field>#}}`、`{{#vars.<name>#}}` 模板变量；
+  - 每条消息可切换 **Jinja2** 模板模式（编辑 `jinja2Text`），并按需配置 `jinja2Variables` 映射；详见 §10；
   - 最多 64 条消息，单条最长 32,000 字符；执行时跳过空白消息；全部为空时报 `LLM_PROMPT_EMPTY`。
 - 兼容旧工作流：`promptMessages` 不存在时，仍将旧的 `systemPrompt` + `prompt` 折叠为 system + user 消息；在 UI 中首次编辑/增删消息后自动转成 `promptMessages` 并清空旧字段。旧节点无需迁移即可继续运行。
 - Host 将消息转换成 DSH 的 durable message（`id` 为一次性 UUID；system 的 source 为 `system-prompt`，assistant 的 source 为该次解析出的 provider/model，user 的 source 为 `user`），按顺序放进 `GenerateOptions.messages`。旧单提示词路径保持原有 `options.system + RequestUserInput` 形状。
@@ -54,16 +56,16 @@
 
 - 导入 `prompt_template` → `promptMessages`：保留 system/user/assistant 的顺序与重复次数；`{{#sys.query#}}`、`{{#<node>.<field>#}}` 等引用照旧转换为本引擎语法。
   - `role="tool"` 等未知角色丢弃并 warning；
-  - Jinja2 条目（`edition_type: "jinja2"` 或只有 `jinja2_text`）跳过并 warning（Jinja2 引擎尚未实现，不把 Jinja 源码冒充普通文本）。
+  - Jinja2 条目（`edition_type: "jinja2"` 或只有 `jinja2_text`）保留为 `editionType: 'jinja2'` + `jinja2Text`；`jinja2_text` 源码不转换；`prompt_config.jinja2_variables` 转成 `jinja2Variables` 映射（见 §10）。
 - 导入 `model.completion_params`：`temperature`、`max_tokens`（或 `maxTokens`）、`reasoning_effort`、`reasoning_format`（`separated` → `separateReasoning: true`）；`stop`、`top_p`、`frequency_penalty`、`presence_penalty` 等 warning 后忽略。
-- 导出：用有效消息（`promptMessages` 或折叠后的旧字段）生成 `prompt_template`；`completion_params` 输出 temperature、max_tokens、reasoning_effort；模型仍为 `dsh-default` 占位并 warning。`reasoning_format` 未导出（避免给 Dify 节点数据引入未验证字段）。
+- 导出：用有效消息（`promptMessages` 或折叠后的旧字段）生成 `prompt_template`；Jinja2 消息带 `edition_type: 'jinja2'` 与 `jinja2_text`，映射写到 `prompt_config.jinja2_variables`；`completion_params` 输出 temperature、max_tokens、reasoning_effort；模型仍为 `dsh-default` 占位并 warning。`reasoning_format` 未导出（避免给 Dify 节点数据引入未验证字段）。
 - Agent 节点的 `prompt_template` 处理保持旧逻辑（system/user 合并）。
 
 ## 2. 验证
 
 ### 2.1 自动化
 
-- 新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs`、`tests/error-handling-smoke.mjs` 与 `tests/environment-variables-smoke.mjs`；`package.json` 的 `check` 增加这些套件。全部 18 个 smoke + client smoke + `tsc` + 构建通过。
+- 新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs`、`tests/error-handling-smoke.mjs`、`tests/environment-variables-smoke.mjs` 与 `tests/jinja2-smoke.mjs`；`package.json` 的 `check` 增加这些套件。全部 19 个 smoke + client smoke + `tsc` + 构建通过。
 - 覆盖：
   - 4 条不同角色消息的顺序、角色、模板替换、durable message id/source 与 `promptMessages` 优先于旧字段；
   - `temperature`、`maxTokens`、`reasoningEffort` 透传；
@@ -72,11 +74,12 @@
   - 关闭开关时标签保留在文本、原生 reasoning 仍单独捕获；
   - `reasoning_content` 下游模板变量；
   - 保存/加载后的消息与数值归一化（未知角色丢弃、maxTokens 取整）。
-- 更新 `tests/dify-dsl-smoke.mjs` 的 prompt 角色/参数/Jinja2/不支持参数断言。
+- 更新 `tests/dify-dsl-smoke.mjs` 的 prompt 角色/参数/不支持参数断言，并增加 Jinja2 消息与 `prompt_config.jinja2_variables` 往返断言。
 - 结构化输出覆盖（见 §6）：提示词注入、围栏/散文中的 JSON 解析、嵌套对象/数组/枚举/边界/附加字段校验、`structured_output` 与顶层字段、下游变量引用、`MISMATCH`/`INVALID`/`SCHEMA_INVALID` 错误、旧 systemPrompt/prompt 路径、保存/加载归一化；Dify DSL 的 `structured_output_enabled`/`structured_output.schema` 往返断言。
 - 错误处理覆盖（见 §7 / [ERROR-HANDLING.md](./ERROR-HANDLING.md)）：重试成功/上限/关闭、`node-retry` 事件、固定与指数退避、default-value（LLM/HTTP/Code 与 error 字段）、fail-branch 路由/成功回退/缺边校验、单节点回退、保存归一化；Dify DSL 的 retry/error/default/fail-branch 往返。
 - AI 生成 Schema 覆盖（见 §8）：提示词与参数透传、围栏解析、规范化、`$ref` 拒绝、坏输出与空描述。
 - 模型变量覆盖（见 §9 / [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)）：共享 provider/model、completion 参数覆盖节点参数、无 completion 参数时节点参数回退、缺失变量错误、保存/归一化；Dify DSL 环境变量与 `model_selector` 往返。
+- Jinja2 覆盖（见 §10 / [JINJA2.md](./JINJA2.md)）：循环/条件/过滤器、JSON 数组与对象映射、普通/Jinja2 消息混用、严格未定义与语法错误（400 且不调用模型）、保存/加载、非法变量名保存校验；Dify DSL `edition_type`/`jinja2_text`/`prompt_config.jinja2_variables` 往返。
 
 ### 2.2 真实 DSH（0.4.0-rc.1 Desktop）
 
@@ -103,7 +106,7 @@
 | 结构化输出（可视化/JSON Schema/AI 生成） | **已实现（可视化基础版/JSON Schema/AI 生成）** | **Block B + AI 生成补充**：JSON Schema 文本 + 基础可视化字段编辑、提示词回退、容错 JSON 解析与 Schema 校验、`structured_output`/顶层字段输出、AI 自然语言生成 Schema 均已实现；嵌套字段可视化与原生 response_format（DSH 未提供）、模型能力标记未做 |
 | 记忆（Chatflow 多轮） | 不适用/未实现 | 本插件是 workflow 模式；Dify 文档也将其限定为 Chatflow |
 | 文件/视觉（多模态、图片细节） | 未实现 | 需要文件变量/附件输入（Block F） |
-| Jinja2 模板 | 未实现 | 导入时 warning 跳过；后续可引入模板引擎（Block F） |
+| Jinja2 模板 | **已实现（Nunjucks 方言）** | **Block F 部分**：按消息切换 Jinja2、输入变量映射与重命名同步、循环/条件/常用过滤器、JSON 数组/对象自动解析、`LLM_JINJA2_RENDER_ERROR`、Dify DSL `edition_type`/`jinja2_text`/`prompt_config.jinja2_variables` 映射；与 Python Jinja2 的差异及限制见 [JINJA2.md](./JINJA2.md) |
 | 流式结果 | 已实现 | 文本 `node-token`；新增推理 `node-reasoning` |
 | 推理标签分离（`<think>`，`reasoning_format`） | 已实现 | 原生 reasoning 始终单独；`<think>` 由开关控制 |
 | 错误重试/回退（最大次数、间隔、退避、默认值/备用模型/错误路由） | **已实现（默认值/异常分支/重试/退避）** | **Block C**：`retry_config`（含 `exponential_backoff`）、`default_value`、`error_strategy=fail-branch` 与异常出口；独立「备用模型」字段在 Dify 0.10.0 中不存在，可用异常分支连接另一个 LLM 节点实现（见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)） |
@@ -116,7 +119,7 @@ Block C 已完成（见 §7）。按剩余功能对 LLM 节点实用性的影响
 
 1. **Block D：上下文与引用** —— context 选择器、把知识检索 sources 与 LLM 输出关联、引用/来源展示。
 2. **Block E：跨节点共享模型配置** —— 已完成（见 §9）。
-3. **Block F：Jinja2、文件/视觉** —— 需评估模板引擎与附件输入；记忆（Chatflow）在本插件 workflow 模式下暂不适用。
+3. **Block F 剩余：文件/视觉** —— Jinja2 已完成（见 §10）；附件/文件变量与多模态消息内容仍待实现；记忆（Chatflow）在本插件 workflow 模式下暂不适用。
 4. **Block B 后续**：可视化嵌套对象/数组编辑、原生结构化输出（需 DSH 适配器提供 response_format）。
 5. **更远的 Dify 对齐**：Question Classifier、Parameter Extractor、Tool、Iteration/Loop、Document Extractor、List Operator 等节点；以及 Chatflow 专属的记忆/对话变量。
 
@@ -207,3 +210,15 @@ Block C 已完成（见 §7）。按剩余功能对 LLM 节点实用性的影响
 - **自动化**：新增 `tests/environment-variables-smoke.mjs`；`dify-dsl-smoke` 增加环境变量与 model_selector 往返；18 个 smoke + client smoke + `tsc` + 构建通过。
 - **真实 DSH**：在默认工作流创建 `SHARED_MODEL`（DSH 默认模型）并绑定 LLM 节点，运行成功 904 ms，步骤 provider/model 为 `qwen-token-plan-cn/deepseek-v4.1-flash`，usage 28 in / 28 out；界面验证变量面板、绑定与生效模型提示。未保存，重新加载恢复默认；`default.json` SHA-256 `ECBC91B0…` 一致、`runs=1`。截图：[screenshot-model-variables.jpg](./screenshot-model-variables.jpg)、[screenshot-model-variable-run.jpg](./screenshot-model-variable-run.jpg)。
 - **限制**：仅 LLM 类型环境变量；字符串/数字/secret 类型与 `{{#env.NAME#}}` 模板引用未实现；Agent 节点不支持变量模型；completion 仅支持 temperature/maxTokens/reasoningEffort；Dify provider/model 名称与 DSH 目录不一致时需重选。
+
+## 10. Block F 部分：Jinja2 提示模板（2026-12-30）
+
+完整说明、方言差异与限制见 **[JINJA2.md](./JINJA2.md)**。摘要：
+
+- **数据**：`LlmPromptMessage` 新增 `editionType: 'text' | 'jinja2'` 与 `jinja2Text`；LLM 节点新增 `jinja2Variables: [{ name, value }]`（最多 32 条；名称合法且唯一；保存归一化拒绝非法/重复名称）。
+- **界面**：每条消息角色旁新增 Jinja2 切换，Jinja2 模式下编辑 `jinja2Text`；存在 Jinja2 消息时显示输入变量映射区，可添加（默认 `var = {{input}}`）、改名（同步替换 Jinja 标签内同名标识符）、删除；画布副标题对 Jinja2 消息显示 `Jinja2 · <模板>`。模板只看到映射变量，不隐式提供 `input/nodes/vars`。
+- **运行**：`src/host/jinja2.ts` 用 Nunjucks（`autoescape:false`、`throwOnUndefined:true`）渲染；映射值经现有模板解析，JSON 数组/对象自动解析，其它保持字符串；自定义 `tojson`/`fromjson`/`items` 过滤器；语法错误或未定义变量报 `LLM_JINJA2_RENDER_ERROR`（400），不调用模型。普通消息与 Jinja2 消息可按原顺序混用，仍只通过 `ctx.llm.stream()`。
+- **Dify DSL**：`prompt_template` 的 `edition_type`/`jinja2_text` 与 `prompt_config.jinja2_variables` 双向映射；导入时非法/重复/缺失 selector 的映射 warning 跳过；导出时非单引用的映射 warning 忽略；模板源码不做引用转换。
+- **自动化**：新增 `tests/jinja2-smoke.mjs`（循环/条件/过滤器、JSON 数组/对象、普通与 Jinja2 混用、严格错误、保存/加载、非法变量名校验）；`dify-dsl-smoke` 增加 Jinja2 往返；19 个 smoke + client smoke + `tsc` + 构建通过。
+- **真实 DSH**：默认工作流 user 消息切换为 Jinja2，映射 `q = {{input}}`，模板 `{% if q %}请先单独输出一行 JINJA2-OK，然后回答：{{ q }}{% else %}请回答：{{ input }}{% endif %}`；界面验证变量重命名后模板同步。真实运行成功 803 ms，输出以 `JINJA2-OK` 开头；未保存重载后恢复默认（default SHA-256 `ECBC91B0…` 一致、`runs=1`）。截图：[screenshot-jinja2.jpg](./screenshot-jinja2.jpg)、[screenshot-jinja2-run.jpg](./screenshot-jinja2-run.jpg)。
+- **限制**：Nunjucks 不是 Python Jinja2，过滤器/测试与扩展不保证完全一致，模板不支持 `include`/`extends`；布尔/数字等标量映射仍为字符串（仅 JSON 数组/对象自动解析）；仅支持单个模板引用映射；文件/视觉、Context/记忆未实现。Nunjucks 作为运行时依赖 external，BSD-2-Clause 许可见 `third_party/Nunjucks-LICENSE.txt`。

@@ -96,6 +96,17 @@ function sanitizeModelVariableName(raw: string, taken: Set<string>, fallback = '
   return candidate
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Rename a Jinja2 variable only inside template tags, not in literal prose. */
+function renameJinja2TemplateVariable(template: string, oldName: string, newName: string): string {
+  const tagPattern = /(\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}|\{#[\s\S]*?#\})/g
+  const namePattern = new RegExp(`\\b${escapeRegExp(oldName)}\\b`, 'g')
+  return template.replace(tagPattern, (segment) => segment.replace(namePattern, newName))
+}
+
 type RunMark = 'running' | 'done' | 'error'
 const RunMarksContext = createContext<Record<string, RunMark>>({})
 
@@ -151,6 +162,19 @@ const zh = {
   'inspector.promptHint': '使用 {{input}} 引用上游输出的文本。',
   'inspector.promptMessages': '提示消息',
   'inspector.promptMessagesHint': '每条消息都支持 {{input}}、{{#nodes.<id>.<field>#}}、{{#vars.<name>#}}；系统消息通常放在最前面。',
+  'inspector.jinja2': 'Jinja2',
+  'inspector.jinja2ToggleTitle': '切换此消息的模板模式（普通文本 / Jinja2）',
+  'inspector.jinja2ModeHint': 'Jinja2 模板（Nunjucks 方言）使用映射的输入变量；开启后本消息改用 Jinja2 渲染。',
+  'inspector.jinja2Placeholder': '例如：{% for item in items %}{{ loop.index }}. {{ item }}{% endfor %}',
+  'inspector.jinja2Vars': 'Jinja2 输入变量',
+  'inspector.jinja2VarsHint': '把工作流中的值映射为 Jinja2 变量，模板用 {{ name }} 引用。值需是单个引用（如 {{input}} 或 {{#nodes.<id>.<field>#}}）；JSON 数组/对象会自动解析。模板只能看到这些映射变量（不直接提供 input/nodes/vars）；重命名变量会同步替换模板中的变量名。',
+  'inspector.jinja2VarName': '变量名',
+  'inspector.jinja2VarValue': '引用',
+  'inspector.jinja2VarNamePlaceholder': '例如 items',
+  'inspector.jinja2VarValuePlaceholder': '例如 {{input}}',
+  'inspector.jinja2AddVar': '+ 添加输入变量',
+  'inspector.jinja2RemoveVar': '删除',
+  'inspector.jinja2NoVars': '尚未映射输入变量；模板只能使用常量。',
   'inspector.messageRole': '消息角色',
   'inspector.roleSystem': '系统',
   'inspector.roleUser': '用户',
@@ -515,6 +539,19 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.promptHint': 'Use {{input}} for the upstream text.',
   'inspector.promptMessages': 'Prompt messages',
   'inspector.promptMessagesHint': 'Each message supports {{input}}, {{#nodes.<id>.<field>#}} and {{#vars.<name>#}}; system messages usually come first.',
+  'inspector.jinja2': 'Jinja2',
+  'inspector.jinja2ToggleTitle': 'Switch this message between plain text and Jinja2',
+  'inspector.jinja2ModeHint': 'Jinja2 templates (Nunjucks dialect) use mapped input variables; when enabled this message is rendered as Jinja2.',
+  'inspector.jinja2Placeholder': 'e.g. {% for item in items %}{{ loop.index }}. {{ item }}{% endfor %}',
+  'inspector.jinja2Vars': 'Jinja2 input variables',
+  'inspector.jinja2VarsHint': 'Map workflow values to Jinja2 variables; use {{ name }} in the template. Each value must be a single reference (like {{input}} or {{#nodes.<id>.<field>#}}); JSON arrays/objects are parsed automatically. The template only sees these mapped variables (input/nodes/vars are not implicitly available); renaming a variable rewrites its name in templates.',
+  'inspector.jinja2VarName': 'Variable name',
+  'inspector.jinja2VarValue': 'Reference',
+  'inspector.jinja2VarNamePlaceholder': 'e.g. items',
+  'inspector.jinja2VarValuePlaceholder': 'e.g. {{input}}',
+  'inspector.jinja2AddVar': '+ Add input variable',
+  'inspector.jinja2RemoveVar': 'Remove',
+  'inspector.jinja2NoVars': 'No input variables mapped yet; the template can only use constants.',
   'inspector.messageRole': 'Message role',
   'inspector.roleSystem': 'System',
   'inspector.roleUser': 'User',
@@ -1211,7 +1248,12 @@ function nodePreview(data: StudioNodeData): string {
   }
   if (data.kind === 'llm') {
     const messages = effectiveLlmPromptMessages(data)
-    const lastUser = [...messages].reverse().find((message) => message.role === 'user')?.text.trim() || '{{input}}'
+    const lastUserMessage = [...messages].reverse().find((message) => message.role === 'user')
+    const lastUser = lastUserMessage
+      ? lastUserMessage.editionType === 'jinja2'
+        ? `Jinja2 · ${(lastUserMessage.jinja2Text ?? '').trim() || '—'}`
+        : lastUserMessage.text.trim() || '{{input}}'
+      : '{{input}}'
     const model = data.provider && data.model ? `${data.provider} / ${data.model}` : ''
     return model ? `${model}\n${lastUser}` : lastUser
   }
@@ -2217,7 +2259,12 @@ function StudioPage({ locale }: StudioPageProps) {
   const renderLlmPromptEditor = () => {
     if (!selectedData || selectedData.kind !== 'llm') return null
     const messages = effectiveLlmPromptMessages(selectedData)
+    const jinja2Variables = selectedData.jinja2Variables ?? []
+    const hasJinja2 = messages.some((message) => message.editionType === 'jinja2')
     const setMessages = (next: LlmPromptMessage[]): void => updateLlmPromptMessages(next)
+    const setJinja2Variables = (next: typeof jinja2Variables): void => {
+      updateSelectedData({ jinja2Variables: next.length > 0 ? next : undefined })
+    }
     const addMessage = (role: LlmPromptRole): void => { setMessages([...messages, { role, text: '' }]) }
     const changeMessage = (index: number, patch: Partial<LlmPromptMessage>): void => {
       setMessages(messages.map((message, i) => i === index ? { ...message, ...patch } : message))
@@ -2234,61 +2281,112 @@ function StudioPage({ locale }: StudioPageProps) {
       next.splice(target, 0, item)
       setMessages(next)
     }
+    const addJinja2Variable = (): void => {
+      const taken = new Set(jinja2Variables.map((item) => item.name))
+      setJinja2Variables([
+        ...jinja2Variables,
+        { name: sanitizeModelVariableName('var', taken, 'var'), value: '{{input}}' },
+      ])
+    }
+    const updateJinja2Value = (index: number, value: string): void => {
+      setJinja2Variables(jinja2Variables.map((item, i) => i === index ? { ...item, value } : item))
+    }
+    const removeJinja2Variable = (index: number): void => {
+      setJinja2Variables(jinja2Variables.filter((_, i) => i !== index))
+    }
+    const renameJinja2Variable = (index: number, rawName: string): void => {
+      const current = jinja2Variables[index]
+      if (!current) return
+      const taken = new Set(jinja2Variables.filter((_, i) => i !== index).map((item) => item.name))
+      const nextName = sanitizeModelVariableName(rawName, taken, current.name)
+      if (nextName === current.name) return
+      updateSelectedData({
+        promptMessages: messages.map((message) => {
+          if (message.editionType !== 'jinja2' || message.jinja2Text === undefined) return message
+          return {
+            ...message,
+            jinja2Text: renameJinja2TemplateVariable(message.jinja2Text, current.name, nextName),
+          }
+        }),
+        jinja2Variables: jinja2Variables.map((item, i) => i === index ? { ...item, name: nextName } : item),
+        systemPrompt: undefined,
+        prompt: undefined,
+      })
+    }
     return (
       <div className="wfc-field">
         <span>{t('inspector.promptMessages')}</span>
         <div className="wfc-msg-list">
-          {messages.map((message, index) => (
-            <div className="wfc-msg" key={index}>
-              <div className="wfc-msg-head">
-                <select
-                  className="wfc-msg-role"
-                  value={message.role}
-                  aria-label={t('inspector.messageRole')}
-                  onChange={(event) => changeMessage(index, { role: event.target.value as LlmPromptRole })}
-                >
-                  {LLM_PROMPT_ROLES.map((role) => <option key={role} value={role}>{llmRoleLabel(role)}</option>)}
-                </select>
-                <span className="wfc-msg-actions">
+          {messages.map((message, index) => {
+            const isJinja2 = message.editionType === 'jinja2'
+            return (
+              <div className="wfc-msg" key={index}>
+                <div className="wfc-msg-head">
+                  <select
+                    className="wfc-msg-role"
+                    value={message.role}
+                    aria-label={t('inspector.messageRole')}
+                    onChange={(event) => changeMessage(index, { role: event.target.value as LlmPromptRole })}
+                  >
+                    {LLM_PROMPT_ROLES.map((role) => <option key={role} value={role}>{llmRoleLabel(role)}</option>)}
+                  </select>
                   <button
                     type="button"
-                    className="wfc-btn is-ghost wfc-msg-action"
-                    onClick={() => moveMessage(index, -1)}
-                    disabled={index === 0}
-                    aria-label={t('inspector.moveMessageUp')}
-                    title={t('inspector.moveMessageUp')}
+                    className={`wfc-btn is-ghost wfc-msg-mode${isJinja2 ? ' is-active' : ''}`}
+                    aria-pressed={isJinja2}
+                    title={t('inspector.jinja2ToggleTitle')}
+                    onClick={() => changeMessage(index, isJinja2
+                      ? { editionType: 'text' }
+                      : { editionType: 'jinja2', jinja2Text: message.jinja2Text ?? message.text })}
                   >
-                    ↑
+                    {t('inspector.jinja2')}
                   </button>
-                  <button
-                    type="button"
-                    className="wfc-btn is-ghost wfc-msg-action"
-                    onClick={() => moveMessage(index, 1)}
-                    disabled={index === messages.length - 1}
-                    aria-label={t('inspector.moveMessageDown')}
-                    title={t('inspector.moveMessageDown')}
-                  >
-                    ↓
-                  </button>
-                  <button
-                    type="button"
-                    className="wfc-btn is-ghost wfc-msg-action"
-                    onClick={() => removeMessage(index)}
-                    disabled={messages.length <= 1}
-                    title={t('inspector.removeMessage')}
-                  >
-                    {t('inspector.removeMessage')}
-                  </button>
-                </span>
+                  <span className="wfc-msg-actions">
+                    <button
+                      type="button"
+                      className="wfc-btn is-ghost wfc-msg-action"
+                      onClick={() => moveMessage(index, -1)}
+                      disabled={index === 0}
+                      aria-label={t('inspector.moveMessageUp')}
+                      title={t('inspector.moveMessageUp')}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="wfc-btn is-ghost wfc-msg-action"
+                      onClick={() => moveMessage(index, 1)}
+                      disabled={index === messages.length - 1}
+                      aria-label={t('inspector.moveMessageDown')}
+                      title={t('inspector.moveMessageDown')}
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      className="wfc-btn is-ghost wfc-msg-action"
+                      onClick={() => removeMessage(index)}
+                      disabled={messages.length <= 1}
+                      title={t('inspector.removeMessage')}
+                    >
+                      {t('inspector.removeMessage')}
+                    </button>
+                  </span>
+                </div>
+                <textarea
+                  value={isJinja2 ? (message.jinja2Text ?? '') : message.text}
+                  onChange={(event) => changeMessage(index, isJinja2
+                    ? { jinja2Text: event.target.value }
+                    : { text: event.target.value })}
+                  rows={message.role === 'system' ? 3 : 4}
+                  placeholder={isJinja2
+                    ? t('inspector.jinja2Placeholder')
+                    : (message.role === 'assistant' ? t('inspector.roleAssistant') : '{{input}}')}
+                  spellCheck={false}
+                />
               </div>
-              <textarea
-                value={message.text}
-                onChange={(event) => changeMessage(index, { text: event.target.value })}
-                rows={message.role === 'system' ? 3 : 4}
-                placeholder={message.role === 'assistant' ? t('inspector.roleAssistant') : '{{input}}'}
-              />
-            </div>
-          ))}
+            )
+          })}
         </div>
         <div className="wfc-msg-add">
           <button type="button" className="wfc-btn is-ghost" onClick={() => addMessage('system')}>{t('inspector.addSystem')}</button>
@@ -2296,6 +2394,44 @@ function StudioPage({ locale }: StudioPageProps) {
           <button type="button" className="wfc-btn is-ghost" onClick={() => addMessage('assistant')}>{t('inspector.addAssistant')}</button>
         </div>
         <small>{t('inspector.promptMessagesHint')}</small>
+        {hasJinja2 && (
+          <div className="wfc-jinja2">
+            <div className="wfc-jinja2-head">
+              <strong>{t('inspector.jinja2Vars')}</strong>
+              <button type="button" className="wfc-btn is-ghost" onClick={addJinja2Variable}>{t('inspector.jinja2AddVar')}</button>
+            </div>
+            <small>{t('inspector.jinja2ModeHint')}</small>
+            <small>{t('inspector.jinja2VarsHint')}</small>
+            {jinja2Variables.length === 0
+              ? <div className="wfc-jinja2-empty">{t('inspector.jinja2NoVars')}</div>
+              : jinja2Variables.map((variable, index) => (
+                <div className="wfc-jinja2-row" key={index}>
+                  <input
+                    value={variable.name}
+                    onChange={(event) => renameJinja2Variable(index, event.target.value)}
+                    placeholder={t('inspector.jinja2VarNamePlaceholder')}
+                    aria-label={t('inspector.jinja2VarName')}
+                    spellCheck={false}
+                  />
+                  <input
+                    value={variable.value}
+                    onChange={(event) => updateJinja2Value(index, event.target.value)}
+                    placeholder={t('inspector.jinja2VarValuePlaceholder')}
+                    aria-label={t('inspector.jinja2VarValue')}
+                    spellCheck={false}
+                  />
+                  <button
+                    type="button"
+                    className="wfc-btn is-ghost wfc-jinja2-remove"
+                    onClick={() => removeJinja2Variable(index)}
+                    title={t('inspector.jinja2RemoveVar')}
+                  >
+                    {t('inspector.jinja2RemoveVar')}
+                  </button>
+                </div>
+              ))}
+          </div>
+        )}
       </div>
     )
   }

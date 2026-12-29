@@ -30,10 +30,10 @@ async function buildHost() {
     format: 'esm',
     platform: 'node',
     target: ['node20'],
-    // yaml is a runtime dependency (the DSH profile installs it); keep it
-    // external because bundling its CJS/ESM hybrid into the host ESM breaks
-    // on its dynamic "process" require.
-    external: ['yaml'],
+    // yaml and nunjucks are runtime dependencies (installed with the plugin's
+    // package.json). Keep them external: bundling their CJS code into the host
+    // ESM breaks on dynamic Node builtin requires (e.g. nunjucks -> events).
+    external: ['yaml', 'nunjucks'],
     outfile,
     sourcemap: false,
     logLevel: 'info',

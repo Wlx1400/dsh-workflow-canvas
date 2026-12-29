@@ -5,6 +5,7 @@ import { executeHttp } from './http-node'
 import { executeAgentNode } from './agent-node'
 import { createKnowledgeStore } from './knowledge'
 import { compareValues, resolveTemplate, type TemplateContext } from './template'
+import { buildJinja2Values, renderJinja2Template } from './jinja2'
 import {
   parseStructuredOutput,
   parseStructuredOutputSchema,
@@ -98,8 +99,12 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       : undefined
     const promptMessageList = Array.isArray(data.promptMessages) ? data.promptMessages : []
     const useMessages = promptMessageList.length > 0
+    const hasJinja2 = useMessages && promptMessageList.some((message) => message.editionType === 'jinja2')
+    const jinja2Values = hasJinja2 ? buildJinja2Values(data.jinja2Variables, context) : {}
     let promptMessages = useMessages
-      ? promptMessageList.map((message) => ({ role: message.role, text: resolveTemplate(message.text, context) }))
+      ? promptMessageList.map((message) => message.editionType === 'jinja2'
+        ? { role: message.role, text: renderJinja2Template(message.jinja2Text ?? '', jinja2Values) }
+        : { role: message.role, text: resolveTemplate(message.text, context) })
       : undefined
     let resolvedPrompt: string | undefined
     let systemPrompt: string | undefined

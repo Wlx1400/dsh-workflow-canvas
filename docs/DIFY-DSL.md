@@ -30,7 +30,7 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
 | Dify 节点 | 本插件 | import 映射 | export 映射 | 有损项 |
 |---|---|---|---|---|
 | `start` | `start` | 第一个文本变量（`text-input`/`paragraph`/`text`）的 `default` → `data.input`；多变量/非文本类型丢弃并 warning | 输出单个变量 `{variable:'input', label:'input', type:'text-input', default:input}` | 多输入变量、变量类型、required、选项 |
-| `llm` | `llm` | `prompt_template`（数组或单对象）→ 有序 `promptMessages`（保留 system/user/assistant 顺序与多条；tool 等未知角色丢弃并 warning；Jinja2 条目跳过并 warning）；`completion_params`：`temperature`（0–2）、`max_tokens`、`reasoning_effort`、`reasoning_format`（`separated`→`separateReasoning:true`）保留；`structured_output_enabled:true` + `structured_output.schema`（对象）→ `structuredOutputEnabled` + `structuredOutputSchema`（pretty JSON；启用但缺 schema / 有 schema 但未启用 warning 忽略）；`stop`/`top_p`/`frequency_penalty`/`presence_penalty` 等 warning 后忽略 | `prompt_template`（由有效消息列表生成，含 system/user/assistant）+ 占位 `model:{provider:'dsh-default', name:'dsh-default', mode:'chat', completion_params}`（temperature/max_tokens/reasoning_effort）；启用且 Schema 为合法对象时输出 `structured_output_enabled:true` + `structured_output:{schema}`，缺/非法 Schema 时 warning 忽略 | **provider/model 不导入**（DSH 用默认模型路由）；memory、context（知识库）、vision、Jinja2；stop/top_p 等 DSH 不可用参数；`reasoning_format` 不回导；**AI 生成 Schema 与 Dify 模型「结构化输出不支持」标记不保留**；旧单 system/user 字段折叠后导出 |
+| `llm` | `llm` | `prompt_template`（数组或单对象）→ 有序 `promptMessages`（保留 system/user/assistant 顺序与多条；tool 等未知角色丢弃并 warning；Jinja2 条目保留 `edition_type`/`jinja2_text`，并导入 `prompt_config.jinja2_variables`）；`completion_params`：`temperature`（0–2）、`max_tokens`、`reasoning_effort`、`reasoning_format`（`separated`→`separateReasoning:true`）保留；`structured_output_enabled:true` + `structured_output.schema`（对象）→ `structuredOutputEnabled` + `structuredOutputSchema`（pretty JSON；启用但缺 schema / 有 schema 但未启用 warning 忽略）；`stop`/`top_p`/`frequency_penalty`/`presence_penalty` 等 warning 后忽略 | `prompt_template`（由有效消息列表生成，含 system/user/assistant）+ 占位 `model:{provider:'dsh-default', name:'dsh-default', mode:'chat', completion_params}`（temperature/max_tokens/reasoning_effort）；启用且 Schema 为合法对象时输出 `structured_output_enabled:true` + `structured_output:{schema}`，缺/非法 Schema 时 warning 忽略 | **provider/model 不导入**（DSH 用默认模型路由）；memory、context（知识库）、vision；stop/top_p 等 DSH 不可用参数；`reasoning_format` 不回导；**AI 生成 Schema 与 Dify 模型「结构化输出不支持」标记不保留**；旧单 system/user 字段折叠后导出 |
 | `code` | `code` | `code_language`：`python3`→`python`、`javascript`→`javascript`（其他值 warning 后按 python）；`code` 原样 | `python`→`python3`、`javascript`→`javascript`；`variables: []`、`outputs: {}` | Dify `variables`（输入变量声明）丢弃——DSH 契约为 `main(inputs)`，`inputs` 固定 `{input, vars, nodes}`，与 Dify 的 `main(*args, **kwargs)` 不同；`outputs` 声明丢弃（DSH 由返回对象自动派生字段） |
 | `http-request` | `http` | `method`（小写→大写）、`url`、`headers`（`"Key: Value"` 多行字符串或 `[{key,value}]`）、`authorization`（bearer/basic/custom → `Authorization` header）、`params`（`key:value` 行 → 并入 URL 查询串）、`body`（`json`/`raw-text` 字符串直用；form-data/x-www-form-urlencoded 序列化为 `k=v&...`；binary 置空）、`timeout`（取 connect/read/write/max_* 最大值；≤120 视为秒×1000，否则视为毫秒；限制 1000–120000ms） | `method` 小写、`url`、`headers` 数组、`body:{type:'json'|'raw-text'|'none', data}`、`timeout:{connect,read}`（毫秒）、`authorization:{type:'no-auth'}` | `ssl_verify`、body 文件字段、form-data 的 multipart 语义、params 独立字段（已并入 URL） |
 | `if-else` | `if-else` | 新格式 `cases[0]`（`logical_operator`+`conditions`）或旧格式 `conditions`+`logical_operator`；运算符双向映射（见下）；出线句柄 `true`/`false` 或 case_id | 单个 case（`case_id:'true'`）+ 映射回 Dify 运算符 | **多 case 有损**：仅第一个 case → `true` 分支，其余 case 出线按 `false`（可能多条 false 出线，运行时报错并 warning）；右值只能是常量（引用按字面文本保留并 warning）；`in`/`not in`/`all of`/`exists` 等运算符不支持（warning 后按 `equals`） |
@@ -46,6 +46,8 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
 > **错误处理（Block C）**：`llm`/`code`/`http-request`/`agent` 的 `retry_config`（`retry_enabled` 或旧 `enabled`、`max_retries`、`retry_interval`、`exponential_backoff`）、`error_strategy`（`default-value`/`fail-branch`）与 `default_value[]` 双向映射；HTTP 默认值键 `body`/`status_code`/`headers` ↔ 插件 `text`/`status`/`headers`，默认值类型保留、运行时按文本处理。`fail-branch` 出线保留；详见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)。
 
 > **模型变量（Block E）**：`workflow.environment_variables` 中 `value_type:'llm'` 的条目与插件 `environmentVariables` 双向映射（`value.name` ↔ 内部 `model`；`completion_params.{temperature,max_tokens,reasoning_effort}` 双向）；LLM 节点的 `model_selector:['env', 名称]` 与 `modelSelector` 双向映射。非 LLM 类型环境变量导入时 warning 跳过；未知 completion 参数 warning 忽略。导出总带 `environment_variables` 列表（可为空）。详见 [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)。
+
+> **Jinja2 提示模板（Block F 部分）**：LLM `prompt_template` 的 `edition_type:'jinja2'`、`jinja2_text` 与插件 `promptMessages[].editionType`/`jinja2Text` 双向映射；`prompt_config.jinja2_variables[]` 的 `{variable,value_selector}` 与插件 `jinja2Variables[]` 的 `{name,value}` 双向映射。导入时非法/重复/缺失 selector 的变量 warning 跳过；导出时非单一引用的映射 warning 忽略。`jinja2_text` 源码原样往返，不做引用转换。详见 [JINJA2.md](./JINJA2.md)。
 
 ## 运算符映射（import / export 双向）
 
@@ -86,16 +88,17 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 ## 已知限制
 
 1. **不是 Dify 的通用 DAG 调度器**：DSH 引擎是确定性路径遍历（唯一 start、至少一个终端 End/Answer、普通节点单出线、if-else 恰好 true/false 各一条）。导入的复杂 Dify 图（多分支合并、迭代、并行）可能结构合法但运行受限。
-2. LLM 的 Dify 模型配置不导入（DSH 用默认路由）；export 的 provider/model 为占位 `dsh-default`。提示消息的角色/顺序与 temperature/max_tokens/reasoning_effort 已双向映射；top_p、frequency penalty、presence penalty、stop 等 DSH 不可用参数导入时 warning 忽略。structured_output_enabled/structured_output.schema 双向映射；导入后在 DSH 侧以提示词回退 + 本地校验执行（DSH 无原生 response_format），AI 生成 Schema 与模型能力标记不迁移。retry_config/error_strategy/default_value 与异常分支出线已双向映射（见上）。
+2. LLM 的 Dify 模型配置不导入（DSH 用默认路由）；export 的 provider/model 为占位 `dsh-default`。提示消息的角色/顺序与 temperature/max_tokens/reasoning_effort 已双向映射；top_p、frequency penalty、presence penalty、stop 等 DSH 不可用参数导入时 warning 忽略。structured_output_enabled/structured_output.schema 双向映射；导入后在 DSH 侧以提示词回退 + 本地校验执行（DSH 无原生 response_format），AI 生成 Schema 与模型能力标记不迁移。retry_config/error_strategy/default_value 与异常分支出线已双向映射（见上）；Jinja2 消息（`edition_type`/`jinja2_text`）与 `prompt_config.jinja2_variables` 已双向映射（见上）。
 3. 多 case 条件分支有损（见支持矩阵）。
 4. Code 节点契约不同：Dify `main()` 接收 `**kwargs` 展开的变量；DSH `main(inputs)` 接收 `{input, vars, nodes}`。导入的代码若按 Dify 签名写，运行时会失败（需在 DSH 中改写）。
 5. HTTP：DSH 不跟随重定向、禁止私网/内网地址（SSRF 边界）；导入/导出均提醒。timeout 秒/毫秒启发式：≤120 视为秒。
-6. 不处理 Dify 的 `features`、conversation variables、environment variables、jinja2 模板、文件类型变量。
+6. 不处理 Dify 的 `features`、conversation variables、文件类型变量；environment variables 仅映射 LLM 类型，Jinja2 仅映射提示消息与 `prompt_config.jinja2_variables`（见上）。
 7. 导入结果不保证可运行（只保证 `normalizeWorkflow` 合法 + start/end 存在）；结构性问题以 warnings 提示。
 8. Answer 节点只映射模板与图结构；Dify Chatflow 的 `variables` 声明、流式回答/人工输入等不迁移；多 Answer、无 End 的工作流在 Dify 侧兼容性未验证。
 9. 知识检索节点仅映射 TopK/阈值与结构：Dify `dataset_ids` 不映射到本地知识库（需在 DSH 重新选择），自定义查询模板导出为 `sys.query` 占位，reranking/weights 丢弃；多知识库/dataset 组合不迁移。
 10. **异常处理差异**：Dify 0.10.0 的 Graphon 仅使用固定间隔重试，不使用 `exponential_backoff`（插件按 DSL/文档实现并执行）；插件不重试取消与 400 配置错误；没有独立「备用模型」字段（可用 fail-branch 接另一 LLM 节点）；`error_type` 为插件错误码；默认值在插件内部以字符串传递，`array[file]` 仅文本保留。
 11. **环境变量仅 LLM 类型**：string/number/secret 环境变量与 `{{#env.NAME#}}` 模板引用未实现，导入时非 LLM 类型 warning 跳过；Dify 的 provider/model 名称按原样保留，DSH 目录不同时需重新选择；节点静态模型在变量模式下仍以 `dsh-default` 占位导出，Dify 以环境变量中的模型为准；Agent 节点不支持 `model_selector`。
+12. **Jinja2 差异**：导入/导出的 Jinja2 源码原样保留，渲染使用 Nunjucks 而非 Python Jinja2，过滤器/测试与错误细节可能不同（见 [JINJA2.md](./JINJA2.md)）；映射支持单引用 selector，Dify 中无法映射或非法/重复变量导入时 warning 跳过；`prompt_config` 中除 `jinja2_variables` 外的字段、文件/视觉和 Context 不迁移。
 
 ## 测试
 
@@ -105,7 +108,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 node tests/dify-dsl-smoke.mjs
 ```
 
-覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径；retry_config/exponential_backoff、error_strategy、default_value、fail-branch 出线、HTTP 默认值键/类型映射（Block C）；环境变量 LLM 类型与 model_selector 往返、非 LLM 类型/未知参数的 warning（Block E）。
+覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径；retry_config/exponential_backoff、error_strategy、default_value、fail-branch 出线、HTTP 默认值键/类型映射（Block C）；环境变量 LLM 类型与 model_selector 往返、非 LLM 类型/未知参数的 warning（Block E）；Jinja2 消息 `edition_type`/`jinja2_text` 与 `prompt_config.jinja2_variables` 往返、缺失 selector 的 warning（Block F 部分）。
 
 ## Host / Client 集成（2026-12-28，lead 接入）
 

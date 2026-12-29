@@ -84,6 +84,16 @@ export const LLM_PROMPT_ROLES: readonly LlmPromptRole[] = ['system', 'user', 'as
 export interface LlmPromptMessage {
   role: LlmPromptRole
   text: string
+  /** Dify `edition_type`; absent/text = normal template, jinja2 = render jinja2Text. */
+  editionType?: 'text' | 'jinja2'
+  /** Dify `jinja2_text`: template source used when editionType is jinja2. */
+  jinja2Text?: string
+}
+
+/** One Dify-style Jinja2 input variable mapping: template name -> Studio template reference. */
+export interface LlmJinja2Variable {
+  name: string
+  value: string
 }
 
 /** Node kinds that expose Dify-style error handling in the editor. */
@@ -178,6 +188,8 @@ export interface StudioNodeData {
   prompt?: string
   /** LLM node: ordered chat messages (system/user/assistant). When present this wins over the legacy systemPrompt/prompt pair. */
   promptMessages?: LlmPromptMessage[]
+  /** LLM node: Dify `prompt_config.jinja2_variables` mappings for Jinja2 prompt messages. */
+  jinja2Variables?: LlmJinja2Variable[]
   /** LLM node: optional explicit route override; otherwise the DSH default model is used. */
   provider?: string
   model?: string
@@ -315,7 +327,12 @@ export function effectiveLlmPromptMessages(
   data: Pick<StudioNodeData, 'promptMessages' | 'systemPrompt' | 'prompt'>,
 ): LlmPromptMessage[] {
   if (Array.isArray(data.promptMessages) && data.promptMessages.length > 0) {
-    return data.promptMessages.map((message) => ({ role: message.role, text: message.text }))
+    return data.promptMessages.map((message) => ({
+      role: message.role,
+      text: message.text,
+      ...(message.editionType ? { editionType: message.editionType } : {}),
+      ...(message.jinja2Text !== undefined ? { jinja2Text: message.jinja2Text } : {}),
+    }))
   }
   const messages: LlmPromptMessage[] = []
   if (typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== '') {
@@ -596,6 +613,24 @@ export function normalizeEnvironmentVariables(raw: unknown): StudioEnvironmentVa
   return out
 }
 
+/** Normalize Dify-style Jinja2 input variable mappings. */
+export function normalizeJinja2Variables(raw: unknown): LlmJinja2Variable[] {
+  if (!Array.isArray(raw)) return []
+  const out: LlmJinja2Variable[] = []
+  const names = new Set<string>()
+  for (const item of raw.slice(0, 32)) {
+    if (!isRecord(item)) continue
+    const name = (boundedString(item.name, 80) ?? '').trim()
+    if (!VARIABLE_NAME.test(name)) {
+      throw new StudioValidationError(`Jinja2 变量名不合法：${name || '（空）'}（需以字母/下划线开头，仅含字母、数字、下划线）`)
+    }
+    if (names.has(name)) throw new StudioValidationError(`Jinja2 变量名重复：${name}`)
+    names.add(name)
+    out.push({ name, value: boundedString(item.value, 4000) ?? '' })
+  }
+  return out
+}
+
 function normalizeConditions(value: unknown): IfElseCondition[] {
   if (!Array.isArray(value)) return []
   const out: IfElseCondition[] = []
@@ -729,10 +764,20 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
               ? rawMessage.role
               : undefined
             if (!role) continue
-            messages.push({ role, text: boundedString(rawMessage.text, 32_000) ?? '' })
+            const editionRaw = rawMessage.editionType ?? rawMessage.edition_type
+            const editionType = editionRaw === 'jinja2' ? 'jinja2' : editionRaw === 'text' ? 'text' : undefined
+            const jinja2Text = boundedString(rawMessage.jinja2Text ?? rawMessage.jinja2_text, 32_000)
+            messages.push({
+              role,
+              text: boundedString(rawMessage.text, 32_000) ?? '',
+              ...(editionType ? { editionType } : {}),
+              ...(jinja2Text !== undefined ? { jinja2Text } : {}),
+            })
           }
           if (messages.length > 0) nodeData.promptMessages = messages
         }
+        const jinja2Variables = normalizeJinja2Variables(data.jinja2Variables)
+        if (jinja2Variables.length > 0) nodeData.jinja2Variables = jinja2Variables
         const temperature = finiteNumber(data.temperature)
         if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
         const maxTokens = finiteNumber(data.maxTokens)

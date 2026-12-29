@@ -329,6 +329,12 @@ const llmExtra = importDifyDsl({
               { role: 'user', edition_type: 'jinja2', jinja2_text: '{% for x in y %}{{ x }}{% endfor %}' },
               { role: 'tool', text: 'ignored' },
             ],
+            prompt_config: {
+              jinja2_variables: [
+                { variable: 'y', value_selector: ['sys', 'query'] },
+                { variable: 'missing', value_selector: [] },
+              ],
+            },
             model: {
               provider: 'openai',
               name: 'gpt-4o',
@@ -370,7 +376,9 @@ assert.deepEqual(extra.promptMessages, [
   { role: 'user', text: 'hi' },
   { role: 'assistant', text: 'hello' },
   { role: 'user', text: '{{input}}' },
+  { role: 'user', text: '', editionType: 'jinja2', jinja2Text: '{% for x in y %}{{ x }}{% endfor %}' },
 ])
+assert.deepEqual(extra.jinja2Variables, [{ name: 'y', value: '{{input}}' }])
 assert.equal(extra.temperature, 0.7)
 assert.equal(extra.maxTokens, 256)
 assert.equal(extra.reasoningEffort, 'high')
@@ -382,7 +390,7 @@ assert.deepEqual(JSON.parse(extra.structuredOutputSchema), {
   required: ['answer'],
   additionalProperties: false,
 })
-assert.ok(warningIncluded(llmExtra.warnings, /Jinja2/))
+assert.ok(warningIncluded(llmExtra.warnings, /Jinja2 输入变量「missing」缺少 value_selector/))
 assert.ok(warningIncluded(llmExtra.warnings, /role="tool"/))
 assert.ok(warningIncluded(llmExtra.warnings, /top_p/))
 assert.ok(warningIncluded(llmExtra.warnings, /stop/))
@@ -392,7 +400,16 @@ assert.ok(warningIncluded(llmExtra.warnings, /模型配置/))
 
 const llmExtraExport = exportDifyDsl(llmExtra.workflow)
 const llmExtraNode = llmExtraExport.dsl.workflow.graph.nodes.find((n) => n.id === 'l')
-assert.deepEqual(llmExtraNode.data.prompt_template.map((m) => m.role), ['system', 'user', 'assistant', 'user'])
+assert.deepEqual(llmExtraNode.data.prompt_template.map((m) => m.role), ['system', 'user', 'assistant', 'user', 'user'])
+assert.deepEqual(llmExtraNode.data.prompt_template[4], {
+  role: 'user',
+  text: '',
+  edition_type: 'jinja2',
+  jinja2_text: '{% for x in y %}{{ x }}{% endfor %}',
+})
+assert.deepEqual(llmExtraNode.data.prompt_config, {
+  jinja2_variables: [{ variable: 'y', value_selector: ['sys', 'query'] }],
+})
 assert.equal(llmExtraNode.data.model.completion_params.max_tokens, 256)
 assert.equal(llmExtraNode.data.model.completion_params.reasoning_effort, 'high')
 assert.equal(llmExtraNode.data.model.completion_params.stop, undefined)

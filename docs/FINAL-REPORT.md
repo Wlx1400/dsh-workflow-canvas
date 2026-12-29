@@ -1,6 +1,6 @@
 # DSH Workflow Canvas — 阶段交付报告
 
-> 日期：2026-12-29 · 环境：DSH Desktop `0.4.0-rc.1`（Windows）· 仓库：`F:\分区2\dsh-plugins\dsh-workflow-canvas`
+> 日期：2026-12-30 · 环境：DSH Desktop `0.4.0-rc.1`（Windows）· 仓库：`F:\分区2\dsh-plugins\dsh-workflow-canvas`
 > 约束：从零新建独立插件；**不依赖 Docker / 外部数据库 / 额外 Python 服务**；与 `dsh-visual-workflow` 零代码/零数据/零运行态共享（旧插件与 `~/.dsh/visual-workflow` 全程未修改）。
 
 ## 1. 交付结论
@@ -8,7 +8,7 @@
 - 已作为独立插件安装为 `workflow-canvas`（DSH 侧栏 **DSH Workflow Canvas**，主面板工作台），使用 DSH 模型服务与官方 Agent 运行时，数据仅写入 `~/.dsh/workflow-canvas/`。
 - 完成 P0 技术验证（React Flow 画布、Start→LLM→End、保存/加载/运行、持久化，以及 Dify 画布复用性评估）与 P1 核心阶段（11 类节点、图引擎、分支/变量、DSL 子集、调试/流式/取消/历史等）。
 - 启动并交付 P2 首批能力：运行监控、本地知识库与知识检索节点、工作流复制、**发布为 DSH 工具 `workflow_canvas_run`**。
-- 最终测试（含 2026-12-29 LLM Block A/B/C、AI 生成与 Block E 新增套件）：18 个 Host/端到端 smoke 套件 + Client bundle smoke + `tsc --noEmit` + esbuild 构建**全部通过**（0 失败）。
+- 最终测试（含 2026-12-29/30 LLM Block A/B/C、AI 生成、Block E 与 Jinja2 新增套件）：19 个 Host/端到端 smoke 套件 + Client bundle smoke + `tsc --noEmit` + esbuild 构建**全部通过**（0 失败）。
 - 旧插件 `dsh-Visual-Workflow` 最近 24 小时 0 个文件改动；数据目录恢复为 `exports/ + workflows/default.json + index.json + 旧 workflow.json`。
 
 ## 2. 架构
@@ -132,14 +132,14 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - **迁移与验证**：移除旧插件 bundle（数据未动）→ 原数据目录整体迁移到 `~/.dsh/workflow-canvas`（保留 default 工作流、1 条运行历史、导出文件；default SHA-256 `ECBC91B0…` 一致）→ 目录更名为 `dsh-workflow-canvas` → 重建 pnpm `node_modules`（目录移动后 junction 仍指向旧路径，导致 `yaml` 无法解析）→ 安装并启用 `dsh-workflow-canvas`、清除 profile 中残留的旧 junction。
   - 真实 GUI：侧栏仅有「DSH Workflow Canvas」；打开后加载用户已保存工作流（`已保存 08:43:41`、历史 (1)、LLM `qwen-token-plan-cn / deepseek-v4.1-flash`），模型下拉列出「DSH 默认模型」+ 22 个模型；新接口探测返回 401（路由已注册），旧接口 405（已移除）。
   - 工具：`cordis_inspect` 确认 `workflow_canvas_run` 已注册（旧工具未再出现）。
-  - `tsc`、构建、18 个 smoke 套件、client smoke 在更名后的新目录全部通过。
+  - `tsc`、构建、19 个 smoke 套件、client smoke 在更名后的新目录全部通过。
 - **Git**：`Wlx1400/dsh-workflow-canvas`（先以私有仓库上传，随后设为公开）；更名前版本已先推送（当时远端 HEAD `b0d0ccf`），更名作为后续提交推送。历史截图保留为更名前验证记录；`docs/screenshot-workflow-canvas.jpg` 为当前界面。
 
 ## 12. 许可证与公开仓库（2026-12-29）
 
 - **本项目许可**：原创代码与文档采用 **Apache License 2.0**（根目录 `LICENSE`，Copyright 2026 Wlx1400；`package.json` `license: Apache-2.0`）；`NOTICE` 提供版权与来源声明；`third_party/Dify-LICENSE.txt` 为 Dify 许可证参考副本，`third_party/README.md` 记录获取来源与用途。
 - **来源核查**：本插件为独立实现，未包含 Dify 源码、前端组件、LOGO 或其他 Dify 素材；与 Dify 工作流前端代码的行级比对仅匹配通用样板与 DSL 字段（11 行），无代码段复用。Dify 名称仅用于说明 DSL 兼容性，README 与 NOTICE 均含商标/非关联声明。
-- **公开与下载**：仓库已设为公开，可通过 `git clone`、GitHub **Code → Download ZIP** 或 [Releases v0.6.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.6.0)（含 LLM Block A/B/C、AI 生成 Schema 与模型变量）随时下载；README 新增「获取与安装（公开仓库）」。GitHub 许可证识别为 Apache-2.0，匿名 API 确认 `private: false`。
+- **公开与下载**：仓库已设为公开，可通过 `git clone`、GitHub **Code → Download ZIP** 或 [Releases v0.7.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.7.0)（含 LLM Block A/B/C、AI 生成 Schema、模型变量与 Jinja2）随时下载；README 新增「获取与安装（公开仓库）」。GitHub 许可证识别为 Apache-2.0，匿名 API 确认 `private: false`。
 - **Dify 许可证要点**：Dify 采用修改版 Apache 2.0（多租户商业授权、前端 LOGO/版权保留、外观专利提示等附加条款）；本项目不使用 Dify 源码/前端，故附参考副本与声明而不将其作为本项目许可证。该说明为工程层面记录，不构成法律意见；商业发行前建议专业审查。
 - **界面品牌**：清理界面头部残留的旧字母标识（`D` → `W`），更新当前界面截图；历史验证截图保留为更名前记录。
 
@@ -186,3 +186,13 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - **DSL**：`workflow.environment_variables`（仅 LLM 类型）与 LLM `model_selector` 双向映射；非 LLM 类型和未知 completion_params warning 跳过；导出始终包含 `environment_variables` 列表。
 - **验证**：新增 `tests/environment-variables-smoke.mjs`；`dify-dsl-smoke` 增加环境变量与 model_selector 往返；共 18 个 smoke + client smoke + tsc + 构建全部通过。真实 DSH 0.4.0-rc.1 默认工作流创建 `SHARED_MODEL`（qwen-token-plan-cn/deepseek-v4.1-flash），LLM 绑定变量模式并运行成功 904 ms，usage 28 in / 28 out / 56 total；界面验证变量面板、改名、绑定与生效模型；未保存重载恢复默认（default SHA-256 `ECBC91B0…` 一致、runs=1）。截图 [screenshot-model-variables.jpg](./screenshot-model-variables.jpg)、[screenshot-model-variable-run.jpg](./screenshot-model-variable-run.jpg)。
 - **限制**：仅 LLM 类型环境变量；string/number/secret、`{{#env.NAME#}}` 模板引用与 Agent 变量模式未实现；completion 仅支持 temperature/maxTokens/reasoningEffort；Dify provider/model 名称与 DSH 目录不一致时需重选；变量面板/绑定已真实验证，参数覆盖与缺失变量为自动化覆盖。
+
+## 18. LLM Jinja2 提示模板 Block F 部分（2026-12-30）
+
+- **数据**：`LlmPromptMessage` 新增 `editionType:'text'|'jinja2'` 与 `jinja2Text`；LLM 节点新增 `jinja2Variables:[{name,value}]`。消息上限/长度沿用 LLM 限制；映射最多 32 条，名称合法且唯一，值 ≤4000 字符；保存归一化拒绝非法/重复名称（400 `INVALID_WORKFLOW`）。
+- **界面**：每条消息可切换 Jinja2，Jinja2 文本单独编辑并保留 `text` 回退；存在 Jinja2 消息时显示输入变量映射区，可添加（默认 `var={{input}}`）、改名（同步替换 Jinja 标签内同名标识符）、删除；画布副标题显示 `Jinja2 · 模板`；映射编辑参与 undo/redo 与保存。模板只看到映射变量，不隐式提供 `input`/`nodes`/`vars`。
+- **运行**：`src/host/jinja2.ts` 使用 Nunjucks（autoescape=false、throwOnUndefined=true）；映射值经现有模板解析，JSON 数组/对象自动解析，其它保持字符串；可用循环、条件、Nunjucks 自带过滤器与自定义 `tojson`/`fromjson`/`items`；渲染/语法/未定义错误返回 400 `LLM_JINJA2_RENDER_ERROR`，不调用模型；普通与 Jinja2 消息可混用；仍只通过 `ctx.llm.stream()`。
+- **Dify DSL**：`prompt_template` 的 `edition_type`/`jinja2_text` 与 `prompt_config.jinja2_variables` 双向映射；导入时非法/重复/缺失 selector 映射 warning 跳过；导出时非单引用映射 warning 忽略；模板源码不做引用转换。
+- **验证**：新增 `tests/jinja2-smoke.mjs`（循环/条件/过滤器、JSON 数组/对象、普通/Jinja2 混用、严格错误、保存/加载、非法变量名）；`dify-dsl-smoke` 增加 Jinja2 往返；19 个 smoke + client smoke + tsc + 构建全部通过。真实 DSH 默认工作流 user 消息切换 Jinja2，映射 `q={{input}}`，模板包含 `{% if q %}` 与 `{{ q }}`；界面确认变量重命名同步；运行成功 803 ms，输出以 `JINJA2-OK` 开头。未保存重载恢复默认（default SHA-256 `ECBC91B0…` 一致、`runs=1`）。截图 [screenshot-jinja2.jpg](./screenshot-jinja2.jpg)、[screenshot-jinja2-run.jpg](./screenshot-jinja2-run.jpg)。
+- **依赖/许可**：Nunjucks 3.2.5 为运行时依赖，构建保持 external（与 yaml 相同）；补充 BSD-2-Clause 许可副本与 NOTICE/third_party 说明。
+- **限制**：Nunjucks 非 Python Jinja2，过滤器/测试/扩展不保证一致，`include`/`extends` 需要 loader 不可用；布尔/数字标量映射仍为字符串；仅单个模板引用映射；文件/视觉、Context/记忆未实现；重命名范围仅限 Jinja 标签但比 Dify 更宽。

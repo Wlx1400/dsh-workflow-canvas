@@ -385,3 +385,13 @@
 - 测试：新增 `tests/environment-variables-smoke.mjs`（共享 provider/model、变量参数覆盖节点参数、无参数时节点参数回退、缺失变量 400 不调用模型、未知参数忽略、保存/加载）；`package.json` check 增至 18 个 smoke；全量 18 smoke + client smoke + tsc + 构建通过。
 - 真实 DSH：默认工作流临时创建 `SHARED_MODEL`（qwen-token-plan-cn/deepseek-v4.1-flash），LLM 勾选变量模式并绑定；真实运行成功 904ms，步骤显示 `qwen-token-plan-cn/deepseek-v4.1-flash`，输出「Dify 与 DSH 之间不存在公开确认的直接技术或产品关系，二者通常只是名称缩写相近，容易混淆。」，usage 28 in / 28 out / 56 total；界面验证变量面板、改名、绑定、生效模型与运行结果。未保存，重新加载丢弃改动并恢复默认；default SHA-256 `ECBC91B0…` 一致、runs=1。截图 `docs/screenshot-model-variables.jpg`、`docs/screenshot-model-variable-run.jpg`。
 - 限制：仅 LLM 类型环境变量；string/number/secret、`{{#env.NAME#}}` 引用、Agent 变量模式未实现；completion 仅支持 temperature/maxTokens/reasoningEffort；Dify provider/model 名称与 DSH 目录不一致时需重选；变量面板与节点绑定已真实验证，参数覆盖与缺失变量由自动化测试覆盖。
+
+## 11. LLM Jinja2 提示模板（Block F 部分，2026-12-30）
+
+- 数据/校验：`LlmPromptMessage` 新增 `editionType:'text'|'jinja2'`、`jinja2Text`；LLM 节点新增 `jinja2Variables:[{name,value}]`。`normalizeWorkflow` 保留消息 Jinja2 字段；映射最多 32 条、名称合法且唯一、值 ≤4000 字符；非法/重复名称保存返回 400 `INVALID_WORKFLOW`。`effectiveLlmPromptMessages` 保留 Jinja2 字段。
+- Host：新增 `src/host/jinja2.ts`，用 Nunjucks（autoescape=false、throwOnUndefined=true）渲染；`buildJinja2Values` 用现有模板解析映射值，JSON 数组/对象自动解析，其它保持字符串；仅映射变量可见；自定义 `tojson`/`fromjson`/`items`；语法/未定义错误 `LLM_JINJA2_RENDER_ERROR`(400)，不调用模型。LLM 执行时普通消息与 Jinja2 消息按顺序混用，仍只走 `ctx.llm.stream()`。
+- Client：LLM Inspector 每条消息新增 Jinja2 切换；Jinja2 文本单独编辑并保留 `text` 回退；存在 Jinja2 消息时显示「Jinja2 输入变量」区，可添加（默认 `var={{input}}`）、改名、删除；变量名自动规范化且唯一，改名同步替换 Jinja 标签中的同名标识符；节点副标题显示 `Jinja2 · 模板`；提示明确仅映射变量可见；编辑参与 undo/redo 与保存。
+- Dify DSL：`prompt_template` 的 `edition_type`/`jinja2_text` 与 `promptConfig.jinja2_variables` 双向映射；导入时非法/重复/缺失 selector 映射 warning 跳过；导出时非单引用映射 warning 忽略；源码不做引用转换；`dify-dsl-smoke` 增加往返断言。
+- 测试：新增 `tests/jinja2-smoke.mjs`（循环/条件/过滤器、JSON 数组与对象、普通/Jinja2 混用、严格未定义/隐式 input/语法错误、保存/加载、非法变量名不覆盖已保存内容）；`package.json` check 增至 19 个 smoke；全量 19 smoke + client smoke + tsc + 构建通过。构建时 `nunjucks` 与 `yaml` 一起保持 external；补充 `NOTICE`、`third_party/Nunjucks-LICENSE.txt`、`third_party/README.md`（BSD-2-Clause）。
+- 真实 DSH：默认工作流 user 消息切到 Jinja2，映射 `q={{input}}`（由默认 `var` 重命名，界面确认模板同步），模板使用 `{% if q %}` 与 `{{ q }}`；真实运行成功 803 ms，输出以 `JINJA2-OK` 开头并回答关系问题；未保存重载恢复默认（default SHA-256 `ECBC91B0…` 一致、`runs=1`）。截图 `docs/screenshot-jinja2.jpg`、`docs/screenshot-jinja2-run.jpg`。
+- 限制：Nunjucks 非 Python Jinja2，过滤器/测试/扩展不保证完全一致，`include`/`extends` 不可用；布尔/数字标量映射仍为字符串，仅 JSON 容器自动解析；仅支持单个模板引用；文件/视觉、Context/记忆未实现；重命名范围比 Dify 更宽但仅限 Jinja 标签内。

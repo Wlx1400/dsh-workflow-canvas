@@ -8,7 +8,7 @@
 
 > 历史截图说明：下文部分验证截图产生于更名之前，保留当时的界面标题作为历史记录；当前界面以本图为准。
 
-> 当前状态（2026-12-29 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。18 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A/B/C、AI 生成 Schema 与模型变量（Block E）（见 [LLM 节点](docs/LLM-NODE.md)）。
+> 当前状态（2026-12-30 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。19 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A/B/C、AI 生成 Schema 与模型变量（Block E），2026-12-30 完成 Jinja2 提示模板（Block F 部分）（见 [LLM 节点](docs/LLM-NODE.md)）。
 
 ## P1 首批进展（2026-12-28）
 
@@ -107,7 +107,7 @@
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 
-## LLM 节点增强（Dify 对齐 Block A/B/C、AI 生成与模型变量，2026-12-29）
+## LLM 节点增强（Dify 对齐 Block A/B/C、AI 生成、模型变量与 Jinja2，2026-12-29/30）
 
 - **多角色提示消息**：LLM Inspector 改为可排序的消息列表（system/user/assistant，可多条），每条消息支持变量；旧 `systemPrompt` + `prompt` 工作流自动折叠为消息并可继续运行；Dify DSL 导入/导出保留角色与顺序。
 - **模型参数**：temperature、max_tokens（`maxTokens`）、reasoning_effort（沿用节点级模型覆盖）。DSH 当前未暴露 top_p/频率惩罚/存在惩罚，默认 pi-ai 适配器拒绝 stop，因此这些控件暂不提供并在 Dify DSL 导入时给出 warning。
@@ -116,7 +116,8 @@
 - **AI 生成 Schema（Block B 补充）**：结构化输出新增「AI 生成」页签——用自然语言描述字段/类型/必填项，Host 通过 DSH LLM 生成并校验 JSON Schema，自动切到 JSON Schema 页并可继续在字段页编辑。生成的 Schema 会强制为闭合根 object、规范化 `required`、拒绝 `$ref`；端点 `POST /workflow-canvas/generate-schema`。真实 DSH 已验证（默认 LLM 生成 sentiment/confidence/summary 的完整 Schema），未保存并恢复默认数据。
 - **错误处理（Block C）**：LLM / HTTP / Code / Agent Inspector 新增「异常处理」——失败时重试（最大 1–10 次、间隔 100–5000ms，可选指数退避）、策略「使用默认值继续」或「走异常分支」。默认值编辑器按节点输出字段配置（LLM/Agent `text`，HTTP `text`/`status`/`headers`，Code 可添加字段）；失败时自动输出 `error_message` 与 `error_type`。异常分支节点底部有橙色 `error` 出口，需连接到处理节点；成功时仍走正常出口。流式运行新增 `node-retry` 事件并在客户端丢弃失败尝试的部分输出；步骤显示重试次数与回退标记。Dify DSL 双向映射 `retry_config`（含 `exponential_backoff`）、`error_strategy`、`default_value` 与异常分支出线。Dify 0.10.0 没有独立备用模型字段，可用异常分支连接第二个 LLM 节点实现。
 - **模型变量（Block E）**：工具栏「模型变量」面板管理环境变量 LLM 类型（变量名、provider/model、温度、最大 Token、推理强度、说明）；LLM Inspector 新增「使用工作流环境变量模型（共享）」，多个 LLM 节点按名称引用同一模型配置。变量带 completion 参数时覆盖节点参数，否则节点参数回退；缺失变量报 `LLM_ENV_MODEL_NOT_FOUND`（不调用模型）。Dify DSL 双向映射 `environment_variables` 与 `model_selector`；当前仅支持 LLM 类型。真实 DSH 已验证创建 `SHARED_MODEL`、绑定 LLM 并成功运行（904 ms），测试后恢复默认数据。
-- 详见 [docs/LLM-NODE.md](docs/LLM-NODE.md)（含 Dify 文档逐项覆盖矩阵与下一块计划）、[docs/ERROR-HANDLING.md](docs/ERROR-HANDLING.md) 与 [docs/MODEL-VARIABLES.md](docs/MODEL-VARIABLES.md)；新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs`、`tests/error-handling-smoke.mjs`、`tests/environment-variables-smoke.mjs`。
+- **Jinja2 模板（Block F 部分）**：每条提示消息可切换 Jinja2，模板使用映射的输入变量（如 `q = {{input}}`）；支持 `{% for %}`、`{% if %}`、常用过滤器，JSON 数组/对象自动解析为可遍历值，未定义变量严格报错；变量重命名同步替换模板标签中的名称。渲染失败返回 `LLM_JINJA2_RENDER_ERROR`（不调用模型）。Dify DSL 双向映射 `edition_type`/`jinja2_text` 与 `prompt_config.jinja2_variables`。真实 DSH 已验证条件与映射渲染，运行成功 803 ms，输出以 `JINJA2-OK` 开头。
+- 详见 [docs/LLM-NODE.md](docs/LLM-NODE.md)（含 Dify 文档逐项覆盖矩阵与下一块计划）、[docs/ERROR-HANDLING.md](docs/ERROR-HANDLING.md)、[docs/MODEL-VARIABLES.md](docs/MODEL-VARIABLES.md) 与 [docs/JINJA2.md](docs/JINJA2.md)；新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs`、`tests/error-handling-smoke.mjs`、`tests/environment-variables-smoke.mjs`、`tests/jinja2-smoke.mjs`。
 
 ![DSH Workflow Canvas LLM 节点多角色消息与推理内容](docs/screenshot-llm-node.jpg)
 
@@ -131,6 +132,10 @@
 ![DSH Workflow Canvas 模型变量面板](docs/screenshot-model-variables.jpg)
 
 ![DSH Workflow Canvas LLM 使用共享模型变量运行](docs/screenshot-model-variable-run.jpg)
+
+![DSH Workflow Canvas Jinja2 模板与输入变量映射](docs/screenshot-jinja2.jpg)
+
+![DSH Workflow Canvas Jinja2 条件与映射的真实运行结果](docs/screenshot-jinja2-run.jpg)
 
 ## P0 验证状态（2026-12-28）
 
@@ -149,7 +154,7 @@
 
 - `git clone https://github.com/Wlx1400/dsh-workflow-canvas.git`
 - 或在 GitHub 页面点击 **Code → Download ZIP**。
-- 或从 [Releases v0.6.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.6.0) 下载 **Source code (zip)**（含 LLM 节点 Block A/B/C、AI 生成 Schema、模型变量与 [LLM-NODE.md](docs/LLM-NODE.md)、[ERROR-HANDLING.md](docs/ERROR-HANDLING.md)、[MODEL-VARIABLES.md](docs/MODEL-VARIABLES.md)）。
+- 或从 [Releases v0.7.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.7.0) 下载 **Source code (zip)**（含 LLM 节点 Block A/B/C、AI 生成 Schema、模型变量、Jinja2 与 [LLM-NODE.md](docs/LLM-NODE.md)、[ERROR-HANDLING.md](docs/ERROR-HANDLING.md)、[MODEL-VARIABLES.md](docs/MODEL-VARIABLES.md)、[JINJA2.md](docs/JINJA2.md)）。
 - 在 DSH 的「插件」页添加本地目录，或在 Agent 中用 `plugin_manager install_bundle` 指向克隆/解压后的目录。
 - 安装后插件行为 `workflow-canvas`，侧栏入口显示 **DSH Workflow Canvas**；数据默认保存在 `~/.dsh/workflow-canvas/`。
 

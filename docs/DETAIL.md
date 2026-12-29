@@ -9,7 +9,7 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
 - **画布**：拖拽添加节点、连线；节点属性面板；保存/加载；运行并查看输出、步骤与变量；**撤销/重做**（工具栏 ↶/↷ 与快捷键）；运行态节点标记（执行中蓝色 / 完成绿色 ✓ / 失败红色 `!`）。
 - **节点**：
   - `开始`：用户输入；
-  - `LLM`：有序多角色提示消息（system/user/assistant，可增删/排序，每条支持变量，兼容旧的 System Prompt + Prompt 字段）；模型覆盖（留空跟随 DSH 默认模型）、温度、最大输出 Token、推理强度；推理标签分离开关；**结构化输出**（启用开关 + 字段可视化编辑 / JSON Schema 文本 + AI 生成 Schema + 提示词回退与校验，输出 `structured_output` 和 `structured_output.<key>`）；显示生效模型。DSH 原生 reasoning 始终单独记录，开启分离后 `<think>` 标签内容从 text 移入 `reasoning_content` 并支持流式 `node-reasoning`；错误处理见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)；其余 LLM 能力详见 [LLM-NODE.md](./LLM-NODE.md)；
+  - `LLM`：有序多角色提示消息（system/user/assistant，可增删/排序，每条支持变量，兼容旧的 System Prompt + Prompt 字段；每条可切换 Jinja2 并配置输入变量映射）；模型覆盖（留空跟随 DSH 默认模型）、温度、最大输出 Token、推理强度；推理标签分离开关；**结构化输出**（启用开关 + 字段可视化编辑 / JSON Schema 文本 + AI 生成 Schema + 提示词回退与校验，输出 `structured_output` 和 `structured_output.<key>`）；显示生效模型。DSH 原生 reasoning 始终单独记录，开启分离后 `<think>` 标签内容从 text 移入 `reasoning_content` 并支持流式 `node-reasoning`；错误处理见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)；Jinja2 见 [JINJA2.md](./JINJA2.md)；其余 LLM 能力详见 [LLM-NODE.md](./LLM-NODE.md)；
   - `模板`（template-transform）：用模板拼装文本与变量；
   - `条件分支`（if-else）：AND/OR 条件（12 种比较运算符），true / false 两个出口；
   - `变量赋值`（variable-assigner）：写入工作流变量，供下游引用；
@@ -21,6 +21,7 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
   - `知识检索`（knowledge-retrieval）：对本地知识库执行 BM25 检索；选择知识库、查询模板（默认 `{{input}}`）、Top K（1–10）、得分阈值；输出格式化的命中块文本（`[n] 标题 (chunk, score)` + 正文），fields 含 kbId/kbName/count/totalChunks/topK/tookMs/sources；可接 LLM/Answer 下游；详见 [KNOWLEDGE-NODE.md](./KNOWLEDGE-NODE.md)。
 - **错误处理（Block C）**：LLM / HTTP / Code / Agent 支持失败时重试（最大次数、间隔、可选指数退避）、默认值回退与异常分支；异常分支节点底部提供橙色 `error` 出口，失败时输出 `error_message`/`error_type` 并沿该出口继续；详见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)。
 - **模型变量（Block E）**：工具栏「模型变量」管理环境变量 LLM 类型；LLM Inspector 新增「使用工作流环境变量模型（共享）」，多个 LLM 节点可引用同一个变量，修改变量后共享新 provider/model 与 completion 参数；详见 [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)。
+- **Jinja2 提示模板（Block F 部分）**：每条消息可切换 Jinja2；存在 Jinja2 消息时显示输入变量映射（默认 `var = {{input}}`，改名会同步模板标签中的变量名）；模板可使用循环、条件与常用过滤器，JSON 数组/对象自动解析；未定义变量严格报错并返回 `LLM_JINJA2_RENDER_ERROR`；Dify DSL 双向映射 `edition_type`/`jinja2_text`/`prompt_config.jinja2_variables`；详见 [JINJA2.md](./JINJA2.md)。
 - **变量写法**（LLM 提示消息、模板、条件左右值、变量赋值值）：
   - `{{input}}`：上游输出文本；
   - `{{#nodes.<节点ID>.text#}}`：引用某节点输出（`{{#<节点ID>.text#}}` 为简写）；
@@ -55,7 +56,7 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
 1. 从左侧面板**点击或拖拽**节点到画布（基础：开始/结束/回答；模型：LLM/Agent；逻辑与数据：模板/条件分支/变量赋值；知识库：知识检索；代码与网络：代码/HTTP）；点击会把节点添加到画布中心附近并选中；
 2. 普通节点从其右侧圆点拖到下一个节点左侧圆点；条件分支从 `true` / `false` 出口分别连线；启用「走异常分支」的节点底部有橙色 `error` 出口，需连接到处理节点；
 3. 选中节点，在右侧编辑：
-   - LLM：提示消息列表（角色、内容、增删/排序）、模型来源（节点模型或共享模型变量）、模型参数（温度、最大输出 Token、推理强度、推理标签分离）、结构化输出（开关、字段/JSON Schema 编辑器、AI 生成）、异常处理（重试/退避、默认值、异常分支）；
+- LLM：提示消息列表（角色、内容、增删/排序、Jinja2 切换与输入变量映射）、模型来源（节点模型或共享模型变量）、模型参数（温度、最大输出 Token、推理强度、推理标签分离）、结构化输出（开关、字段/JSON Schema 编辑器、AI 生成）、异常处理（重试/退避、默认值、异常分支）；
    - 模板：模板内容；
    - 条件分支：AND/OR、条件列表（左值、运算符、右值）；
    - 变量赋值：变量名与值。
@@ -71,6 +72,7 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
 13. 无需界面开关：插件启用后自动注册 DSH 工具 `workflow_canvas_run`，Agent 可直接调用（如「用 workflow_canvas_run 运行工作流 X，输入 …」）；在 DSH 工具列表中确认可见即可。
 14. 选中节点后可用 **▶ 仅运行节点** 只跑该节点（输入弹窗可改写，不跑上下游、不写历史）；用 **▶ 运行到此节点** 则按真实上游上下文执行到该节点。
 15. 点击工具栏 **模型变量** 管理环境变量 LLM 类型（名称、provider/model、温度、最大 Token、推理强度、说明）；在 LLM Inspector 勾选「使用工作流环境变量模型（共享）」后选择变量即可跨节点共享模型配置。
+16. 在 LLM Inspector 把某条消息切换到 **Jinja2**，在「Jinja2 输入变量」中配置变量名与单个引用（如 `items = {{input}}`），模板即可用 `{{ items }}`、`{% for %}` 等；重命名变量会同步替换模板标签中的名称。变量重命名同步与真实运行已在 DSH 验证，循环/过滤器和错误路径见自动化测试。
 
 ## 当前限制（后续阶段补充）
 
@@ -81,7 +83,7 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
 - 知识库 v1：支持粘贴/API 传 text 与客户端读取纯文本文件（txt/md/json/csv/log，≤300k 字符），无 PDF/DOCX/二进制解析；BM25 词法检索（无 embedding/向量、无 rerank、无增量索引）；中文以 bigram 为主、单字 CJK 查询 BM25 零命中时回退字符级匹配（多字查询保持纯 BM25；无分词/语义）；每次查询读盘建索引，适合小规模（每库几篇文档/几百块）；无权限隔离；Dify DSL 的知识检索映射为占位（dataset_ids 需重绑、自定义查询模板不保留）；
 - 发布为 DSH 工具：单工具覆盖所有已保存应用，无按应用单独启停/鉴权；工具结果不含完整步骤明细、不支持 preview/stopAt；工具调用在历史/监控中记为 `source:'run'`，无法与本地 `/run` 区分；Agent 的工具根/preset 需可见该工具；未提供外部 Web/API 发布（受 DSH Web 外层鉴权边界约束）；
 - 流式输出仅 LLM 节点逐 token；Agent/HTTP/Code 等节点只显示节点开始/结束进度；取消仅对 `/run-stream` 生效，`/run` 不可取消；同步节点（模板/条件/变量赋值）只在节点边界响应取消；Agent 取消走官方 cancel 语义；
-- LLM 节点当前支持 temperature、maxTokens（max_tokens）、reasoningEffort；DSH 未暴露 top_p / frequency_penalty / presence_penalty，且默认 pi-ai 适配器拒绝 stop，因此这些参数暂不提供（Dify DSL 导入会 warning 忽略）。结构化输出（Block B）采用提示词回退 + 本地 Schema 校验（DSH 无原生 response_format）；字段页仅编辑根 object 的顶层字段，嵌套结构用 JSON Schema 编辑；AI 生成 Schema 已实现（见 LLM-NODE.md §8），但生成的 Schema 同样受此子集/可视化限制；校验失败可按节点重试配置自动重试；支持常见 JSON Schema 关键字子集（详见 LLM-NODE.md §6）。错误处理（Block C）已实现重试/退避/默认值/异常分支，但独立「备用模型」字段未做（可用异常分支接第二个 LLM 节点），且只重试瞬时失败，详见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)；模型变量（Block E）仅支持环境变量 LLM 类型，string/number/secret 类型、模板引用与 Agent 变量模式未实现；上下文引用、Jinja2、文件/视觉、记忆等仍待后续分块实现；
+- LLM 节点当前支持 temperature、maxTokens（max_tokens）、reasoningEffort；DSH 未暴露 top_p / frequency_penalty / presence_penalty，且默认 pi-ai 适配器拒绝 stop，因此这些参数暂不提供（Dify DSL 导入会 warning 忽略）。结构化输出（Block B）采用提示词回退 + 本地 Schema 校验（DSH 无原生 response_format）；字段页仅编辑根 object 的顶层字段，嵌套结构用 JSON Schema 编辑；AI 生成 Schema 已实现（见 LLM-NODE.md §8），但生成的 Schema 同样受此子集/可视化限制；校验失败可按节点重试配置自动重试；支持常见 JSON Schema 关键字子集（详见 LLM-NODE.md §6）。错误处理（Block C）已实现重试/退避/默认值/异常分支，但独立「备用模型」字段未做（可用异常分支接第二个 LLM 节点），且只重试瞬时失败，详见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)；模型变量（Block E）仅支持环境变量 LLM 类型，string/number/secret 类型、模板引用与 Agent 变量模式未实现；Jinja2（Block F 部分）已实现按消息模板、映射与 Nunjucks 渲染（见 [JINJA2.md](./JINJA2.md)），但为 Nunjucks 方言，过滤器/测试不保证与 Python Jinja2 完全一致，且仅映射变量可见、仅 JSON 容器自动解析；上下文引用、文件/视觉、记忆等仍待后续分块实现；
 - 模型下拉选项来自 DSH 当前模型目录；推理强度为自由文本（off/low/high/max 以实际适配器为准）；节点级覆盖不校验目录成员资格；
 - Code 节点运行在 DSH 只读文件沙箱中（不能写文件；不阻断网络）；HTTP 节点不跟随重定向；SSRF 仍存在 DNS rebinding 残余风险；
 - Agent 节点是单轮任务；需要审批的工具调用会挂起等待，须在超时前到对应会话批准；取消与 `timeoutMs` 超时真实路径均已验证（停止/超时会中止 Agent 工具循环并 kill 正在运行的子进程，会话以 aborted(hook) 收敛，见 AGENT-NODE §11/§12）；审批挂起/批准与 preset 错误仍未真实验证；未指定 cwd 时工具运行在 DSH 默认目录（编程任务请填目标仓库）；模型覆盖为自由选择目录中的 provider/model，不校验组合可用性，实际路由错误由运行时报出；

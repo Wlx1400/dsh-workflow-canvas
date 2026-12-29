@@ -38,6 +38,7 @@ import type {
   ComparisonOperator,
   HttpMethod,
   IfElseCondition,
+  LlmJinja2Variable,
   LlmPromptMessage,
   LlmPromptRole,
   StudioDefaultValue,
@@ -709,13 +710,57 @@ function convertDifyPromptMessages(value: unknown, warnings: string[]): LlmPromp
     const role: LlmPromptRole = roleRaw
     const edition = asString(item.edition_type)
     const plain = asString(item.text)
-    if (edition === 'jinja2' || (plain === undefined && typeof item.jinja2_text === 'string')) {
-      warnings.push(`LLM prompt 的 Jinja2 模板（${roleRaw}）暂不支持，已跳过该消息`)
+    const jinja2 = asString(item.jinja2_text)
+    if (edition === 'jinja2' || (plain === undefined && jinja2 !== undefined)) {
+      messages.push({
+        role,
+        text: plain ?? '',
+        editionType: 'jinja2',
+        jinja2Text: jinja2 ?? '',
+      })
       continue
     }
     messages.push({ role, text: plain ?? '' })
   }
   return messages
+}
+
+/** Import Dify `prompt_config.jinja2_variables` into Studio template-reference mappings. */
+function convertDifyJinja2Variables(
+  raw: unknown,
+  ctx: ImportRefContext,
+  warnings: string[],
+): LlmJinja2Variable[] {
+  if (!Array.isArray(raw)) return []
+  const out: LlmJinja2Variable[] = []
+  const names = new Set<string>()
+  for (const item of raw.slice(0, 32)) {
+    if (!isRecord(item)) continue
+    const name = (asString(item.variable) ?? asString(item.name) ?? '').trim()
+    if (!ENV_NAME.test(name)) {
+      warnings.push(`Jinja2 输入变量名「${name || '(空)'}」不合法，已跳过`)
+      continue
+    }
+    if (names.has(name)) {
+      warnings.push(`Jinja2 输入变量「${name}」重复，已跳过`)
+      continue
+    }
+    const selector = Array.isArray(item.value_selector)
+      ? item.value_selector.filter((part): part is string => typeof part === 'string')
+      : []
+    if (selector.length === 0) {
+      warnings.push(`Jinja2 输入变量「${name}」缺少 value_selector，已跳过`)
+      continue
+    }
+    const value = selectorToRef(selector, ctx)
+    if (value === '') {
+      warnings.push(`Jinja2 输入变量「${name}」的 value_selector 无法映射，已跳过`)
+      continue
+    }
+    names.add(name)
+    out.push({ name, value })
+  }
+  return out
 }
 
 function convertDifyCondition(
@@ -915,12 +960,15 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
           }
         }
         const promptMessages = convertDifyPromptMessages(entry.data.prompt_template, warnings)
-          .map((message) => ({ role: message.role, text: convertImportText(message.text, ctx) }))
+          .map((message) => ({ ...message, text: convertImportText(message.text, ctx) }))
         if (promptMessages.length > 0) {
           nodeData.promptMessages = promptMessages
         } else {
           warnings.push('LLM 节点没有可导入的提示消息，回退为 {{input}}')
         }
+        const promptConfig = isRecord(entry.data.prompt_config) ? entry.data.prompt_config : undefined
+        const jinja2Variables = convertDifyJinja2Variables(promptConfig?.jinja2_variables, ctx, warnings)
+        if (jinja2Variables.length > 0) nodeData.jinja2Variables = jinja2Variables
         const model = isRecord(entry.data.model) ? entry.data.model : undefined
         if (model) {
           const provider = asString(model.provider)
@@ -1378,10 +1426,33 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         break
       }
       case 'llm': {
-        const promptItems = effectiveLlmPromptMessages(data).map((message) => ({
-          role: message.role,
-          text: convertExportText(message.text),
-        }))
+        const allMessages = effectiveLlmPromptMessages(data)
+        const promptItems = allMessages.map((message) => (
+          message.editionType === 'jinja2'
+            ? {
+                role: message.role,
+                text: convertExportText(message.text),
+                edition_type: 'jinja2',
+                jinja2_text: message.jinja2Text ?? '',
+              }
+            : {
+                role: message.role,
+                text: convertExportText(message.text),
+              }
+        ))
+        const jinja2VariableItems: Array<{ variable: string; value_selector: string[] }> = []
+        for (const variable of data.jinja2Variables ?? []) {
+          const selector = refToSelector(variable.value)
+          if (!selector) {
+            warnings.push(`LLM 节点「${data.title || node.id}」的 Jinja2 输入变量「${variable.name}」不是单一工作流引用（如 {{input}} 或 {{#nodes.<id>.<field>#}}），无法导出，已忽略`)
+            continue
+          }
+          jinja2VariableItems.push({ variable: variable.name, value_selector: selector })
+        }
+        const promptConfigData: Record<string, unknown> = {}
+        if (jinja2VariableItems.length > 0 || allMessages.some((message) => message.editionType === 'jinja2')) {
+          promptConfigData.prompt_config = { jinja2_variables: jinja2VariableItems }
+        }
         const completionParams: Record<string, unknown> = {}
         if (typeof data.temperature === 'number') completionParams.temperature = data.temperature
         if (typeof data.maxTokens === 'number') completionParams.max_tokens = data.maxTokens
@@ -1431,6 +1502,7 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
             vision: { enabled: false },
             ...structuredData,
             ...modelSelectorData,
+            ...promptConfigData,
           },
         })
         if (data.modelSelector && data.modelSelector[0] === 'env') {

@@ -6,3 +6,5 @@ This project is an independent implementation of a workflow canvas and node engi
 No Dify source code, frontend components, logos, or other Dify assets are included in this repository. The project implements a subset of the Dify workflow DSL for interoperability; "Dify" is used only to describe that compatibility and is a trademark of its respective owner.
 
 Dify is licensed under a modified Apache License 2.0. A reference copy of Dify's license is included at third_party/Dify-LICENSE.txt for attribution and transparency. That license applies to Dify and its code/assets, not to this project's original code, which is licensed under the Apache License 2.0 (see LICENSE).
+
+Nunjucks (https://mozilla.github.io/nunjucks/) is used as a runtime dependency for Jinja2-compatible prompt template rendering. Nunjucks is licensed under the BSD-2-Clause license; a reference copy is included at third_party/Nunjucks-LICENSE.txt. Nunjucks is a separate project and is not affiliated with, endorsed by, or sponsored by this project or DeepSeek Harness.

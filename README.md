@@ -124,6 +124,7 @@
 
 - `git clone https://github.com/Wlx1400/dsh-workflow-canvas.git`
 - 或在 GitHub 页面点击 **Code → Download ZIP**。
+- 或从 [Releases v0.1.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.1.0) 下载 **Source code (zip)**。
 - 在 DSH 的「插件」页添加本地目录，或在 Agent 中用 `plugin_manager install_bundle` 指向克隆/解压后的目录。
 - 安装后插件行为 `workflow-canvas`，侧栏入口显示 **DSH Workflow Canvas**；数据默认保存在 `~/.dsh/workflow-canvas/`。
 

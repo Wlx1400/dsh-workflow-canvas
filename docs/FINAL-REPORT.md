@@ -139,6 +139,6 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 
 - **本项目许可**：原创代码与文档采用 **Apache License 2.0**（根目录 `LICENSE`，Copyright 2026 Wlx1400；`package.json` `license: Apache-2.0`）；`NOTICE` 提供版权与来源声明；`third_party/Dify-LICENSE.txt` 为 Dify 许可证参考副本，`third_party/README.md` 记录获取来源与用途。
 - **来源核查**：本插件为独立实现，未包含 Dify 源码、前端组件、LOGO 或其他 Dify 素材；与 Dify 工作流前端代码的行级比对仅匹配通用样板与 DSL 字段（11 行），无代码段复用。Dify 名称仅用于说明 DSL 兼容性，README 与 NOTICE 均含商标/非关联声明。
-- **公开与下载**：仓库已设为公开，可通过 `git clone` 或 GitHub **Code → Download ZIP** 随时下载；README 新增「获取与安装（公开仓库）」。
+- **公开与下载**：仓库已设为公开，可通过 `git clone`、GitHub **Code → Download ZIP** 或 [Releases v0.1.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.1.0) 随时下载；README 新增「获取与安装（公开仓库）」。GitHub 许可证识别为 Apache-2.0，匿名 API 确认 `private: false`。
 - **Dify 许可证要点**：Dify 采用修改版 Apache 2.0（多租户商业授权、前端 LOGO/版权保留、外观专利提示等附加条款）；本项目不使用 Dify 源码/前端，故附参考副本与声明而不将其作为本项目许可证。该说明为工程层面记录，不构成法律意见；商业发行前建议专业审查。
 - **界面品牌**：清理界面头部残留的旧字母标识（`D` → `W`），更新当前界面截图；历史验证截图保留为更名前记录。

@@ -1,15 +1,15 @@
-# PUBLISH — 发布为 DSH 工具 `dify_studio_run`
+# PUBLISH — 发布为 DSH 工具 `workflow_canvas_run`
 
 P2 发布：把已保存的工作流注册为一个 DSH Agent 工具，让 Agent 可以直接运行
-`dsh-dify-studio` 中保存的工作流。**不新增任何外部 HTTP 接口**；工作流的创建、
-编辑、删除仍只通过 `/dify-studio` 本地 API（仅供客户端半区使用，受同源校验
+`dsh-workflow-canvas` 中保存的工作流。**不新增任何外部 HTTP 接口**；工作流的创建、
+编辑、删除仍只通过 `/workflow-canvas` 本地 API（仅供客户端半区使用，受同源校验
 保护）。工具调用走 DSH 自身的工具管线，鉴权边界即 DSH Web/Agent 的外层鉴权。
 
 ## 注册方式
 
 - `src/host/tool.ts` 导出 `registerWorkflowTool(ctx, config, store): () => void`，
   通过 `ctx.get('tools')`（回退 `ctx.tools`）取得工具服务并 `register(tool)`。
-- `src/host/index.ts` 在 `apply` 中经 `ctx.effect(..., 'dify-studio: workflow tool')`
+- `src/host/index.ts` 在 `apply` 中经 `ctx.effect(..., 'workflow-canvas: workflow tool')`
   注册，外层 try/catch + `logger.warn`：
   - `tools` 服务缺失或不支持 `register` → 警告并返回 noop（工具是可选能力）；
   - `register` 抛错（如重名）→ 警告并返回 noop；
@@ -19,8 +19,8 @@ P2 发布：把已保存的工作流注册为一个 DSH Agent 工具，让 Agent
 
 ## 工具契约
 
-- **name**：`dify_studio_run`。
-- **description**：运行一个已保存的 Dify Studio 工作流并返回最终输出；可按 id
+- **name**：`workflow_canvas_run`。
+- **description**：运行一个已保存的 DSH Workflow Canvas 工作流并返回最终输出；可按 id
   或精确名称选择，省略则运行当前激活工作流。
 - **parameters**（`type:'object'`，`additionalProperties:false`）：
   - `workflow?: string` — 工作流 id 或精确名称（完全匹配、区分大小写）。
@@ -73,7 +73,7 @@ P2 发布：把已保存的工作流注册为一个 DSH Agent 工具，让 Agent
 
 - 单工具覆盖所有已保存应用；没有按应用单独启用/停用或单独鉴权的能力
   （DSH 工具可见性由 Agent 工具根/preset 配置决定，需 Agent 的工具根可见
-  `dify_studio_run` 才能被调用；本轮已在真实 Agent 中验证可见并可调用）。
+  `workflow_canvas_run` 才能被调用；本轮已在真实 Agent 中验证可见并可调用）。
 - 工具结果不含完整步骤明细、不支持 preview/stopAt（调试请用客户端）。
 - 工具调用在历史/监控中记为 `source:'run'`，无法与客户端 `/run` 区分。
 
@@ -88,9 +88,9 @@ P2 发布：把已保存的工作流注册为一个 DSH Agent 工具，让 Agent
 
 ## 真实验证（2026-12-29，lead，DSH 0.4.0-rc.1）
 
-- **工具可见性**：安装并重载插件后，`cordis_inspect` 的 `Tool.listTools` 返回当前 Agent 可调用工具，其中包含 `dify_studio_run`（description/parameters 与设计一致）。
+- **工具可见性**：安装并重载插件后，`cordis_inspect` 的 `Tool.listTools` 返回当前 Agent 可调用工具，其中包含 `workflow_canvas_run`（description/parameters 与设计一致）。
 - **Agent → 工具 → 工作流 端到端**（真实 DSH Agent 运行时 + 真实工具调用）：
-  - 准备两个应用：`default` = `开始 → Agent → 回答`（Agent 任务要求调用 `dify_studio_run`，`workflow: 'wf-toolquick'`、`input: 'agent-tool-ok'`，并把工具 output 原样作为最终回答）；`wf-toolquick` = `开始 → 回答`（`答复：{{input}}`）；activeId 保持 `default`。
+  - 准备两个应用：`default` = `开始 → Agent → 回答`（Agent 任务要求调用 `workflow_canvas_run`，`workflow: 'wf-toolquick'`、`input: 'agent-tool-ok'`，并把工具 output 原样作为最终回答）；`wf-toolquick` = `开始 → 回答`（`答复：{{input}}`）；activeId 保持 `default`。
   - 在 Studio 点击运行 default：`运行完成`；Agent 步骤 **2344 ms**（模型 `qwen-token-plan-cn/deepseek-v4.1-flash`）；最终输出 **`答复：agent-tool-ok`**——Agent 成功调用工具并取回内层工作流输出；三个节点绿色 ✓，「历史 (1)」出现；截图 `docs/screenshot-publish-tool.jpg`。
   - 运行历史文件：`runs/default.json` 记录 `status=success, source=stream, input="请调用工具", output="答复：agent-tool-ok", ms=2346`；`runs/wf-toolquick.json` 记录 `status=success, source=run, input="agent-tool-ok", output="答复：agent-tool-ok", ms=1`——证明工具真实执行了目标工作流并写入历史/监控；`index.json` 的 `activeId` 仍为 `default`，验证只读解析不切换当前应用。
   - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致），移除测试应用文件、`runs/` 与临时脚本；界面重新加载并刷新历史为空。

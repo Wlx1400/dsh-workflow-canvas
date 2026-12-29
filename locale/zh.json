@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Dify Studio",
-    "description": "在 DSH 内直接运行的可视化工作流画布（Dify 风格）。P0：Start → LLM → End。独立插件，无需 Docker。",
+    "title": "DSH Workflow Canvas",
+    "description": "在 DSH 内直接运行的可视化工作流画布与节点引擎。独立插件，无需 Docker。",
     "detail": "docs/DETAIL.md"
   }
 }

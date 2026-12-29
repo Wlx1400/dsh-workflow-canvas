@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const pluginPath = fileURLToPath(new URL('../lib/index.js', import.meta.url))
 const { apply } = await import(pathToFileURL(pluginPath).href)
 
-const dataDir = await mkdtemp(join(tmpdir(), 'dify-studio-cancel-'))
+const dataDir = await mkdtemp(join(tmpdir(), 'workflow-canvas-cancel-'))
 const disposers = []
 let route = null
 
@@ -98,7 +98,7 @@ function makeReq(endpoint, args) {
   const body = Buffer.from(JSON.stringify({ args }))
   const req = Readable.from([body])
   req.method = 'POST'
-  req.url = `/dify-studio/${endpoint}`
+  req.url = `/workflow-canvas/${endpoint}`
   req.headers = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }
   return req
 }

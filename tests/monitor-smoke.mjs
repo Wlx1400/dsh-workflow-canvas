@@ -1,4 +1,4 @@
-// Monitor smoke test: aggregated /dify-studio/monitor stats (P2).
+// Monitor smoke test: aggregated /workflow-canvas/monitor stats (P2).
 // Verifies the empty-store shape, limit clamping, totals/per-app aggregation
 // (success/error/cancelled/tokens/ms), app & recent ordering, preview
 // normalization/truncation, runs-only apps, corrupt-file tolerance, strict
@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const pluginPath = fileURLToPath(new URL('../lib/index.js', import.meta.url))
 const { apply } = await import(pathToFileURL(pluginPath).href)
 
-const dataDir = await mkdtemp(join(tmpdir(), 'dify-studio-monitor-'))
+const dataDir = await mkdtemp(join(tmpdir(), 'workflow-canvas-monitor-'))
 let route = null
 const disposers = []
 let llmShouldFail = false
@@ -60,7 +60,7 @@ async function call(endpoint, args = {}, headers = { 'sec-fetch-site': 'same-ori
   const body = Buffer.from(JSON.stringify({ args }))
   const req = Readable.from([body])
   req.method = 'POST'
-  req.url = `/dify-studio/${endpoint}`
+  req.url = `/workflow-canvas/${endpoint}`
   req.headers = { 'content-type': 'application/json', ...headers }
   const res = {
     status: 0,

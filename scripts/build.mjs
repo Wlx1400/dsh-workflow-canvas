@@ -1,4 +1,4 @@
-// Build both halves of dsh-dify-studio with esbuild.
+// Build both halves of dsh-workflow-canvas with esbuild.
 //  - Host:   src/host/index.ts   -> lib/index.js   (ESM, Node)
 //  - Client: src/client/index.tsx -> lib/client.js (CJS wrapped in the DSH
 //    window.__ModuleLoader__.load(...) contract; React from the host module
@@ -9,7 +9,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const BUNDLE_ID = 'dsh-dify-studio'
+const BUNDLE_ID = 'dsh-workflow-canvas'
 
 // Modules the DSH Web page provides in its shared module table (see
 // @deepseek-ai/dsh-client-ui-react). Everything else must be bundled.
@@ -71,4 +71,4 @@ async function buildClient() {
 
 await buildHost()
 await buildClient()
-console.log('[dsh-dify-studio] build complete: lib/index.js + lib/client.js')
+console.log('[dsh-workflow-canvas] build complete: lib/index.js + lib/client.js')

@@ -37,16 +37,16 @@ import type { RunHistoryPayload, StudioRunRecord } from '../shared/run-history'
 import type { MonitorStats } from '../shared/monitor'
 import type { KnowledgeBaseDetail, KnowledgeBaseSummary, KnowledgeQueryResult } from '../shared/knowledge'
 
-const NS = 'difyStudio'
-const PANEL_ID = 'dify-studio'
-const MIME_NODE = 'application/dify-studio-node'
+const NS = 'workflowCanvas'
+const PANEL_ID = 'workflow-canvas'
+const MIME_NODE = 'application/workflow-canvas-node'
 
 type RunMark = 'running' | 'done' | 'error'
 const RunMarksContext = createContext<Record<string, RunMark>>({})
 
 const zh = {
-  panel: 'Dify Studio',
-  brand: 'Dify Studio',
+  panel: 'DSH Workflow Canvas',
+  brand: 'DSH Workflow Canvas',
   brandSub: 'Workflow',
   'toolbar.save': '保存',
   'toolbar.run': '运行',
@@ -309,8 +309,8 @@ const zh = {
 }
 
 const en: Record<keyof typeof zh, string> = {
-  panel: 'Dify Studio',
-  brand: 'Dify Studio',
+  panel: 'DSH Workflow Canvas',
+  brand: 'DSH Workflow Canvas',
   brandSub: 'Workflow',
   'toolbar.save': 'Save',
   'toolbar.run': 'Run',
@@ -633,7 +633,7 @@ class StudioApiError extends Error {
 }
 
 function studioPath(endpoint: string): string {
-  const fallback = `/dify-studio/${endpoint}`
+  const fallback = `/workflow-canvas/${endpoint}`
   if (typeof document === 'undefined') return fallback
   try {
     const base = new URL(document.baseURI)
@@ -641,7 +641,7 @@ function studioPath(endpoint: string): string {
     if (!base.pathname.endsWith('/')) base.pathname += '/'
     base.search = ''
     base.hash = ''
-    return new URL(`dify-studio/${endpoint}`, base).pathname
+    return new URL(`workflow-canvas/${endpoint}`, base).pathname
   } catch {
     return fallback
   }
@@ -1004,33 +1004,33 @@ function StudioNodeView({ id, data, selected }: NodeProps) {
   const preview = nodePreview(d)
   return (
     <div
-      className={`dify-node dify-node-${d.kind}${selected ? ' is-selected' : ''}${runMark ? ` is-${runMark}` : ''}`}
+      className={`wfc-node wfc-node-${d.kind}${selected ? ' is-selected' : ''}${runMark ? ` is-${runMark}` : ''}`}
       style={{ ['--node-accent' as string]: accent } as React.CSSProperties}
     >
-      {d.kind !== 'start' && <Handle type="target" position={Position.Left} id="in" className="dify-handle" />}
-      <div className="dify-node-head">
-        <span className="dify-node-badge">{tag}</span>
-        <span className="dify-node-title">{d.title}</span>
+      {d.kind !== 'start' && <Handle type="target" position={Position.Left} id="in" className="wfc-handle" />}
+      <div className="wfc-node-head">
+        <span className="wfc-node-badge">{tag}</span>
+        <span className="wfc-node-title">{d.title}</span>
         {runMark && (
-          <span className={`dify-node-runmark is-${runMark}`} aria-hidden="true">
+          <span className={`wfc-node-runmark is-${runMark}`} aria-hidden="true">
             {runMark === 'done' ? '✓' : runMark === 'error' ? '!' : ''}
           </span>
         )}
       </div>
-      <div className="dify-node-body">{preview}</div>
+      <div className="wfc-node-body">{preview}</div>
       {d.kind === 'if-else' && (
-        <div className="dify-branch-labels" aria-hidden="true">
-          <span className="dify-branch-label is-true">true</span>
-          <span className="dify-branch-label is-false">false</span>
+        <div className="wfc-branch-labels" aria-hidden="true">
+          <span className="wfc-branch-label is-true">true</span>
+          <span className="wfc-branch-label is-false">false</span>
         </div>
       )}
       {d.kind === 'if-else' ? (
         <>
-          <Handle type="source" position={Position.Right} id="true" className="dify-handle dify-handle-true" />
-          <Handle type="source" position={Position.Right} id="false" className="dify-handle dify-handle-false" />
+          <Handle type="source" position={Position.Right} id="true" className="wfc-handle wfc-handle-true" />
+          <Handle type="source" position={Position.Right} id="false" className="wfc-handle wfc-handle-false" />
         </>
       ) : d.kind !== 'end' && d.kind !== 'answer' ? (
-        <Handle type="source" position={Position.Right} id="out" className="dify-handle" />
+        <Handle type="source" position={Position.Right} id="out" className="wfc-handle" />
       ) : null}
     </div>
   )
@@ -1273,7 +1273,7 @@ function StudioPage({ locale }: StudioPageProps) {
   }, [addNode, screenToFlowPosition])
 
   const addNodeAtCenter = useCallback((kind: StudioNodeKind) => {
-    const canvas = document.querySelector('.dify-canvas') as HTMLElement | null
+    const canvas = document.querySelector('.wfc-canvas') as HTMLElement | null
     const rect = canvas?.getBoundingClientRect()
     const center = rect
       ? screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
@@ -1351,7 +1351,7 @@ function StudioPage({ locale }: StudioPageProps) {
     }
     const hasCurrent = modelOptions.some((option) => option.provider === selectedData.provider && option.model === selectedData.model)
     return (
-      <label className="dify-field">
+      <label className="wfc-field">
         <span>{t('inspector.model')}</span>
         <select
           value={currentKey}
@@ -2257,15 +2257,15 @@ function StudioPage({ locale }: StudioPageProps) {
   ]
 
   return (
-    <div className="dify-studio">
-      <header className="dify-toolbar">
-        <div className="dify-brand">
-          <span className="dify-brand-mark" aria-hidden="true">D</span>
+    <div className="workflow-canvas">
+      <header className="wfc-toolbar">
+        <div className="wfc-brand">
+          <span className="wfc-brand-mark" aria-hidden="true">D</span>
           <span>{t('brand')}</span>
-          <span className="dify-brand-sub">{t('brandSub')}</span>
+          <span className="wfc-brand-sub">{t('brandSub')}</span>
         </div>
         <select
-          className="dify-app-select"
+          className="wfc-app-select"
           value={currentId}
           onChange={handleSwitchApp}
           disabled={busy !== null || apps.length === 0}
@@ -2278,15 +2278,15 @@ function StudioPage({ locale }: StudioPageProps) {
           ))}
         </select>
         <input
-          className="dify-name"
+          className="wfc-name"
           value={name}
           onChange={(event) => { setName(event.target.value); markDirty() }}
           placeholder={t('toolbar.untitled')}
           aria-label={t('toolbar.untitled')}
           spellCheck={false}
         />
-        <span className="dify-toolbar-spacer" />
-        <span className="dify-status" title={savedLabel || undefined}>
+        <span className="wfc-toolbar-spacer" />
+        <span className="wfc-status" title={savedLabel || undefined}>
           {busy === 'load' ? t('toolbar.loading') : dirty ? t('toolbar.dirty') : savedLabel || t('toolbar.default')}
         </span>
         <input
@@ -2296,9 +2296,9 @@ function StudioPage({ locale }: StudioPageProps) {
           style={{ display: 'none' }}
           onChange={handleImportFile}
         />
-        <div className="dify-history">
+        <div className="wfc-history">
           <button
-            className="dify-btn is-icon"
+            className="wfc-btn is-icon"
             type="button"
             onClick={undo}
             disabled={busy !== null || !hydrated || historyRef.current.past.length === 0}
@@ -2308,7 +2308,7 @@ function StudioPage({ locale }: StudioPageProps) {
             <span aria-hidden="true">↶</span>
           </button>
           <button
-            className="dify-btn is-icon"
+            className="wfc-btn is-icon"
             type="button"
             onClick={redo}
             disabled={busy !== null || !hydrated || historyRef.current.future.length === 0}
@@ -2318,58 +2318,58 @@ function StudioPage({ locale }: StudioPageProps) {
             <span aria-hidden="true">↷</span>
           </button>
         </div>
-        <div className="dify-toolbar-actions">
-          <button className="dify-btn" type="button" onClick={() => fileInputRef.current?.click()} disabled={busy !== null || !hydrated}>
+        <div className="wfc-toolbar-actions">
+          <button className="wfc-btn" type="button" onClick={() => fileInputRef.current?.click()} disabled={busy !== null || !hydrated}>
             {t('toolbar.import')}
           </button>
-          <button className="dify-btn" type="button" onClick={handleExportDsl} disabled={busy !== null || !hydrated}>
+          <button className="wfc-btn" type="button" onClick={handleExportDsl} disabled={busy !== null || !hydrated}>
             {t('toolbar.export')}
           </button>
-          <button className="dify-btn" type="button" onClick={handleNewApp} disabled={busy !== null || !hydrated}>
+          <button className="wfc-btn" type="button" onClick={handleNewApp} disabled={busy !== null || !hydrated}>
             {t('toolbar.new')}
           </button>
-          <button className="dify-btn" type="button" onClick={handleDuplicateApp} disabled={busy !== null || !hydrated}>
+          <button className="wfc-btn" type="button" onClick={handleDuplicateApp} disabled={busy !== null || !hydrated}>
             {t('toolbar.duplicate')}
           </button>
-          <button className="dify-btn is-danger" type="button" onClick={handleDeleteApp} disabled={busy !== null || !hydrated}>
+          <button className="wfc-btn is-danger" type="button" onClick={handleDeleteApp} disabled={busy !== null || !hydrated}>
             {t('toolbar.delete')}
           </button>
-          <button className="dify-btn" type="button" onClick={handleReload} disabled={busy !== null}>
+          <button className="wfc-btn" type="button" onClick={handleReload} disabled={busy !== null}>
             {t('toolbar.reload')}
           </button>
-          <button className="dify-btn" type="button" onClick={handleSave} disabled={busy !== null || !hydrated}>
+          <button className="wfc-btn" type="button" onClick={handleSave} disabled={busy !== null || !hydrated}>
             {t('toolbar.save')}
           </button>
-          <button className="dify-btn" type="button" onClick={openMonitor} disabled={busy !== null || !hydrated}>
+          <button className="wfc-btn" type="button" onClick={openMonitor} disabled={busy !== null || !hydrated}>
             {t('toolbar.monitor')}
           </button>
-          <button className="dify-btn" type="button" onClick={openKb} disabled={busy !== null || !hydrated}>
+          <button className="wfc-btn" type="button" onClick={openKb} disabled={busy !== null || !hydrated}>
             {t('toolbar.knowledge')}
           </button>
           {busy === 'run' ? (
-            <button className="dify-btn is-danger" type="button" onClick={handleCancelRun}>
+            <button className="wfc-btn is-danger" type="button" onClick={handleCancelRun}>
               {t('toolbar.stop')}
             </button>
           ) : (
-            <button className="dify-btn is-primary" type="button" onClick={handleRun} disabled={busy !== null || !hydrated}>
+            <button className="wfc-btn is-primary" type="button" onClick={handleRun} disabled={busy !== null || !hydrated}>
               {t('toolbar.run')}
             </button>
           )}
         </div>
       </header>
 
-      {warning && <div className="dify-banner is-warning" role="status">{warning}</div>}
+      {warning && <div className="wfc-banner is-warning" role="status">{warning}</div>}
 
-      <div className="dify-main">
-        <aside className="dify-palette" aria-label={t('palette.title')}>
-          <div className="dify-section-title">{t('palette.title')}</div>
+      <div className="wfc-main">
+        <aside className="wfc-palette" aria-label={t('palette.title')}>
+          <div className="wfc-section-title">{t('palette.title')}</div>
           {paletteSections.map((section) => (
             <React.Fragment key={section.key}>
-              <div className="dify-section-title dify-palette-section-title">{section.title}</div>
+              <div className="wfc-section-title wfc-palette-section-title">{section.title}</div>
               {section.items.map((item) => (
                 <div
                   key={item.kind}
-                  className={`dify-palette-item dify-palette-${item.kind}`}
+                  className={`wfc-palette-item wfc-palette-${item.kind}`}
                   draggable
                   role="button"
                   tabIndex={0}
@@ -2386,8 +2386,8 @@ function StudioPage({ locale }: StudioPageProps) {
                   }}
                   title={`${item.desc} · ${t('palette.clickHint')}`}
                 >
-                  <span className="dify-palette-glyph" aria-hidden="true">{item.glyph}</span>
-                  <span className="dify-palette-text">
+                  <span className="wfc-palette-glyph" aria-hidden="true">{item.glyph}</span>
+                  <span className="wfc-palette-text">
                     <strong>{item.label}</strong>
                     <small>{item.desc}</small>
                   </span>
@@ -2395,14 +2395,14 @@ function StudioPage({ locale }: StudioPageProps) {
               ))}
             </React.Fragment>
           ))}
-          <p className="dify-palette-hint">{t('palette.hint')}</p>
+          <p className="wfc-palette-hint">{t('palette.hint')}</p>
         </aside>
 
         <div
-          className="dify-canvas"
+          className="wfc-canvas"
           onDragOver={onDragOver}
           onDrop={onDrop}
-          data-testid="dify-studio-canvas"
+          data-testid="workflow-canvas-canvas"
         >
           <RunMarksContext.Provider value={runMarks}>
             <ReactFlow
@@ -2431,15 +2431,15 @@ function StudioPage({ locale }: StudioPageProps) {
           </RunMarksContext.Provider>
         </div>
 
-        <aside className="dify-inspector" aria-label={t('inspector.title')}>
-          <div className="dify-section-title">{t('inspector.title')}</div>
+        <aside className="wfc-inspector" aria-label={t('inspector.title')}>
+          <div className="wfc-section-title">{t('inspector.title')}</div>
           {selectedNode && selectedData ? (
             <>
-              <div className="dify-inspector-head">
-                <span className={`dify-kind-pill dify-kind-${selectedData.kind}`}>{selectedData.kind.toUpperCase()}</span>
-                <span className="dify-inspector-head-actions">
+              <div className="wfc-inspector-head">
+                <span className={`wfc-kind-pill wfc-kind-${selectedData.kind}`}>{selectedData.kind.toUpperCase()}</span>
+                <span className="wfc-inspector-head-actions">
                   <button
-                    className="dify-btn dify-btn-run-to"
+                    className="wfc-btn wfc-btn-run-to"
                     type="button"
                     onClick={handleRunToSelected}
                     disabled={busy !== null || !hydrated}
@@ -2448,7 +2448,7 @@ function StudioPage({ locale }: StudioPageProps) {
                     ▶ {t('inspector.runTo')}
                   </button>
                   <button
-                    className="dify-btn dify-btn-run-to"
+                    className="wfc-btn wfc-btn-run-to"
                     type="button"
                     onClick={handleOpenSingle}
                     disabled={busy !== null || !hydrated}
@@ -2456,10 +2456,10 @@ function StudioPage({ locale }: StudioPageProps) {
                   >
                     ▶ {t('inspector.runSingle')}
                   </button>
-                  <button className="dify-link-danger" type="button" onClick={deleteSelected}>{t('inspector.delete')}</button>
+                  <button className="wfc-link-danger" type="button" onClick={deleteSelected}>{t('inspector.delete')}</button>
                 </span>
               </div>
-              <label className="dify-field">
+              <label className="wfc-field">
                 <span>{t('inspector.titleField')}</span>
                 <input
                   value={selectedData.title}
@@ -2467,9 +2467,9 @@ function StudioPage({ locale }: StudioPageProps) {
                   maxLength={200}
                 />
               </label>
-              <div className="dify-node-id">{t('inspector.nodeId')}: <code>{selectedNode.id}</code></div>
+              <div className="wfc-node-id">{t('inspector.nodeId')}: <code>{selectedNode.id}</code></div>
               {selectedData.kind === 'start' && (
-                <label className="dify-field">
+                <label className="wfc-field">
                   <span>{t('inspector.input')}</span>
                   <textarea
                     value={selectedData.input ?? ''}
@@ -2481,7 +2481,7 @@ function StudioPage({ locale }: StudioPageProps) {
               )}
               {selectedData.kind === 'llm' && (
                 <>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.systemPrompt')}</span>
                     <textarea
                       value={selectedData.systemPrompt ?? ''}
@@ -2490,7 +2490,7 @@ function StudioPage({ locale }: StudioPageProps) {
                       placeholder="You are a helpful assistant."
                     />
                   </label>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.prompt')}</span>
                     <textarea
                       value={selectedData.prompt ?? ''}
@@ -2501,7 +2501,7 @@ function StudioPage({ locale }: StudioPageProps) {
                     <small>{t('inspector.promptHint')}</small>
                   </label>
                   {renderModelOverride()}
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.temperature')}</span>
                     <input
                       type="number"
@@ -2515,7 +2515,7 @@ function StudioPage({ locale }: StudioPageProps) {
                       placeholder="—"
                     />
                   </label>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.reasoningEffort')}</span>
                     <input
                       value={selectedData.reasoningEffort ?? ''}
@@ -2524,7 +2524,7 @@ function StudioPage({ locale }: StudioPageProps) {
                       spellCheck={false}
                     />
                   </label>
-                  <div className="dify-model-note">
+                  <div className="wfc-model-note">
                     <span>{t('inspector.model')}</span>
                     <strong>
                       {selectedData.provider && selectedData.model
@@ -2535,11 +2535,11 @@ function StudioPage({ locale }: StudioPageProps) {
                     </strong>
                     {!selectedData.provider && model && <small>{t('inspector.modelDefault')}</small>}
                   </div>
-                  <p className="dify-inspector-hint">{t('inspector.varHint')}</p>
+                  <p className="wfc-inspector-hint">{t('inspector.varHint')}</p>
                 </>
               )}
               {selectedData.kind === 'template-transform' && (
-                <label className="dify-field">
+                <label className="wfc-field">
                   <span>{t('inspector.template')}</span>
                   <textarea
                     value={selectedData.template ?? ''}
@@ -2552,8 +2552,8 @@ function StudioPage({ locale }: StudioPageProps) {
               )}
               {selectedData.kind === 'if-else' && (
                 <>
-                  <p className="dify-inspector-hint">{t('inspector.ifElseHint')}</p>
-                  <label className="dify-field">
+                  <p className="wfc-inspector-hint">{t('inspector.ifElseHint')}</p>
+                  <label className="wfc-field">
                     <span>{t('inspector.logic')}</span>
                     <select
                       value={selectedData.logic ?? 'and'}
@@ -2564,18 +2564,18 @@ function StudioPage({ locale }: StudioPageProps) {
                     </select>
                   </label>
                   {(selectedData.conditions ?? []).map((condition, index) => (
-                    <div className="dify-condition" key={index}>
-                      <div className="dify-condition-head">
+                    <div className="wfc-condition" key={index}>
+                      <div className="wfc-condition-head">
                         <span>{t('inspector.condition')} {index + 1}</span>
                         <button
-                          className="dify-link-danger"
+                          className="wfc-link-danger"
                           type="button"
                           onClick={() => updateConditions((list) => list.filter((_, itemIndex) => itemIndex !== index))}
                         >
                           {t('inspector.remove')}
                         </button>
                       </div>
-                      <label className="dify-field">
+                      <label className="wfc-field">
                         <span>{t('inspector.conditionLeft')}</span>
                         <input
                           value={condition.left}
@@ -2583,7 +2583,7 @@ function StudioPage({ locale }: StudioPageProps) {
                           placeholder="{{input}}"
                         />
                       </label>
-                      <label className="dify-field">
+                      <label className="wfc-field">
                         <span>{t('inspector.conditionOperator')}</span>
                         <select
                           value={condition.operator}
@@ -2595,7 +2595,7 @@ function StudioPage({ locale }: StudioPageProps) {
                         </select>
                       </label>
                       {condition.operator !== 'isEmpty' && condition.operator !== 'isNotEmpty' && (
-                        <label className="dify-field">
+                        <label className="wfc-field">
                           <span>{t('inspector.conditionRight')}</span>
                           <input
                             value={condition.right}
@@ -2607,31 +2607,31 @@ function StudioPage({ locale }: StudioPageProps) {
                     </div>
                   ))}
                   <button
-                    className="dify-btn"
+                    className="wfc-btn"
                     type="button"
                     onClick={() => updateConditions((list) => [...list, { left: '{{input}}', operator: 'contains', right: '' }])}
                   >
                     {t('inspector.addCondition')}
                   </button>
-                  <p className="dify-inspector-hint">{t('inspector.varHint')}</p>
+                  <p className="wfc-inspector-hint">{t('inspector.varHint')}</p>
                 </>
               )}
               {selectedData.kind === 'variable-assigner' && (
                 <>
-                  <p className="dify-inspector-hint">{t('inspector.assignerHint')}</p>
+                  <p className="wfc-inspector-hint">{t('inspector.assignerHint')}</p>
                   {(selectedData.assignments ?? []).map((assignment, index) => (
-                    <div className="dify-condition" key={index}>
-                      <div className="dify-condition-head">
+                    <div className="wfc-condition" key={index}>
+                      <div className="wfc-condition-head">
                         <span>{t('inspector.assignments')} {index + 1}</span>
                         <button
-                          className="dify-link-danger"
+                          className="wfc-link-danger"
                           type="button"
                           onClick={() => updateAssignments((list) => list.filter((_, itemIndex) => itemIndex !== index))}
                         >
                           {t('inspector.remove')}
                         </button>
                       </div>
-                      <label className="dify-field">
+                      <label className="wfc-field">
                         <span>{t('inspector.assignmentName')}</span>
                         <input
                           value={assignment.name}
@@ -2639,7 +2639,7 @@ function StudioPage({ locale }: StudioPageProps) {
                           spellCheck={false}
                         />
                       </label>
-                      <label className="dify-field">
+                      <label className="wfc-field">
                         <span>{t('inspector.assignmentValue')}</span>
                         <input
                           value={assignment.value}
@@ -2650,18 +2650,18 @@ function StudioPage({ locale }: StudioPageProps) {
                     </div>
                   ))}
                   <button
-                    className="dify-btn"
+                    className="wfc-btn"
                     type="button"
                     onClick={() => updateAssignments((list) => [...list, { name: `var${list.length + 1}`, value: '{{input}}' }])}
                   >
                     {t('inspector.addAssignment')}
                   </button>
-                  <p className="dify-inspector-hint">{t('inspector.varHint')}</p>
+                  <p className="wfc-inspector-hint">{t('inspector.varHint')}</p>
                 </>
               )}
               {selectedData.kind === 'agent' && (
                 <>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.agentTask')}</span>
                     <textarea
                       value={selectedData.prompt ?? ''}
@@ -2671,7 +2671,7 @@ function StudioPage({ locale }: StudioPageProps) {
                     />
                     <small>{t('inspector.agentTaskHint')}</small>
                   </label>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.systemPrompt')}</span>
                     <textarea
                       value={selectedData.systemPrompt ?? ''}
@@ -2680,7 +2680,7 @@ function StudioPage({ locale }: StudioPageProps) {
                       placeholder="You are a helpful coding agent."
                     />
                   </label>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.agentPreset')}</span>
                     <input
                       value={selectedData.presetId ?? ''}
@@ -2690,7 +2690,7 @@ function StudioPage({ locale }: StudioPageProps) {
                     />
                     <small>{t('inspector.agentPresetHint')}</small>
                   </label>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.agentCwd')}</span>
                     <input
                       value={selectedData.cwd ?? ''}
@@ -2700,7 +2700,7 @@ function StudioPage({ locale }: StudioPageProps) {
                     />
                     <small>{t('inspector.agentCwdHint')}</small>
                   </label>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.agentTimeout')}</span>
                     <input
                       type="number"
@@ -2711,7 +2711,7 @@ function StudioPage({ locale }: StudioPageProps) {
                       onChange={(event) => updateSelectedData({ timeoutMs: Number(event.target.value) || undefined })}
                     />
                   </label>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.agentMaxSteps')}</span>
                     <input
                       type="number"
@@ -2724,7 +2724,7 @@ function StudioPage({ locale }: StudioPageProps) {
                     />
                   </label>
                   {renderModelOverride()}
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.reasoningEffort')}</span>
                     <input
                       value={selectedData.reasoningEffort ?? ''}
@@ -2733,7 +2733,7 @@ function StudioPage({ locale }: StudioPageProps) {
                       spellCheck={false}
                     />
                   </label>
-                  <div className="dify-model-note">
+                  <div className="wfc-model-note">
                     <span>{t('inspector.model')}</span>
                     <strong>
                       {selectedData.provider && selectedData.model
@@ -2744,13 +2744,13 @@ function StudioPage({ locale }: StudioPageProps) {
                     </strong>
                     <small>{t('inspector.agentModelNote')}</small>
                   </div>
-                  <p className="dify-inspector-hint">{t('inspector.agentHint')}</p>
-                  <p className="dify-inspector-hint">{t('inspector.varHint')}</p>
+                  <p className="wfc-inspector-hint">{t('inspector.agentHint')}</p>
+                  <p className="wfc-inspector-hint">{t('inspector.varHint')}</p>
                 </>
               )}
               {selectedData.kind === 'code' && (
                 <>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.language')}</span>
                     <select
                       value={selectedData.language ?? 'python'}
@@ -2760,10 +2760,10 @@ function StudioPage({ locale }: StudioPageProps) {
                       <option value="javascript">JavaScript</option>
                     </select>
                   </label>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.code')}</span>
                     <textarea
-                      className="dify-code-input"
+                      className="wfc-code-input"
                       value={selectedData.code ?? ''}
                       onChange={(event) => updateSelectedData({ code: event.target.value })}
                       rows={14}
@@ -2771,12 +2771,12 @@ function StudioPage({ locale }: StudioPageProps) {
                       placeholder={'def main(inputs):\n    return {"text": inputs.get("input", "")}'}
                     />
                   </label>
-                  <p className="dify-inspector-hint">{t('inspector.codeHint')}</p>
+                  <p className="wfc-inspector-hint">{t('inspector.codeHint')}</p>
                 </>
               )}
               {selectedData.kind === 'http' && (
                 <>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.method')}</span>
                     <select
                       value={selectedData.method ?? 'GET'}
@@ -2787,7 +2787,7 @@ function StudioPage({ locale }: StudioPageProps) {
                       ))}
                     </select>
                   </label>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.url')}</span>
                     <input
                       value={selectedData.url ?? ''}
@@ -2797,18 +2797,18 @@ function StudioPage({ locale }: StudioPageProps) {
                     />
                   </label>
                   {(selectedData.headers ?? []).map((header, index) => (
-                    <div className="dify-condition" key={index}>
-                      <div className="dify-condition-head">
+                    <div className="wfc-condition" key={index}>
+                      <div className="wfc-condition-head">
                         <span>{t('inspector.headers')} {index + 1}</span>
                         <button
-                          className="dify-link-danger"
+                          className="wfc-link-danger"
                           type="button"
                           onClick={() => updateHeaders((list) => list.filter((_, itemIndex) => itemIndex !== index))}
                         >
                           {t('inspector.remove')}
                         </button>
                       </div>
-                      <label className="dify-field">
+                      <label className="wfc-field">
                         <span>{t('inspector.headerName')}</span>
                         <input
                           value={header.name}
@@ -2817,7 +2817,7 @@ function StudioPage({ locale }: StudioPageProps) {
                           spellCheck={false}
                         />
                       </label>
-                      <label className="dify-field">
+                      <label className="wfc-field">
                         <span>{t('inspector.headerValue')}</span>
                         <input
                           value={header.value}
@@ -2829,14 +2829,14 @@ function StudioPage({ locale }: StudioPageProps) {
                     </div>
                   ))}
                   <button
-                    className="dify-btn"
+                    className="wfc-btn"
                     type="button"
                     onClick={() => updateHeaders((list) => [...list, { name: '', value: '' }])}
                   >
                     {t('inspector.addHeader')}
                   </button>
                   {(selectedData.method ?? 'GET') !== 'GET' && (selectedData.method ?? 'GET') !== 'HEAD' && (
-                    <label className="dify-field">
+                    <label className="wfc-field">
                       <span>{t('inspector.body')}</span>
                       <textarea
                         value={selectedData.body ?? ''}
@@ -2847,7 +2847,7 @@ function StudioPage({ locale }: StudioPageProps) {
                       />
                     </label>
                   )}
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.timeout')}</span>
                     <input
                       type="number"
@@ -2858,17 +2858,17 @@ function StudioPage({ locale }: StudioPageProps) {
                       onChange={(event) => updateSelectedData({ timeoutMs: Number(event.target.value) || undefined })}
                     />
                   </label>
-                  <p className="dify-inspector-hint">{t('inspector.httpHint')}</p>
+                  <p className="wfc-inspector-hint">{t('inspector.httpHint')}</p>
                 </>
               )}
               {variableRefs.length > 0 && (
-                <details className="dify-vars">
+                <details className="wfc-vars">
                   <summary>{t('inspector.vars')} ({variableRefs.length})</summary>
-                  <div className="dify-vars-list">
+                  <div className="wfc-vars-list">
                     {variableRefs.map((item, index) => (
                       <button
                         key={`${item.ref}-${index}`}
-                        className="dify-var-item"
+                        className="wfc-var-item"
                         type="button"
                         onClick={() => copyVariable(item.ref)}
                         title={t('inspector.copyVar')}
@@ -2882,7 +2882,7 @@ function StudioPage({ locale }: StudioPageProps) {
               )}
               {selectedData.kind === 'knowledge-retrieval' && (
                 <>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.knowledgeBase')}</span>
                     <select
                       value={selectedData.knowledgeBaseId ?? ''}
@@ -2900,10 +2900,10 @@ function StudioPage({ locale }: StudioPageProps) {
                     </select>
                     <small>{t('inspector.knowledgeBaseHint')}</small>
                   </label>
-                  <button className="dify-btn" type="button" onClick={openKb}>
+                  <button className="wfc-btn" type="button" onClick={openKb}>
                     {t('inspector.knowledgeManage')}
                   </button>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.knowledgeQuery')}</span>
                     <textarea
                       value={selectedData.query ?? ''}
@@ -2913,7 +2913,7 @@ function StudioPage({ locale }: StudioPageProps) {
                     />
                     <small>{t('inspector.knowledgeQueryHint')}</small>
                   </label>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.knowledgeTopK')}</span>
                     <input
                       type="number"
@@ -2924,7 +2924,7 @@ function StudioPage({ locale }: StudioPageProps) {
                       onChange={(event) => updateSelectedData({ topK: event.target.value === '' ? undefined : Number(event.target.value) })}
                     />
                   </label>
-                  <label className="dify-field">
+                  <label className="wfc-field">
                     <span>{t('inspector.knowledgeThreshold')}</span>
                     <input
                       type="number"
@@ -2935,11 +2935,11 @@ function StudioPage({ locale }: StudioPageProps) {
                       placeholder="0"
                     />
                   </label>
-                  <p className="dify-inspector-hint">{t('inspector.knowledgeHint')}</p>
+                  <p className="wfc-inspector-hint">{t('inspector.knowledgeHint')}</p>
                 </>
               )}
               {selectedData.kind === 'answer' && (
-                <label className="dify-field">
+                <label className="wfc-field">
                   <span>{t('inspector.answer')}</span>
                   <textarea
                     value={selectedData.answer ?? ''}
@@ -2950,27 +2950,27 @@ function StudioPage({ locale }: StudioPageProps) {
                   <small>{t('inspector.answerHint')}</small>
                 </label>
               )}
-              {selectedData.kind === 'end' && <p className="dify-inspector-hint">{t('inspector.endHint')}</p>}
+              {selectedData.kind === 'end' && <p className="wfc-inspector-hint">{t('inspector.endHint')}</p>}
             </>
           ) : (
-            <p className="dify-inspector-empty">{t('inspector.empty')}</p>
+            <p className="wfc-inspector-empty">{t('inspector.empty')}</p>
           )}
         </aside>
       </div>
 
-      <footer className="dify-run">
-        <div className="dify-run-head">
+      <footer className="wfc-run">
+        <div className="wfc-run-head">
           <span>{historyOpen ? t('run.historyTitle') : t('run.title')}</span>
-          <span className="dify-run-head-actions">
-            {status && !historyOpen && <span className="dify-run-status">{status}</span>}
+          <span className="wfc-run-head-actions">
+            {status && !historyOpen && <span className="wfc-run-status">{status}</span>}
             {busy === 'run' && !historyOpen && (
-              <button className="dify-btn is-danger" type="button" onClick={handleCancelRun}>
+              <button className="wfc-btn is-danger" type="button" onClick={handleCancelRun}>
                 {t('run.stop')}
               </button>
             )}
             {history.length > 0 && (
               <button
-                className="dify-btn is-ghost"
+                className="wfc-btn is-ghost"
                 type="button"
                 onClick={() => {
                   if (!historyOpen) void refreshHistory()
@@ -2983,7 +2983,7 @@ function StudioPage({ locale }: StudioPageProps) {
             )}
             {historyOpen && history.length > 0 && (
               <button
-                className="dify-btn is-ghost"
+                className="wfc-btn is-ghost"
                 type="button"
                 onClick={() => { void handleClearHistory() }}
                 disabled={historyBusy}
@@ -2993,7 +2993,7 @@ function StudioPage({ locale }: StudioPageProps) {
             )}
             {!historyOpen && runResult && (
               <button
-                className="dify-btn is-ghost"
+                className="wfc-btn is-ghost"
                 type="button"
                 onClick={() => { setRunResult(null); setStatus(''); setViewingHistoryId(null); setPreviewTarget(null); setRunMarks({}) }}
               >
@@ -3002,55 +3002,55 @@ function StudioPage({ locale }: StudioPageProps) {
             )}
           </span>
         </div>
-        <div className="dify-run-scroll">
-          {error && !historyOpen && <div className="dify-banner is-error" role="alert">{error}</div>}
+        <div className="wfc-run-scroll">
+          {error && !historyOpen && <div className="wfc-banner is-error" role="alert">{error}</div>}
           {historyOpen ? (
             history.length > 0 ? (
-              <div className="dify-history-list">
+              <div className="wfc-history-list">
                 {history.map((run) => (
                   <button
                     key={run.id}
                     type="button"
-                    className={`dify-history-item${viewingHistoryId === run.id ? ' is-active' : ''}`}
+                    className={`wfc-history-item${viewingHistoryId === run.id ? ' is-active' : ''}`}
                     onClick={() => viewHistoryRecord(run)}
                     title={runPreview(run)}
                   >
-                    <span className={`dify-history-status is-${run.status}`}>
+                    <span className={`wfc-history-status is-${run.status}`}>
                       {run.status === 'success' ? t('run.historySuccess') : t('run.historyFailed')}
                     </span>
-                    <span className="dify-history-time">{formatRunTime(run.startedAt)}</span>
-                    <span className="dify-history-ms">
+                    <span className="wfc-history-time">{formatRunTime(run.startedAt)}</span>
+                    <span className="wfc-history-ms">
                       {run.ms} ms{run.source === 'stream' ? ` · ${t('run.historyStream')}` : ''}
                     </span>
-                    <span className="dify-history-preview">{runPreview(run) || t('run.empty')}</span>
+                    <span className="wfc-history-preview">{runPreview(run) || t('run.empty')}</span>
                   </button>
                 ))}
               </div>
             ) : (
-              <div className="dify-run-empty">{t('run.historyEmpty')}</div>
+              <div className="wfc-run-empty">{t('run.historyEmpty')}</div>
             )
           ) : runResult ? (
             <>
-              <div className="dify-run-output-label">
+              <div className="wfc-run-output-label">
                 {previewTarget
                   ? `${t(previewTarget.kind === 'single' ? 'run.singleOutput' : 'run.previewOutput')} · ${previewTarget.title}`
                   : t('run.output')}
               </div>
               {previewTarget && (
-                <div className="dify-preview-note">
+                <div className="wfc-preview-note">
                   {t(previewTarget.kind === 'single' ? 'run.singleHint' : 'run.previewHint')}
                 </div>
               )}
-              <div className="dify-run-output">{runResult.output || t('run.empty')}</div>
-              <div className="dify-steps">
+              <div className="wfc-run-output">{runResult.output || t('run.empty')}</div>
+              <div className="wfc-steps">
                 {runResult.steps.map((step, index) => (
-                  <details key={`${step.nodeId}-${index}`} className="dify-step">
+                  <details key={`${step.nodeId}-${index}`} className="wfc-step">
                     <summary>
-                      <span className={`dify-step-dot dify-step-${step.nodeType}`} />
+                      <span className={`wfc-step-dot wfc-step-${step.nodeType}`} />
                       <span>{step.title}</span>
-                      <span className="dify-step-meta">
+                      <span className="wfc-step-meta">
                         {step.branch && (
-                          <span className={`dify-branch-chip is-${step.branch}`}>
+                          <span className={`wfc-branch-chip is-${step.branch}`}>
                             {step.branch === 'true' ? t('run.branchTrue') : t('run.branchFalse')}
                           </span>
                         )}
@@ -3058,7 +3058,7 @@ function StudioPage({ locale }: StudioPageProps) {
                         {step.ms} ms
                       </span>
                     </summary>
-                    <div className="dify-step-body">
+                    <div className="wfc-step-body">
                       <div><span>input</span><pre>{step.input || '—'}</pre></div>
                       <div><span>output</span><pre>{step.output || '—'}</pre></div>
                       {step.fields && Object.keys(step.fields).length > 0 && (
@@ -3072,33 +3072,33 @@ function StudioPage({ locale }: StudioPageProps) {
                 ))}
               </div>
               {runResult.variables && Object.keys(runResult.variables).length > 0 && (
-                <div className="dify-usage">
+                <div className="wfc-usage">
                   {t('run.variables')}: {Object.entries(runResult.variables).map(([key, value]) => `${key}=${value}`).join(' · ')}
                 </div>
               )}
               {runResult.usage && (
-                <div className="dify-usage">
+                <div className="wfc-usage">
                   tokens: {runResult.usage.inputTokens ?? 0} in / {runResult.usage.outputTokens ?? 0} out
                 </div>
               )}
             </>
           ) : liveRun ? (
             <>
-              <div className="dify-run-output-label">
+              <div className="wfc-run-output-label">
                 {t('run.live')}
-                {liveActiveNode && <span className="dify-run-live-node"> · {liveActiveNode.title}</span>}
+                {liveActiveNode && <span className="wfc-run-live-node"> · {liveActiveNode.title}</span>}
               </div>
-              <div className="dify-run-output dify-run-live" aria-live="polite">
+              <div className="wfc-run-output wfc-run-live" aria-live="polite">
                 {liveText
-                  ? <>{liveText}<span className="dify-caret" aria-hidden="true" /></>
-                  : <span className="dify-run-waiting">{t('run.liveWaiting')}</span>}
+                  ? <>{liveText}<span className="wfc-caret" aria-hidden="true" /></>
+                  : <span className="wfc-run-waiting">{t('run.liveWaiting')}</span>}
               </div>
-              <div className="dify-live-nodes">
+              <div className="wfc-live-nodes">
                 {liveRun.nodes.map((node) => (
-                  <div key={`${node.nodeId}-${node.index}`} className={`dify-live-node is-${node.status}`}>
-                    <span className={`dify-step-dot dify-step-${node.nodeType}`} />
+                  <div key={`${node.nodeId}-${node.index}`} className={`wfc-live-node is-${node.status}`}>
+                    <span className={`wfc-step-dot wfc-step-${node.nodeType}`} />
                     <span>{node.title}</span>
-                    <span className="dify-live-state">
+                    <span className="wfc-live-state">
                       {node.status === 'running' ? t('run.nodeRunning') : t('run.nodeDone')}
                     </span>
                   </div>
@@ -3106,61 +3106,61 @@ function StudioPage({ locale }: StudioPageProps) {
               </div>
             </>
           ) : (
-            <div className="dify-run-empty">{error ? '' : status || t('run.hint')}</div>
+            <div className="wfc-run-empty">{error ? '' : status || t('run.hint')}</div>
           )}
         </div>
       </footer>
 
       {monitorOpen && (
-        <div className="dify-monitor-backdrop" role="presentation" onClick={closeMonitor}>
+        <div className="wfc-monitor-backdrop" role="presentation" onClick={closeMonitor}>
           <div
-            className="dify-monitor"
+            className="wfc-monitor"
             role="dialog"
             aria-modal="true"
             aria-label={t('monitor.title')}
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="dify-monitor-head">
-              <div className="dify-monitor-titles">
+            <div className="wfc-monitor-head">
+              <div className="wfc-monitor-titles">
                 <strong>{t('monitor.title')}</strong>
                 <span>{t('monitor.subtitle')} · {t('monitor.retention')}</span>
               </div>
-              <span className="dify-monitor-head-actions">
-                <button className="dify-btn" type="button" onClick={() => { void refreshMonitor() }} disabled={monitorLoading}>
+              <span className="wfc-monitor-head-actions">
+                <button className="wfc-btn" type="button" onClick={() => { void refreshMonitor() }} disabled={monitorLoading}>
                   {t('monitor.refresh')}
                 </button>
-                <button className="dify-btn is-ghost" type="button" onClick={closeMonitor}>
+                <button className="wfc-btn is-ghost" type="button" onClick={closeMonitor}>
                   {t('monitor.close')}
                 </button>
               </span>
             </div>
-            <div className="dify-monitor-scroll">
+            <div className="wfc-monitor-scroll">
               {monitorError && (
-                <div className="dify-banner is-error" role="alert">{`${t('monitor.error')}：${monitorError}`}</div>
+                <div className="wfc-banner is-error" role="alert">{`${t('monitor.error')}：${monitorError}`}</div>
               )}
               {monitorLoading && !monitor ? (
-                <div className="dify-run-empty">{t('monitor.loading')}</div>
+                <div className="wfc-run-empty">{t('monitor.loading')}</div>
               ) : monitor ? (
                 <>
-                  <div className="dify-monitor-cards">
-                    <div className="dify-monitor-card">
+                  <div className="wfc-monitor-cards">
+                    <div className="wfc-monitor-card">
                       <span>{t('monitor.totalRuns')}</span>
                       <strong>{monitor.totals.runs}</strong>
                       <small>
                         {t('monitor.success')} {monitor.totals.success} · {t('monitor.failed')} {monitor.totals.error} · {t('monitor.cancelled')} {monitor.totals.cancelled}
                       </small>
                     </div>
-                    <div className="dify-monitor-card">
+                    <div className="wfc-monitor-card">
                       <span>{t('monitor.successRate')}</span>
                       <strong>{formatRate(monitor.totals.successRate)}</strong>
                       <small>{monitor.totals.appsWithRuns} / {monitor.totals.apps} {t('monitor.appsWithRuns')}</small>
                     </div>
-                    <div className="dify-monitor-card">
+                    <div className="wfc-monitor-card">
                       <span>{t('monitor.avgDuration')}</span>
                       <strong>{monitor.totals.avgMs === null ? '—' : formatDuration(monitor.totals.avgMs)}</strong>
                       <small>{t('monitor.totalDuration')} {formatDuration(monitor.totals.totalMs)}</small>
                     </div>
-                    <div className="dify-monitor-card">
+                    <div className="wfc-monitor-card">
                       <span>{t('monitor.totalTokens')}</span>
                       <strong>{formatTokens(monitor.totals.totalTokens)}</strong>
                       <small>
@@ -3169,9 +3169,9 @@ function StudioPage({ locale }: StudioPageProps) {
                     </div>
                   </div>
 
-                  <div className="dify-monitor-section-title">{t('monitor.byWorkflow')} ({monitor.apps.length})</div>
-                  <div className="dify-monitor-apps">
-                    <div className="dify-monitor-app-row is-head">
+                  <div className="wfc-monitor-section-title">{t('monitor.byWorkflow')} ({monitor.apps.length})</div>
+                  <div className="wfc-monitor-apps">
+                    <div className="wfc-monitor-app-row is-head">
                       <span>{t('monitor.appColumn')}</span>
                       <span>{t('monitor.runs')}</span>
                       <span>{t('monitor.rate')}</span>
@@ -3180,8 +3180,8 @@ function StudioPage({ locale }: StudioPageProps) {
                       <span>{t('monitor.lastRun')}</span>
                     </div>
                     {monitor.apps.map((app) => (
-                      <div key={app.appId} className="dify-monitor-app-row" title={app.appId}>
-                        <span className="dify-monitor-app-name">{app.appName}</span>
+                      <div key={app.appId} className="wfc-monitor-app-row" title={app.appId}>
+                        <span className="wfc-monitor-app-name">{app.appName}</span>
                         <span>{app.runs}</span>
                         <span>{formatRate(app.successRate)}</span>
                         <span>{app.avgMs === null ? '—' : formatDuration(app.avgMs)}</span>
@@ -3191,21 +3191,21 @@ function StudioPage({ locale }: StudioPageProps) {
                     ))}
                   </div>
 
-                  <div className="dify-monitor-section-title">{t('monitor.recentRuns')} ({monitor.recent.length})</div>
+                  <div className="wfc-monitor-section-title">{t('monitor.recentRuns')} ({monitor.recent.length})</div>
                   {monitor.recent.length === 0 ? (
-                    <div className="dify-run-empty">{t('monitor.empty')}</div>
+                    <div className="wfc-run-empty">{t('monitor.empty')}</div>
                   ) : (
-                    <div className="dify-monitor-recent">
+                    <div className="wfc-monitor-recent">
                       {monitor.recent.map((run) => (
-                        <div key={`${run.appId}-${run.id}`} className="dify-monitor-recent-row">
-                          <span className={`dify-history-status is-${run.status}`}>
+                        <div key={`${run.appId}-${run.id}`} className="wfc-monitor-recent-row">
+                          <span className={`wfc-history-status is-${run.status}`}>
                             {run.status === 'success' ? t('monitor.success') : run.cancelled ? t('monitor.cancelled') : t('monitor.failed')}
                           </span>
-                          <span className="dify-monitor-recent-app">{run.appName}</span>
-                          <span className="dify-monitor-recent-time">
+                          <span className="wfc-monitor-recent-app">{run.appName}</span>
+                          <span className="wfc-monitor-recent-time">
                             {formatRunTime(run.startedAt)} · {formatDuration(run.ms)}
                           </span>
-                          <span className="dify-monitor-recent-preview" title={run.preview || undefined}>
+                          <span className="wfc-monitor-recent-preview" title={run.preview || undefined}>
                             {run.preview || t('monitor.empty')}
                           </span>
                         </div>
@@ -3214,7 +3214,7 @@ function StudioPage({ locale }: StudioPageProps) {
                   )}
                 </>
               ) : (
-                <div className="dify-run-empty">{t('monitor.empty')}</div>
+                <div className="wfc-run-empty">{t('monitor.empty')}</div>
               )}
             </div>
           </div>
@@ -3222,39 +3222,39 @@ function StudioPage({ locale }: StudioPageProps) {
       )}
 
       {kbOpen && (
-        <div className="dify-monitor-backdrop" role="presentation" onClick={closeKb}>
+        <div className="wfc-monitor-backdrop" role="presentation" onClick={closeKb}>
           <div
-            className="dify-kb"
+            className="wfc-kb"
             role="dialog"
             aria-modal="true"
             aria-label={t('kb.title')}
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="dify-monitor-head">
-              <div className="dify-monitor-titles">
+            <div className="wfc-monitor-head">
+              <div className="wfc-monitor-titles">
                 <strong>{t('kb.title')}</strong>
                 <span>{t('kb.subtitle')}</span>
               </div>
-              <span className="dify-monitor-head-actions">
+              <span className="wfc-monitor-head-actions">
                 <button
-                  className="dify-btn"
+                  className="wfc-btn"
                   type="button"
                   onClick={() => { void loadKbList(kbSelectedId ?? undefined) }}
                   disabled={kbLoading || kbBusy !== null}
                 >
                   {t('kb.refresh')}
                 </button>
-                <button className="dify-btn is-ghost" type="button" onClick={closeKb}>
+                <button className="wfc-btn is-ghost" type="button" onClick={closeKb}>
                   {t('kb.close')}
                 </button>
               </span>
             </div>
-            <div className="dify-kb-body">
-              {kbError && <div className="dify-banner is-error" role="alert">{kbError}</div>}
-              <div className="dify-kb-layout">
-                <aside className="dify-kb-side">
-                  <div className="dify-kb-section-title">{t('kb.title')} ({kbBases.length})</div>
-                  <div className="dify-kb-create">
+            <div className="wfc-kb-body">
+              {kbError && <div className="wfc-banner is-error" role="alert">{kbError}</div>}
+              <div className="wfc-kb-layout">
+                <aside className="wfc-kb-side">
+                  <div className="wfc-kb-section-title">{t('kb.title')} ({kbBases.length})</div>
+                  <div className="wfc-kb-create">
                     <input
                       value={kbNewName}
                       onChange={(event) => setKbNewName(event.target.value)}
@@ -3268,7 +3268,7 @@ function StudioPage({ locale }: StudioPageProps) {
                       aria-label={t('kb.description')}
                     />
                     <button
-                      className="dify-btn is-primary"
+                      className="wfc-btn is-primary"
                       type="button"
                       onClick={() => { void handleKbCreate() }}
                       disabled={kbBusy !== null}
@@ -3276,22 +3276,22 @@ function StudioPage({ locale }: StudioPageProps) {
                       {t('kb.create')}
                     </button>
                   </div>
-                  <div className="dify-kb-list">
+                  <div className="wfc-kb-list">
                     {kbLoading && kbBases.length === 0 ? (
-                      <div className="dify-run-empty">{t('kb.loading')}</div>
+                      <div className="wfc-run-empty">{t('kb.loading')}</div>
                     ) : kbBases.length === 0 ? (
-                      <div className="dify-run-empty">{t('kb.empty')}</div>
+                      <div className="wfc-run-empty">{t('kb.empty')}</div>
                     ) : (
                       kbBases.map((base) => (
                         <button
                           key={base.id}
                           type="button"
-                          className={`dify-kb-item${base.id === kbSelectedId ? ' is-active' : ''}`}
+                          className={`wfc-kb-item${base.id === kbSelectedId ? ' is-active' : ''}`}
                           onClick={() => selectKb(base.id)}
                           title={base.description || base.name}
                         >
-                          <span className="dify-kb-item-name">{base.name}</span>
-                          <span className="dify-kb-item-meta">
+                          <span className="wfc-kb-item-name">{base.name}</span>
+                          <span className="wfc-kb-item-meta">
                             {base.documentCount} docs · {base.chunkCount} {t('kb.chunks')}
                           </span>
                         </button>
@@ -3300,19 +3300,19 @@ function StudioPage({ locale }: StudioPageProps) {
                   </div>
                 </aside>
 
-                <section className="dify-kb-main">
+                <section className="wfc-kb-main">
                   {kbDetailLoading && !kbDetail ? (
-                    <div className="dify-run-empty">{t('kb.loading')}</div>
+                    <div className="wfc-run-empty">{t('kb.loading')}</div>
                   ) : kbDetail ? (
                     <>
-                      <div className="dify-kb-detail-head">
-                        <div className="dify-kb-detail-titles">
+                      <div className="wfc-kb-detail-head">
+                        <div className="wfc-kb-detail-titles">
                           <strong>{kbDetail.name}</strong>
                           {kbDetail.description && <span>{kbDetail.description}</span>}
                           <small>{kbDetail.documentCount} docs · {kbDetail.chunkCount} {t('kb.chunks')}</small>
                         </div>
                         <button
-                          className="dify-btn is-danger"
+                          className="wfc-btn is-danger"
                           type="button"
                           onClick={() => { void handleKbDelete() }}
                           disabled={kbBusy !== null}
@@ -3321,19 +3321,19 @@ function StudioPage({ locale }: StudioPageProps) {
                         </button>
                       </div>
 
-                      <div className="dify-kb-section-title">{t('kb.documents')} ({kbDetail.documents.length})</div>
-                      <div className="dify-kb-docs">
+                      <div className="wfc-kb-section-title">{t('kb.documents')} ({kbDetail.documents.length})</div>
+                      <div className="wfc-kb-docs">
                         {kbDetail.documents.length === 0 ? (
-                          <div className="dify-run-empty">{t('kb.noDocs')}</div>
+                          <div className="wfc-run-empty">{t('kb.noDocs')}</div>
                         ) : (
                           kbDetail.documents.map((doc) => (
-                            <div key={doc.id} className="dify-kb-doc">
-                              <div className="dify-kb-doc-info">
+                            <div key={doc.id} className="wfc-kb-doc">
+                              <div className="wfc-kb-doc-info">
                                 <strong>{doc.title}</strong>
                                 <small>{doc.chars} chars · {doc.chunks} {t('kb.chunks')}</small>
                               </div>
                               <button
-                                className="dify-btn is-ghost"
+                                className="wfc-btn is-ghost"
                                 type="button"
                                 onClick={() => { void handleKbDocDelete(doc.id) }}
                                 disabled={kbBusy !== null}
@@ -3345,9 +3345,9 @@ function StudioPage({ locale }: StudioPageProps) {
                         )}
                       </div>
 
-                      <div className="dify-kb-section-title">{t('kb.addDoc')}</div>
-                      <div className="dify-kb-form">
-                        <div className="dify-kb-form-tools">
+                      <div className="wfc-kb-section-title">{t('kb.addDoc')}</div>
+                      <div className="wfc-kb-form">
+                        <div className="wfc-kb-form-tools">
                           <input
                             ref={kbFileInputRef}
                             type="file"
@@ -3356,7 +3356,7 @@ function StudioPage({ locale }: StudioPageProps) {
                             onChange={(event) => { void handleKbFileChange(event) }}
                           />
                           <button
-                            className="dify-btn"
+                            className="wfc-btn"
                             type="button"
                             onClick={() => kbFileInputRef.current?.click()}
                             disabled={kbBusy !== null}
@@ -3379,7 +3379,7 @@ function StudioPage({ locale }: StudioPageProps) {
                           rows={5}
                         />
                         <button
-                          className="dify-btn is-primary"
+                          className="wfc-btn is-primary"
                           type="button"
                           onClick={() => { void handleKbDocAdd() }}
                           disabled={kbBusy !== null}
@@ -3388,15 +3388,15 @@ function StudioPage({ locale }: StudioPageProps) {
                         </button>
                       </div>
 
-                      <div className="dify-kb-section-title">{t('kb.testTitle')}</div>
-                      <div className="dify-kb-query">
+                      <div className="wfc-kb-section-title">{t('kb.testTitle')}</div>
+                      <div className="wfc-kb-query">
                         <input
                           value={kbQuery}
                           onChange={(event) => setKbQuery(event.target.value)}
                           placeholder={t('kb.queryPlaceholder')}
                           aria-label={t('kb.query')}
                         />
-                        <label className="dify-kb-topk">
+                        <label className="wfc-kb-topk">
                           <span>{t('kb.topK')}</span>
                           <input
                             type="number"
@@ -3408,7 +3408,7 @@ function StudioPage({ locale }: StudioPageProps) {
                           />
                         </label>
                         <button
-                          className="dify-btn is-primary"
+                          className="wfc-btn is-primary"
                           type="button"
                           onClick={() => { void handleKbQuery() }}
                           disabled={kbBusy !== null}
@@ -3417,23 +3417,23 @@ function StudioPage({ locale }: StudioPageProps) {
                         </button>
                       </div>
                       {kbResult && (
-                        <div className="dify-kb-results" ref={kbResultRef}>
-                          <div className="dify-kb-result-meta">
+                        <div className="wfc-kb-results" ref={kbResultRef}>
+                          <div className="wfc-kb-result-meta">
                             {kbResult.totalChunks} {t('kb.totalChunks')} · Top {kbResult.topK} · {kbResult.tookMs} ms
                           </div>
                           {kbResult.hits.length === 0 ? (
-                            <div className="dify-run-empty">{t('kb.noHits')}</div>
+                            <div className="wfc-run-empty">{t('kb.noHits')}</div>
                           ) : (
                             kbResult.hits.map((hit, index) => (
-                              <div key={`${hit.documentId}-${hit.chunkIndex}-${index}`} className="dify-kb-hit">
-                                <div className="dify-kb-hit-head">
-                                  <span className="dify-kb-hit-rank">#{index + 1}</span>
+                              <div key={`${hit.documentId}-${hit.chunkIndex}-${index}`} className="wfc-kb-hit">
+                                <div className="wfc-kb-hit-head">
+                                  <span className="wfc-kb-hit-rank">#{index + 1}</span>
                                   <strong>{hit.title}</strong>
-                                  <span className="dify-kb-hit-meta">
+                                  <span className="wfc-kb-hit-meta">
                                     chunk {hit.chunkIndex + 1} · {t('kb.score')} {hit.score.toFixed(3)}
                                   </span>
                                 </div>
-                                <div className="dify-kb-hit-text">{hit.text}</div>
+                                <div className="wfc-kb-hit-text">{hit.text}</div>
                               </div>
                             ))
                           )}
@@ -3441,7 +3441,7 @@ function StudioPage({ locale }: StudioPageProps) {
                       )}
                     </>
                   ) : (
-                    <div className="dify-run-empty">{t('kb.selectHint')}</div>
+                    <div className="wfc-run-empty">{t('kb.selectHint')}</div>
                   )}
                 </section>
               </div>
@@ -3451,27 +3451,27 @@ function StudioPage({ locale }: StudioPageProps) {
       )}
 
       {singleOpen && selectedNode && selectedData && (
-        <div className="dify-monitor-backdrop" role="presentation" onClick={closeSingle}>
+        <div className="wfc-monitor-backdrop" role="presentation" onClick={closeSingle}>
           <div
-            className="dify-single"
+            className="wfc-single"
             role="dialog"
             aria-modal="true"
             aria-label={t('single.title')}
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="dify-monitor-head">
-              <div className="dify-monitor-titles">
+            <div className="wfc-monitor-head">
+              <div className="wfc-monitor-titles">
                 <strong>{t('single.title')} · {selectedData.title}</strong>
                 <span>{t('single.desc')}</span>
               </div>
-              <span className="dify-monitor-head-actions">
-                <button className="dify-btn is-ghost" type="button" onClick={closeSingle}>
+              <span className="wfc-monitor-head-actions">
+                <button className="wfc-btn is-ghost" type="button" onClick={closeSingle}>
                   {t('single.cancel')}
                 </button>
               </span>
             </div>
-            <div className="dify-single-body">
-              <label className="dify-field">
+            <div className="wfc-single-body">
+              <label className="wfc-field">
                 <span>{t('single.input')}</span>
                 <textarea
                   value={singleInput}
@@ -3480,9 +3480,9 @@ function StudioPage({ locale }: StudioPageProps) {
                   placeholder="{{input}}"
                 />
               </label>
-              <p className="dify-inspector-hint">{t('single.note')}</p>
-              <div className="dify-single-actions">
-                <button className="dify-btn is-primary" type="button" onClick={confirmSingleRun} disabled={busy !== null}>
+              <p className="wfc-inspector-hint">{t('single.note')}</p>
+              <div className="wfc-single-actions">
+                <button className="wfc-btn is-primary" type="button" onClick={confirmSingleRun} disabled={busy !== null}>
                   {t('single.run')}
                 </button>
               </div>
@@ -3514,14 +3514,14 @@ export const inject = ['slots', 'locale']
  */
 export function apply(ctx: any): void {
   const locale = ctx.locale
-  ctx.effect(() => locale.register(NS, { zh, en }), 'dify-studio: locale dictionaries')
+  ctx.effect(() => locale.register(NS, { zh, en }), 'workflow-canvas: locale dictionaries')
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.dataset.plugin = 'dsh-dify-studio'
+    style.dataset.plugin = 'dsh-workflow-canvas'
     style.textContent = `${flowCss}\n${studioCss}`
     document.head.appendChild(style)
     return () => { style.remove() }
-  }, 'dify-studio: styles')
+  }, 'workflow-canvas: styles')
 
   const t = locale.bind(NS)
   const StudioPanel = () => (

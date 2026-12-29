@@ -48,8 +48,8 @@
 
 ### 1.5 持久化与安全
 
-- 数据目录：`$DSH_HOME/dify-studio/`；每工作流一个 JSON 文件或 SQLite；P1 先 JSON（保持可读），加 revision/updatedAt。
-- `/dify-studio` API：bootstrap/save/run + 新增 list/create/delete/duplicate/runHistory；参数校验/大小限制；保持同源校验。
+- 数据目录：`$DSH_HOME/workflow-canvas/`；每工作流一个 JSON 文件或 SQLite；P1 先 JSON（保持可读），加 revision/updatedAt。
+- `/workflow-canvas` API：bootstrap/save/run + 新增 list/create/delete/duplicate/runHistory；参数校验/大小限制；保持同源校验。
 - 代码/HTTP 节点的沙箱、SSRF、审批策略：默认保守（禁止外网或按 DSH 配置），写清楚限制。
 
 ## 2. P1 里程碑（建议）

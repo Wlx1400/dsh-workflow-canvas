@@ -132,7 +132,7 @@ const MAX_AGENT_TIMEOUT_MS = 600_000
 const STEP_WATCHER_INTERVAL_MS = 500
 /** Section order after DEPLOYMENT_PERSONA_SUFFIX (10200): custom instructions last. */
 const CUSTOM_SYSTEM_PROMPT_ORDER = 10_300
-const CUSTOM_SYSTEM_PROMPT_SECTION = 'dify-studio-agent-node'
+const CUSTOM_SYSTEM_PROMPT_SECTION = 'workflow-canvas-agent-node'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -358,9 +358,9 @@ export async function executeAgentNode(options: AgentNodeOptions): Promise<Agent
     }
     timer = setTimeout(() => {
       timedOut = true
-      cancelAgent('dify-studio agent node timeout')
+      cancelAgent('workflow-canvas agent node timeout')
     }, timeoutMs)
-    const onAbort = (): void => { cancelAgent('dify-studio workflow cancelled') }
+    const onAbort = (): void => { cancelAgent('workflow-canvas workflow cancelled') }
     externalSignal?.addEventListener('abort', onAbort, { once: true })
 
     // Soft step cap: poll the session log between steps and cancel once the cap
@@ -375,7 +375,7 @@ export async function executeAgentNode(options: AgentNodeOptions): Promise<Agent
             const steps = events.filter((event) => event.type === 'step/start').length
             if (steps > maxSteps) {
               stepLimitHit = true
-              cancelAgent(`dify-studio agent node step limit (${String(maxSteps)})`)
+              cancelAgent(`workflow-canvas agent node step limit (${String(maxSteps)})`)
               return
             }
           } catch {

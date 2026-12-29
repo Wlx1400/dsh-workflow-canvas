@@ -1,5 +1,5 @@
 /**
- * Dify DSL subset adapter for dsh-dify-studio.
+ * Dify DSL subset adapter for dsh-workflow-canvas.
  *
  * Converts between a Dify workflow DSL export (versions 0.1.0 - 0.7.0, the
  * `{version, kind:'app', app, workflow:{graph:{nodes,edges}}}` envelope) and

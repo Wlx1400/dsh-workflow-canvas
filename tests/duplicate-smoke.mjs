@@ -1,4 +1,4 @@
-// Duplicate-app smoke test: POST /dify-studio/duplicate.
+// Duplicate-app smoke test: POST /workflow-canvas/duplicate.
 // Verifies the copy result shape, name "<source> 副本", content equivalence
 // (excluding app.name), index/activeId update, source file immutability,
 // per-app independence, run-history isolation, error envelopes (missing /
@@ -14,8 +14,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const pluginPath = fileURLToPath(new URL('../lib/index.js', import.meta.url))
 const { apply } = await import(pathToFileURL(pluginPath).href)
 
-const dataDir = await mkdtemp(join(tmpdir(), 'dify-studio-duplicate-'))
-const virtualDir = await mkdtemp(join(tmpdir(), 'dify-studio-duplicate-virtual-'))
+const dataDir = await mkdtemp(join(tmpdir(), 'workflow-canvas-duplicate-'))
+const virtualDir = await mkdtemp(join(tmpdir(), 'workflow-canvas-duplicate-virtual-'))
 const disposers = []
 let route = null
 let routeVirtual = null
@@ -60,7 +60,7 @@ async function call(target, endpoint, args = {}, headers = { 'sec-fetch-site': '
   const body = Buffer.from(JSON.stringify({ args }))
   const req = Readable.from([body])
   req.method = 'POST'
-  req.url = `/dify-studio/${endpoint}`
+  req.url = `/workflow-canvas/${endpoint}`
   req.headers = { 'content-type': 'application/json', ...headers }
   const res = {
     status: 0,

@@ -1,9 +1,9 @@
 {
-  "name": "dsh-dify-studio",
+  "name": "dsh-workflow-canvas",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Dify-style workflow studio for DeepSeek Harness (independent native plugin; no Docker)",
+  "description": "DSH Workflow Canvas: native workflow canvas and node engine for DeepSeek Harness (independent plugin; no Docker)",
   "license": "UNLICENSED",
   "main": "lib/index.js",
   "exports": {

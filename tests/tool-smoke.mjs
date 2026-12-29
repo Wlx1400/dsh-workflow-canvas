@@ -1,4 +1,4 @@
-// Tool smoke test (P2 publish): the `dify_studio_run` DSH tool registered by apply().
+// Tool smoke test (P2 publish): the `workflow_canvas_run` DSH tool registered by apply().
 // Covers: registration shape + disposal, active/by-id/by-name runs, read-only
 // resolution (active unchanged), input override + Start default, empty-output
 // rendering, invalid-arg and pre-cancel rejects, run-history recording (source
@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const pluginPath = fileURLToPath(new URL('../lib/index.js', import.meta.url))
 const { apply } = await import(pathToFileURL(pluginPath).href)
 
-const dataDir = await mkdtemp(join(tmpdir(), 'dify-studio-tool-'))
+const dataDir = await mkdtemp(join(tmpdir(), 'workflow-canvas-tool-'))
 const disposers = []
 const registeredTools = []
 let toolUnregisters = 0
@@ -79,7 +79,7 @@ function callFor(state, endpoint, args = {}, headers = { 'sec-fetch-site': 'same
   const body = Buffer.from(JSON.stringify({ args }))
   const req = Readable.from([body])
   req.method = 'POST'
-  req.url = `/dify-studio/${endpoint}`
+  req.url = `/workflow-canvas/${endpoint}`
   req.headers = { 'content-type': 'application/json', ...headers }
   const res = {
     status: 0,
@@ -125,7 +125,7 @@ function llmWf(name, defaultInput) {
 assert.ok(main.state.route, 'local API route registered')
 assert.equal(registeredTools.length, 1, 'exactly one tool registered')
 const tool = registeredTools[0]
-assert.equal(tool.name, 'dify_studio_run')
+assert.equal(tool.name, 'workflow_canvas_run')
 assert.equal(typeof tool.description, 'string')
 assert.ok(tool.description.length > 0)
 assert.equal(tool.parameters.type, 'object')
@@ -294,7 +294,7 @@ assert.equal(cancelledRecord.error.code, 'RUN_CANCELLED')
 // ---------------------------------------------------------------------------
 // 10. Degraded tools services: missing / unsupported / throwing register.
 // ---------------------------------------------------------------------------
-const dirNoTools = await mkdtemp(join(tmpdir(), 'dify-studio-tool-none-'))
+const dirNoTools = await mkdtemp(join(tmpdir(), 'workflow-canvas-tool-none-'))
 const warnsNoTools = []
 const noTools = makeCtx(undefined, warnsNoTools)
 apply(noTools.ctx, { dataDir: dirNoTools, requestTimeoutMs: 5000 })
@@ -303,7 +303,7 @@ assert.equal(registeredTools.length, 1, 'no tool registered when the service is 
 assert.ok(warnsNoTools.some((message) => message.includes('tools')), 'missing tools service warns')
 await rm(dirNoTools, { recursive: true, force: true })
 
-const dirUnsupported = await mkdtemp(join(tmpdir(), 'dify-studio-tool-unsupported-'))
+const dirUnsupported = await mkdtemp(join(tmpdir(), 'workflow-canvas-tool-unsupported-'))
 const warnsUnsupported = []
 const unsupported = makeCtx({ /* no register method */ }, warnsUnsupported)
 apply(unsupported.ctx, { dataDir: dirUnsupported, requestTimeoutMs: 5000 })
@@ -311,13 +311,13 @@ assert.ok(unsupported.state.route, 'apply survives a tools object without regist
 assert.equal(registeredTools.length, 1, 'no tool registered when register is unsupported')
 await rm(dirUnsupported, { recursive: true, force: true })
 
-const dirThrowing = await mkdtemp(join(tmpdir(), 'dify-studio-tool-throwing-'))
+const dirThrowing = await mkdtemp(join(tmpdir(), 'workflow-canvas-tool-throwing-'))
 const warnsThrowing = []
 const throwing = makeCtx({ register() { throw new Error('tool name already registered') } }, warnsThrowing)
 apply(throwing.ctx, { dataDir: dirThrowing, requestTimeoutMs: 5000 })
 assert.ok(throwing.state.route, 'apply survives a throwing tools.register')
 assert.equal(registeredTools.length, 1, 'no tool registered when register throws')
-assert.ok(warnsThrowing.some((message) => message.includes('dify_studio_run') && message.includes('注册失败')), 'register failure warns with the tool name')
+assert.ok(warnsThrowing.some((message) => message.includes('workflow_canvas_run') && message.includes('注册失败')), 'register failure warns with the tool name')
 await rm(dirThrowing, { recursive: true, force: true })
 
 // ---------------------------------------------------------------------------

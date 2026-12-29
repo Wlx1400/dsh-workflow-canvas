@@ -5,7 +5,7 @@ Host 侧支持从「开始」节点沿真实活跃路径执行，并在指定的
 
 ## 端点参数
 
-`POST /dify-studio/run` 与 `POST /dify-studio/run-stream` 的请求体新增可选字段：
+`POST /workflow-canvas/run` 与 `POST /workflow-canvas/run-stream` 的请求体新增可选字段：
 
 ```json
 { "args": { "workflow": { ... }, "id": "...", "input": "...", "stopAtNodeId": "llm_1" } }

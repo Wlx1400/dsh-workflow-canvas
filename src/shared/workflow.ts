@@ -1,5 +1,5 @@
 /**
- * Dify-compatible workflow vocabulary for dsh-dify-studio.
+ * Dify-compatible workflow vocabulary for dsh-workflow-canvas.
  *
  * v0.2 adds graph-branching nodes (if-else), templates and variable assignment
  * on top of P0's Start -> LLM -> End. The field names follow Dify's workflow

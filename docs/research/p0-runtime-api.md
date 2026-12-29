@@ -1,4 +1,4 @@
-# dsh-dify-studio 运行时 API 查证笔记（P0）
+# dsh-workflow-canvas 运行时 API 查证笔记（P0）
 
 > 查证时间：2026-12-28（Asia/Shanghai）。只读研究，未修改任何 DSH profile/preset，未安装插件。
 > 运行版本：**0.4.0-rc.1**（cordis_inspect `Runtime.getVersion` 实测）。
@@ -13,8 +13,8 @@
 | 需求 | 推荐路线 | 置信度 |
 |---|---|---|
 | Host 调 LLM | `ctx.llm.stream(GenerateOptions)` 直接流式调用；默认模型用 `ctx.agentDefaultModel.currentSelection()` | 高（类型+README 双证据，未在本 profile 实跑） |
-| Client↔Host | `ctx.webServer.register({ kind:'prefix', path:'/dify-studio', handler })` + client 同源 fetch（visual-workflow 已验证模式）；**不要**走 Typert | 高（第三方插件 visual-workflow 生产验证） |
-| 持久化 | `cordis.patch.yml` 里 `dataDir: !!js dshHomePath('dify-studio')`，Host 代码 `fs.mkdir(recursive)` 后读写 JSON | 高（visual-workflow 同法生产验证） |
+| Client↔Host | `ctx.webServer.register({ kind:'prefix', path:'/workflow-canvas', handler })` + client 同源 fetch（visual-workflow 已验证模式）；**不要**走 Typert | 高（第三方插件 visual-workflow 生产验证） |
+| 持久化 | `cordis.patch.yml` 里 `dataDir: !!js dshHomePath('workflow-canvas')`，Host 代码 `fs.mkdir(recursive)` 后读写 JSON | 高（visual-workflow 同法生产验证） |
 | 主面板 | client 注册 `main` slot（自定义 key）+ `sidebar.panellist` 图标；点击侧栏行**自动**切换面板，无需额外调用 | 高（官方 schedule 插件 + live slot 契约双证据） |
 | 安装/热更新 | `plugin_manager install_bundle`（target=绝对包目录）；改文件后 `set_plugin enabled:true` 触发重组 | 高（官方 skill 文档） |
 
@@ -158,13 +158,13 @@ const info = await ctx.llm.resolveModelInfo('deepseek-official', 'deepseek-flash
 ```
 
 本安装已确认存在 `@deepseek-ai/dsh-llm-deepseek-api-key@0.4.0-rc.1`（package.json 实测）。其 provider 路由为 **`deepseek-official`**，默认目录模型 `deepseek-flash`（文本+图像）与 `deepseek-v4-pro`（纯文本），上下文 1,048,576（dsh-llm-deepseek README L36/L53/L62）；reasoningEffort 默认 `high`，取值 `off|low|high|max`（README L45/L59）。baseURL 默认 `https://api.deepseek.com/anthropic`（L57）。
-**注意**：本 profile 实际挂载了哪些 adapter 未实测（需运行时 `listProviders()` 确认）——dify-studio 应在运行时读 `listProviders()`/`currentSelection()`，不要硬编码 provider。
+**注意**：本 profile 实际挂载了哪些 adapter 未实测（需运行时 `listProviders()` 确认）——workflow-canvas 应在运行时读 `listProviders()`/`currentSelection()`，不要硬编码 provider。
 
 ### 1.6 直接 llm.stream vs 用 agents 跑一次 `[对比]`
 
 - **`ctx.llm.stream`（推荐 MVP）**：一次 provider 尝试、无会话日志、无工具、token 级流、代码 ~20 行。适合「给一段提示词拿一段文本」。限制：无重试执行（重试是 `dsh-llm-retry` 在 agent step 边界的事，README L184）；无工具循环；模型可见输入不经会话日志（practices.md 原则 1 针对的是「模型可见内容」——插件自有辅助调用不在会话日志义务内，README L66 明确允许 request-only 输入）。
 - **`ctx.agents.create()`（重）**：走完整 agent 循环（会话日志、工具、审批、压缩）。visual-workflow 的编排走这条（`src/host/agent/member-launcher.ts`，实测它**没有**直接调 `ctx.llm.stream`，而是经 agents 启动子代理，模型路由经 `agent.model.select()`/AgentOptions 注入，见 `model-selection.ts` L5-16 注释）。只有需要工具执行/多步/会话持久化时才值这个成本。
-- 结论：**dify-studio 的「跑一次 LLM」用 `ctx.llm.stream`；若以后要工作流节点带工具，再切 agents 通道。**
+- 结论：**workflow-canvas 的「跑一次 LLM」用 `ctx.llm.stream`；若以后要工作流节点带工具，再切 agents 通道。**
 
 ---
 
@@ -195,12 +195,12 @@ export interface WebResourceRoute {
 export function registerRoutes(ctx, host) {
   const webServer = ctx.get('webServer')
   if (!webServer || typeof webServer.register !== 'function') {
-    ctx.logger?.warn?.('[dify-studio] webServer unavailable, GUI API not mounted')
+    ctx.logger?.warn?.('[workflow-canvas] webServer unavailable, GUI API not mounted')
     return () => {}
   }
   return webServer.register({
     kind: 'prefix',
-    path: '/dify-studio',
+    path: '/workflow-canvas',
     async handler(req, res) {
       try {
         if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: { message: 'method not allowed; use POST' } }); return }
@@ -224,9 +224,9 @@ export function registerRoutes(ctx, host) {
 **Client 侧 fetch**（照抄 remote.ts L176-223 的要点）：
 ```js
 // 路径必须以 document.baseURI 为基准解析——官方 Web 注入 <base href="./"> 支持带路径前缀的反向代理；
-// 写死 '/dify-studio/...' 会绕过前缀（remote.ts L166-175 注释）。
+// 写死 '/workflow-canvas/...' 会绕过前缀（remote.ts L166-175 注释）。
 function studioPath(endpoint) {
-  const fallback = `/dify-studio/${endpoint}`
+  const fallback = `/workflow-canvas/${endpoint}`
   const base = typeof document !== 'undefined' ? document.baseURI : ''
   if (!base) return fallback
   try {
@@ -234,7 +234,7 @@ function studioPath(endpoint) {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return fallback
     if (!parsed.pathname.endsWith('/')) parsed.pathname += '/'
     parsed.search = ''; parsed.hash = ''
-    return new URL(`dify-studio/${endpoint}`, parsed).pathname
+    return new URL(`workflow-canvas/${endpoint}`, parsed).pathname
   } catch { return fallback }
 }
 
@@ -273,7 +273,7 @@ export async function call(endpoint, args = {}, { signal, timeoutMs = 120_000 } 
 - 「本 API 仅本机可信，无应用层鉴权——不校验 token、不校验会话身份」。
 - 只做两件收敛暴露面的事：① 来源校验 `guiRequestTrust`：有 `Sec-Fetch-Site` 时必须 `same-origin`/`none`（拒绝跨站，403）；无该头时有 `Origin` 则要求与 `Host` 一致或回环地址；curl/本地脚本无来源头放行。② 按端点的请求体上限（16KB/2MB/16MB/64MB 分级，http.ts L19-28）。
 - client 调用就是普通同源 `fetch`，无任何认证头。webServer 路由的 `auth` 字段不设即默认（visual-workflow 未设，浏览器实测可用）。
-- dify-studio 可照抄这套（把 `guiRequestTrust` 逻辑搬过来，约 20 行）。**若将来要进程级鉴权属架构变更**（routes.ts L12-13 原话）。
+- workflow-canvas 可照抄这套（把 `guiRequestTrust` 逻辑搬过来，约 20 行）。**若将来要进程级鉴权属架构变更**（routes.ts L12-13 原话）。
 
 ### 2.3 Typert Remote 对比 `[实测 typert 契约]`
 
@@ -284,7 +284,7 @@ export async function call(endpoint, args = {}, { signal, timeoutMs = 120_000 } 
 
 ### 2.4 用户操作双通道（可选，后续）
 
-user-actions.md：操作实现一次为 Host 服务方法；UI 经 client-callable Host 入口（如 session command `ctx.remote.commands.execute()`）调用；agent 工具用相同参数调同一方法。授权类操作（批准工具调用等）保持 user-only。dify-studio 的「运行工作流」类操作可按此模式同时暴露给 UI 和 agent 工具。
+user-actions.md：操作实现一次为 Host 服务方法；UI 经 client-callable Host 入口（如 session command `ctx.remote.commands.execute()`）调用；agent 工具用相同参数调同一方法。授权类操作（批准工具调用等）保持 user-only。workflow-canvas 的「运行工作流」类操作可按此模式同时暴露给 UI 和 agent 工具。
 
 ---
 
@@ -295,21 +295,21 @@ user-actions.md：操作实现一次为 Host 服务方法；UI 经 client-callab
 `cordis.patch.yml`（visual-workflow L12-16 原文注释）：
 ```yaml
 - insert:
-    - id: dify-studio            # 配置树中稳定行身份
-      name: dsh-dify-studio      # Loader 可解析的包名（package.json name）
+    - id: workflow-canvas            # 配置树中稳定行身份
+      name: dsh-workflow-canvas      # Loader 可解析的包名（package.json name）
       config:
         # dshHomePath 是 DSH 在 !!js 求值上下文注入的宿主 home 路径助手
         # （官方 packages/util/home-paths；dshHomePath(...segments) 拼接 DSH_HOME 与子段）
-        dataDir: !!js dshHomePath('dify-studio')
+        dataDir: !!js dshHomePath('workflow-canvas')
 ```
-- 解析结果：`$DSH_HOME/dify-studio`；本机 `DSH_HOME=C:\Users\wlx20\.dsh`（pwsh 实测）→ **`C:\Users\wlx20\.dsh\dify-studio`** `[推断：DSH_HOME 实测 + 注释语义]`。
+- 解析结果：`$DSH_HOME/workflow-canvas`；本机 `DSH_HOME=C:\Users\wlx20\.dsh`（pwsh 实测）→ **`C:\Users\wlx20\.dsh\workflow-canvas`** `[推断：DSH_HOME 实测 + 注释语义]`。
 - `dshHomePath` 的具体包位置未在读到的路径下找到（`@deepseek-ai/dsh-util-home-paths` 不存在）`[未验证包名]`，但机制由 visual-workflow 生产使用证实（其注释 L14-16 + docs/archive 引用）。**照抄写法即可，不需要知道包名。**
 
 ### 3.2 Host 侧读写 `[源码]`
 
 - Config schema 必须声明 `dataDir`（visual-workflow `src/host/config.ts` L23/L61：`dataDir: z.string().default('')`；host 根校验非空，`visual-workflow-host.ts` L565-568：「dataDir 必须非空：真实运行由 patch 层的 dshHomePath 在 Loader 求值期解析」，空则抛错）。
 - 目录创建：首次使用幂等 `fs.mkdir(dir, { recursive: true })`（visual-workflow task-store.ts L59 注释「init 由 FlowStore 幂等建目录」）。
-- 落盘形态参考：单文件 JSON 原子写 + 文件锁（embedding/indexer.ts L5）、SQLite（assets.db）、子目录规划（storage/storage-paths.ts L9）。dify-studio 用「JSON 文件 + 原子写（写临时文件再 rename）」即够。
+- 落盘形态参考：单文件 JSON 原子写 + 文件锁（embedding/indexer.ts L5）、SQLite（assets.db）、子目录规划（storage/storage-paths.ts L9）。workflow-canvas 用「JSON 文件 + 原子写（写临时文件再 rename）」即够。
 - **权限注意**：dataDir 在用户 home（`~/.dsh/`）下，无沙箱限制；不要写 profile 的 `cordis.patch.yml` 本身（configuration.md L3：那是用户的文件）；配置变更走 `configEditor` 服务（configuration.md L5-10），密钥走 `ctx.credentials.modifyRecord()`（configuration.md L11）。
 
 ### 3.3 配置编辑与密钥 `[源码，configuration.md]`
@@ -372,7 +372,7 @@ live 契约（cordis_inspect client Slots.listSubTree root=`main`）：
 
 注册写法（照抄官方 schedule `src/client/index.ts` L200-229）：
 ```tsx
-const PANEL_ID = 'dify-studio'   // schedule 用 'schedules' as MainPanelId（L44）；自定义 key 是开放字符串（live keyDomain），无需 as 转换
+const PANEL_ID = 'workflow-canvas'   // schedule 用 'schedules' as MainPanelId（L44）；自定义 key 是开放字符串（live keyDomain），无需 as 转换
 
 // apply(ctx) 内：
 yield ctx.slots.inject('main', () => ctx.slots.register({
@@ -398,7 +398,7 @@ yield ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
 
 ### 4.4 其他注意 `[源码]`
 
-- schedule 把所有注册包在 `ctx.remoteAccess.whenAccess('schedule/catalog', function* () {...})`（index.ts L102）——访问门控，dify-studio 可不用或照抄。
+- schedule 把所有注册包在 `ctx.remoteAccess.whenAccess('schedule/catalog', function* () {...})`（index.ts L102）——访问门控，workflow-canvas 可不用或照抄。
 - locale：`ctx.effect(() => ctx.locale.register(NS, { zh, en, ... }), 'name')`（index.ts L84）；UI 文本走 locale 服务，不硬编码。
 - 样式用 `--dsw-alias-*` 主题 token（practices.md L35），不要 iframe 挂 HTML 页（L34），不要 require 官方 client 包（L36：`dsh.client.inject` 只排序激活，模块加载会炸槽）。
 - 可选 `sidebar.panellist.trailing`（同 id，计数等内嵌内容，README L44）、`sidebar.panellist.actions`（More 菜单，L46）。
@@ -411,7 +411,7 @@ yield ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
 
 1. **包准备**：workspace 内普通目录；`package.json` 声明 `dsh.bundle.patch`、`dsh.client`、`exports`（`.`/`./client`/`./locale/*.json`/`./icon`/`./package.json`）、`files`、`engines.dsh`。
    - **engines.dsh 写法**（dsh-version.md L5-9）：运行版本 `0.4.0-rc.1` 作下界、原样带 prerelease 后缀：`"^0.4.0-rc.1"`——它接受 `0.4.0-rc.1`/`0.4.0`/`0.4.9`，不接受 `0.5.0`。`^0.4.0`（无后缀）会**拒绝** rc.1。空/非法/`workspace:` 范围拒绝一切版本。
-   - 参考教训：visual-workflow 声明 `">=0.3.0-rc.3 <0.4.0"`（package.json L34）——**不覆盖 0.4.0-rc.1**，在 0.4.0 上装会被拒（`incompatible-version`）。dify-studio 别学。
+   - 参考教训：visual-workflow 声明 `">=0.3.0-rc.3 <0.4.0"`（package.json L34）——**不覆盖 0.4.0-rc.1**，在 0.4.0 上装会被拒（`incompatible-version`）。workflow-canvas 别学。
    - 显示元数据清单（host-plugin.md L42-48）：locale 的 `meta.title`/`meta.description`（纯文本、句首大写）、可选 `meta.detail`（Markdown，≤1MiB）、原创/可再分发 icon（≤256KiB，SVG/PNG/JPEG/WebP，拒绝绝对路径/URL/包外符号链接）。第三方命名避开 `@deepseek`/`@deepseek-ai` 等官方样式（L37）。
 2. **安装**：`plugin_manager` `action: install_bundle`，`target` = 包目录绝对路径。**不要**手写 profile 的 package.json/cordis.patch.yml、不要在 `$DSH_HOME` 下建包、不要在 profile 目录跑 pnpm（plugin-development.md L5）——install_bundle 全做了。构建脚本只在用户明确批准后传 `approvedBuilds`（host-plugin.md L83）。
 3. **生效判定**：看返回的 `application` 字段——`applied` 才是已生效；`failed` 要诊断；`overridden` 是更高优先层覆盖；`restart-required` 是未生效（host-plugin.md L85、plugin-development.md L20）。**不要**用日志/进程列表/页面 boot payload 判断。新行用免审批的 `cordis_inspect`（Config.listConfigs 按 name 过滤）确认，不用 list_plugins。
@@ -435,9 +435,9 @@ yield ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
 - 本 profile 实际挂载的 LLM adapter 与当前默认模型选择（需运行时 `ctx.llm.listProviders()`/`currentSelection()`；笔记未实跑——只读约束下未调用业务服务）。
 - `ctx.llm.stream` 端到端实跑（类型与 README 双重保证，未在本机发真实请求）。
 - `dshHomePath` 的宿主包名/实现位置（机制由 visual-workflow 证实，包文件未在预期路径找到）。
-- `dify-studio` dataDir 实际解析路径（推断 `C:\Users\wlx20\.dsh\dify-studio`，未建目录验证）。
+- `workflow-canvas` dataDir 实际解析路径（推断 `C:\Users\wlx20\.dsh\workflow-canvas`，未建目录验证）。
 - `registerUi` 注册 API 的形状（main slot 第三方 occupant 用了它，未深查）。
-- SSE 流式端点在 dify-studio 场景的端到端行为（visual-workflow serviceDebug 模式存在，未逐项验证其帧格式细节）。
+- SSE 流式端点在 workflow-canvas 场景的端到端行为（visual-workflow serviceDebug 模式存在，未逐项验证其帧格式细节）。
 - Client HMR 对 `lib/client.js` 变化的具体时序（文档保证，未实测）。
 
 ## 7. 关键文件索引（证据锚点）

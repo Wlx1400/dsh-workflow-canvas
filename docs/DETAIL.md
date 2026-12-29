@@ -1,6 +1,6 @@
-# Dify Studio
+# DSH Workflow Canvas
 
-Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工作流画布，并直接使用 DSH 的模型服务运行，不需要 Docker、PostgreSQL、Redis 或额外的 Python 服务。
+DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工作流画布，并直接使用 DSH 的模型服务运行，不需要 Docker、PostgreSQL、Redis 或额外的 Python 服务。
 
 本插件与 `dsh-visual-workflow` 完全独立：不共享代码、服务、数据目录或界面入口。
 
@@ -34,16 +34,16 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 - **单节点调试（运行到此节点）**：选中节点后点击 Inspector 的「▶ 运行到此节点」；从「开始」沿真实路径执行到目标节点即停止，不执行后续节点、不写入运行历史；运行面板显示「运行到此节点 · 节点名」与提示，并只列出已执行到的步骤。实现为「从开始运行到目标节点」，不是孤立执行单个节点。详见 [NODE-DEBUG.md](./NODE-DEBUG.md)。
 - **仅运行节点**：Inspector 的「▶ 仅运行节点」打开输入弹窗（预填 Start 默认输入，可修改）；只执行当前节点，不执行上游/下游，variables/outputs 为空（引用上游会报错）；不做图校验；不写入运行历史；结果显示「仅运行节点 · 节点名」与单步输出（流式/取消可用）。详见 [SINGLE-NODE.md](./SINGLE-NODE.md)。
 - **运行监控（P2 基础版）**：工具栏「监控」打开只读聚合面板，展示总运行次数/成功率/平均耗时/Token 总量（输入/输出）、按工作流的运行数/成功率/平均耗时/Token/最近运行，以及跨工作流最近运行（状态、应用、时间、耗时、输出/错误预览）；支持刷新、`Esc`/遮罩关闭。数据来自保留的运行历史，面板不写任何数据。详见 [MONITOR.md](./MONITOR.md)。
-- **发布为 DSH 工具（P2）**：插件加载时通过 `ctx.tools.register` 注册 `dify_studio_run`——Agent 可按工作流 id/精确名称（或省略=当前激活工作流）运行已保存工作流并可传 `input`；返回最终输出、步数、耗时与可选 token 用量；工具调用写入运行历史/监控（source 记为 `run`），只读解析、不切换 active 应用、尊重取消 signal；不新增外部 HTTP 接口，鉴权沿用 DSH 工具管线。详见 [PUBLISH.md](./PUBLISH.md)。
+- **发布为 DSH 工具（P2）**：插件加载时通过 `ctx.tools.register` 注册 `workflow_canvas_run`——Agent 可按工作流 id/精确名称（或省略=当前激活工作流）运行已保存工作流并可传 `input`；返回最终输出、步数、耗时与可选 token 用量；工具调用写入运行历史/监控（source 记为 `run`），只读解析、不切换 active 应用、尊重取消 signal；不新增外部 HTTP 接口，鉴权沿用 DSH 工具管线。详见 [PUBLISH.md](./PUBLISH.md)。
 - **本地知识库（P2 基础版）**：工具栏「知识库」管理本地知识库——创建/删除知识库、添加/删除文档（粘贴或读取 `.txt/.md/.json/.csv/.log` 文本文件，≤300k 字符；约 450 字分块、80 字重叠）、检索测试（BM25 词法检索、Top K 1–10，展示命中块、chunk 序号、得分与耗时）；数据存 `knowledge/`，与工作流/运行数据隔离。v1 为纯词法检索（无 embedding/向量）；工作流「知识检索」节点已接入。详见 [KNOWLEDGE.md](./KNOWLEDGE.md)、[KNOWLEDGE-NODE.md](./KNOWLEDGE-NODE.md)。
 - **多工作流**：顶部应用下拉切换、可编辑名称、新建、复制（生成「X 副本」并切换，不含运行历史）、删除（确认后）；
-  存储为 `$DSH_HOME/dify-studio/index.json`（activeId + apps）与 `workflows/<id>.json`；旧的单文件 `workflow.json` 首次打开时自动迁移为 `workflows/default.json`（旧文件保留备份）。
-- **Dify DSL 导入/导出**：顶部「导入 DSL」选择 `.yml/.yaml/.json`（YAML 解析后经 Host 适配为当前画布，未保存状态）；「导出 DSL」由 Host 生成 Dify 0.7.0 子集 YAML 并写入 `$DSH_HOME/dify-studio/exports/<name>-<timestamp>.dify.yml`，底部状态显示路径；有损项在顶部 banner 提示。支持范围与限制见 [DIFY-DSL.md](./DIFY-DSL.md)。
+  存储为 `$DSH_HOME/workflow-canvas/index.json`（activeId + apps）与 `workflows/<id>.json`；旧的单文件 `workflow.json` 首次打开时自动迁移为 `workflows/default.json`（旧文件保留备份）。
+- **Dify DSL 导入/导出**：顶部「导入 DSL」选择 `.yml/.yaml/.json`（YAML 解析后经 Host 适配为当前画布，未保存状态）；「导出 DSL」由 Host 生成 Dify 0.7.0 子集 YAML 并写入 `$DSH_HOME/workflow-canvas/exports/<name>-<timestamp>.dify.yml`，底部状态显示路径；有损项在顶部 banner 提示。支持范围与限制见 [DIFY-DSL.md](./DIFY-DSL.md)。
 - **撤销/重做**：覆盖节点/连线增删、拖动位置、节点属性编辑、工作流重命名与导入替换后的画布状态；350 ms 防抖合并连续输入，最多 50 步；`Ctrl/Cmd+Z` 撤销，`Ctrl/Cmd+Shift+Z` 或 `Ctrl/Cmd+Y` 重做；输入框/文本域/下拉框聚焦时让给原生文本撤销；加载/运行中禁用，切换/重载/新建/导入会重置历史；历史仅存于当前页面内存，不持久化。
 
 ## 怎么打开
 
-安装并启用后，点击左侧栏的 **Dify Studio** 图标，主区域会打开工作台。
+安装并启用后，点击左侧栏的 **DSH Workflow Canvas** 图标，主区域会打开工作台。
 
 ## 操作
 
@@ -63,7 +63,7 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 10. 运行中可点击工具栏 **停止** 或运行面板 **停止运行** 中止流式运行；取消的运行会以失败记录进入历史（`RUN_CANCELLED`）。
 11. 点击工具栏 **监控** 查看聚合运行统计与最近运行；可刷新，按 `Esc` 或点击遮罩关闭。
 12. 点击工具栏 **知识库** 创建/管理知识库与文档，并在「检索测试」中验证命中效果；知识库操作不影响当前工作流/运行数据。
-13. 无需界面开关：插件启用后自动注册 DSH 工具 `dify_studio_run`，Agent 可直接调用（如「用 dify_studio_run 运行工作流 X，输入 …」）；在 DSH 工具列表中确认可见即可。
+13. 无需界面开关：插件启用后自动注册 DSH 工具 `workflow_canvas_run`，Agent 可直接调用（如「用 workflow_canvas_run 运行工作流 X，输入 …」）；在 DSH 工具列表中确认可见即可。
 14. 选中节点后可用 **▶ 仅运行节点** 只跑该节点（输入弹窗可改写，不跑上下游、不写历史）；用 **▶ 运行到此节点** 则按真实上游上下文执行到该节点。
 
 ## 当前限制（后续阶段补充）
@@ -84,9 +84,9 @@ Dify Studio 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风格的工�
 
 ## 设计说明
 
-- Host：Node/TypeScript，在 DSH 进程内运行；`webServer` 注册 `/dify-studio` 本地 API；`ctx.get('llm')` 调用 DSH LLM 流式接口；图模型与变量解析在 `src/shared/workflow.ts`、`src/host/template.ts`、`src/host/nodes.ts`、`src/host/engine.ts`。
+- Host：Node/TypeScript，在 DSH 进程内运行；`webServer` 注册 `/workflow-canvas` 本地 API；`ctx.get('llm')` 调用 DSH LLM 流式接口；图模型与变量解析在 `src/shared/workflow.ts`、`src/host/template.ts`、`src/host/nodes.ts`、`src/host/engine.ts`。
 - Client：React 19 + `@xyflow/react`（React Flow 12）；CSS 使用 DSH 主题 token（`--dsw-alias-*`）；文案走 Client locale 服务。
-- 数据：`$DSH_HOME/dify-studio/`（`index.json`、`workflows/`、`runs/`、`knowledge/`、`exports/`、迁移前遗留的 `workflow.json`）；不写 DSH session log。
+- 数据：`$DSH_HOME/workflow-canvas/`（`index.json`、`workflows/`、`runs/`、`knowledge/`、`exports/`、迁移前遗留的 `workflow.json`）；不写 DSH session log。
 - 本插件当前使用 `ctx.get(...)` 运行时解析服务，不引入 `@deepseek-ai/*` 编译期依赖。
 
 ## 免责声明

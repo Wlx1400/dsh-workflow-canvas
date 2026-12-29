@@ -1,9 +1,9 @@
-# DSH mount layer for dsh-dify-studio (independent plugin).
-# dataDir defaults to $DSH_HOME/dify-studio; it never shares storage with
+# DSH mount layer for dsh-workflow-canvas (independent plugin).
+# dataDir defaults to $DSH_HOME/workflow-canvas; it never shares storage with
 # dsh-visual-workflow (~/.dsh/visual-workflow).
 - insert:
-    - id: dify-studio
-      name: dsh-dify-studio
+    - id: workflow-canvas
+      name: dsh-workflow-canvas
       config:
-        dataDir: !!js dshHomePath('dify-studio')
+        dataDir: !!js dshHomePath('workflow-canvas')
         requestTimeoutMs: 180000

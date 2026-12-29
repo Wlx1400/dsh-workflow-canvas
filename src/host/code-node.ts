@@ -39,7 +39,7 @@ export interface CodeNodeResult {
   fields: Record<string, string>
 }
 
-const RESULT_MARKER = '\n__DIFY_STUDIO_RESULT__'
+const RESULT_MARKER = '\n__WORKFLOW_CANVAS_RESULT__'
 const MAX_STDOUT_BYTES = 2 * 1024 * 1024
 const MAX_STDERR_BYTES = 512 * 1024
 const MAX_CODE_TIMEOUT_MS = 60_000
@@ -115,11 +115,11 @@ async function resolveRuntime(
   const candidates: string[] = []
   if (kind === 'python') {
     if (config.pythonPath) candidates.push(config.pythonPath)
-    if (process.env.DIFY_STUDIO_PYTHON) candidates.push(process.env.DIFY_STUDIO_PYTHON)
+    if (process.env.WORKFLOW_CANVAS_PYTHON) candidates.push(process.env.WORKFLOW_CANVAS_PYTHON)
     candidates.push(...(await runtimeCandidates()).python)
   } else {
     if (config.nodePath) candidates.push(config.nodePath)
-    if (process.env.DIFY_STUDIO_NODE) candidates.push(process.env.DIFY_STUDIO_NODE)
+    if (process.env.WORKFLOW_CANVAS_NODE) candidates.push(process.env.WORKFLOW_CANVAS_NODE)
     candidates.push(...(await runtimeCandidates()).node)
   }
   for (const candidate of candidates) {
@@ -174,14 +174,14 @@ function pythonScript(code: string): string {
     '',
     code,
     '',
-    'def __dify_studio_main__():',
+    'def __workflow_canvas_main__():',
     '    raw = sys.stdin.read()',
     '    payload = json.loads(raw) if raw.strip() else {}',
     '    result = main(payload)',
-    '    sys.stdout.write("\\n__DIFY_STUDIO_RESULT__" + json.dumps(result, ensure_ascii=False) + "\\n")',
+    '    sys.stdout.write("\\n__WORKFLOW_CANVAS_RESULT__" + json.dumps(result, ensure_ascii=False) + "\\n")',
     '',
     'if __name__ == "__main__":',
-    '    __dify_studio_main__()',
+    '    __workflow_canvas_main__()',
     '',
   ].join('\n')
 }
@@ -195,7 +195,7 @@ function javascriptScript(code: string): string {
     '  const raw = fs.readFileSync(0, "utf8");',
     '  const inputs = raw.trim() ? JSON.parse(raw) : {};',
     '  const result = await main(inputs);',
-    '  process.stdout.write("\\n__DIFY_STUDIO_RESULT__" + JSON.stringify(result) + "\\n");',
+    '  process.stdout.write("\\n__WORKFLOW_CANVAS_RESULT__" + JSON.stringify(result) + "\\n");',
     '})().catch((error) => {',
     '  console.error(error && error.stack ? error.stack : String(error));',
     '  process.exit(1);',

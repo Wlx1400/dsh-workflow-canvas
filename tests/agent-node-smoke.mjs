@@ -146,7 +146,7 @@ async function expectCode(promise, code, status) {
   assert.equal(state.createdOptions.agentOptions.model, 'm1')
   assert.equal(state.createdOptions.agentOptions.reasoningEffort, 'high')
   assert.equal(state.sections.length, 1)
-  assert.equal(state.sections[0].name, 'dify-studio-agent-node')
+  assert.equal(state.sections[0].name, 'workflow-canvas-agent-node')
   assert.equal(state.sections[0].text, 'be brief')
   assert.equal(state.sections[0].interpolate, false)
   assert.deepEqual(state.mountCalls, [[true, 'standard']])

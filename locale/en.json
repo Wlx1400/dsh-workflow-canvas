@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Dify Studio",
-    "description": "A visual workflow canvas inside DSH (Dify-style). P0: Start → LLM → End. Independent plugin; no Docker required.",
+    "title": "DSH Workflow Canvas",
+    "description": "A visual workflow canvas and node engine inside DSH. Independent plugin; no Docker required.",
     "detail": "docs/DETAIL.md"
   }
 }

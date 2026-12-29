@@ -1,4 +1,4 @@
-// Run-history smoke test: per-app run persistence + /dify-studio/run-history API.
+// Run-history smoke test: per-app run persistence + /workflow-canvas/run-history API.
 // Verifies recording on /run and /run-stream (success and failure), newest-first
 // ordering, limit clamping, the 20-record cap, clear, multi-app isolation,
 // delete cleanup, input truncation, and corrupt-file tolerance.
@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const pluginPath = fileURLToPath(new URL('../lib/index.js', import.meta.url))
 const { apply } = await import(pathToFileURL(pluginPath).href)
 
-const dataDir = await mkdtemp(join(tmpdir(), 'dify-studio-history-'))
+const dataDir = await mkdtemp(join(tmpdir(), 'workflow-canvas-history-'))
 let route = null
 const disposers = []
 let llmShouldFail = false
@@ -59,7 +59,7 @@ async function call(endpoint, args = {}, headers = { 'sec-fetch-site': 'same-ori
   const body = Buffer.from(JSON.stringify({ args }))
   const req = Readable.from([body])
   req.method = 'POST'
-  req.url = `/dify-studio/${endpoint}`
+  req.url = `/workflow-canvas/${endpoint}`
   req.headers = { 'content-type': 'application/json', ...headers }
   const res = {
     status: 0,
@@ -75,7 +75,7 @@ async function callStream(endpoint, args = {}) {
   const body = Buffer.from(JSON.stringify({ args }))
   const req = Readable.from([body])
   req.method = 'POST'
-  req.url = `/dify-studio/${endpoint}`
+  req.url = `/workflow-canvas/${endpoint}`
   req.headers = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }
   const res = {
     status: 0,

@@ -4,7 +4,7 @@ import type { RunRecordInput, StudioHostConfig, StudioStore } from './storage'
 import type { StudioRunResult, StudioWorkflow } from '../shared/workflow'
 
 /**
- * DSH tool half of dsh-dify-studio (P2 publish): registers `dify_studio_run`,
+ * DSH tool half of dsh-workflow-canvas (P2 publish): registers `workflow_canvas_run`,
  * letting agents run a saved workflow through the DSH tool pipeline instead of
  * any external HTTP surface. Registration is optional: a missing or failing
  * `tools` service only warns and never blocks the plugin or its local API.
@@ -18,7 +18,7 @@ import type { StudioRunResult, StudioWorkflow } from '../shared/workflow'
  *    full per-step details stay out of the tool result.
  */
 
-export const TOOL_NAME = 'dify_studio_run'
+export const TOOL_NAME = 'workflow_canvas_run'
 
 /** Hard cap for one tool call; matches the agent-node timeout ceiling (600 s). */
 export const TOOL_TIMEOUT_MS = 600_000
@@ -219,7 +219,7 @@ function buildDefinition(
 ): ToolDefinition {
   return {
     name: TOOL_NAME,
-    description: '运行一个已保存的 Dify Studio 工作流并返回最终输出；可按 id 或精确名称选择，省略则运行当前激活工作流。',
+    description: '运行 DSH Workflow Canvas 中已保存的工作流并返回最终输出；可按 id 或精确名称选择，省略则运行当前激活工作流。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -264,7 +264,7 @@ function buildDefinition(
 }
 
 /**
- * Register `dify_studio_run` with the DSH tools service. Returns the disposer.
+ * Register `workflow_canvas_run` with the DSH tools service. Returns the disposer.
  * A missing/unsupported `tools` service or a failing register() (e.g. duplicate
  * name) only warns via ctx.logger and returns a noop disposer, so plugin load
  * and the local API are never affected.
@@ -277,7 +277,7 @@ export function registerWorkflowTool(
   const noop = (): void => {}
   const tools = toolsServiceOf(ctx)
   if (!tools) {
-    ctx.logger?.warn?.('[dify-studio] tools 服务不可用，工具 dify_studio_run 未注册（插件其余功能不受影响）')
+    ctx.logger?.warn?.('[workflow-canvas] tools 服务不可用，工具 workflow_canvas_run 未注册（插件其余功能不受影响）')
     return noop
   }
   let dispose: (() => void) | undefined
@@ -285,7 +285,7 @@ export function registerWorkflowTool(
     dispose = tools.register(buildDefinition(ctx, config, store))
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    ctx.logger?.warn?.(`[dify-studio] 工具 ${TOOL_NAME} 注册失败（重名或实现异常），已跳过：${message}`)
+    ctx.logger?.warn?.(`[workflow-canvas] 工具 ${TOOL_NAME} 注册失败（重名或实现异常），已跳过：${message}`)
     return noop
   }
   return () => {

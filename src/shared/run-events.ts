@@ -2,7 +2,7 @@ import type { StudioNodeKind, StudioRunResult, StudioRunStep } from './workflow'
 
 /**
  * Streaming run events emitted by the Host NDJSON endpoint
- * `POST /dify-studio/run-stream` (one JSON object per line).
+ * `POST /workflow-canvas/run-stream` (one JSON object per line).
  *
  * Event order for a successful run:
  *   run-start -> (node-start -> node-token* -> node-end)* -> run-end

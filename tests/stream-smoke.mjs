@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const pluginPath = fileURLToPath(new URL('../lib/index.js', import.meta.url))
 const { apply } = await import(pathToFileURL(pluginPath).href)
 
-const dataDir = await mkdtemp(join(tmpdir(), 'dify-studio-stream-'))
+const dataDir = await mkdtemp(join(tmpdir(), 'workflow-canvas-stream-'))
 const disposers = []
 let route = null
 let llmShouldFail = false
@@ -60,7 +60,7 @@ async function call(endpoint, args = {}, opts = {}) {
   const body = Buffer.from(opts.rawBody !== undefined ? opts.rawBody : JSON.stringify({ args }))
   const req = Readable.from([body])
   req.method = 'POST'
-  req.url = `/dify-studio/${endpoint}`
+  req.url = `/workflow-canvas/${endpoint}`
   req.headers = { 'content-type': 'application/json', ...(opts.headers ?? { 'sec-fetch-site': 'same-origin' }) }
   // The fake mirrors Node semantics: write must be invoked as a method (this-bound)
   // by the host, so relying on `this` here also guards against unbound capture.

@@ -16,7 +16,7 @@ let registered = null
 const fakeWindow = { __ModuleLoader__: { load: (row) => { registered = row } } }
 const source = readFileSync(resolve(ROOT, 'lib/client.js'), 'utf8')
 new Function('window', source)(fakeWindow)
-if (!registered || registered.id !== 'dsh-dify-studio') {
+if (!registered || registered.id !== 'dsh-workflow-canvas') {
   throw new Error(`registration failed: ${JSON.stringify(registered?.id)}`)
 }
 const exports = registered.factory((id) => {

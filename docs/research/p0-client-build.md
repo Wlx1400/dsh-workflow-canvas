@@ -1,6 +1,6 @@
 # P0 笔记：DSH 独立插件 Client 构建工具链验证（esbuild 路线）
 
-日期：2026-12-28 ｜ 状态：**esbuild 路线可行，已全链路验证** ｜ spike 目录：`F:\分区1\dsh-dify-studio-spike`
+日期：2026-12-28 ｜ 状态：**esbuild 路线可行，已全链路验证** ｜ spike 目录：`F:\分区1\dsh-workflow-canvas-spike`
 
 ## 1. 环境与版本
 
@@ -29,7 +29,7 @@ $env:PATH="$nodeDir;$env:PATH"
 要点：
 
 1. **产物形态**：CJS bundle，banner/footer 包裹成
-   `window.__ModuleLoader__.load({ id: 'dsh-dify-studio', factory: (require) => { ...; return module.exports; } });`
+   `window.__ModuleLoader__.load({ id: 'dsh-workflow-canvas', factory: (require) => { ...; return module.exports; } });`
    - `id` 必须等于 package.json 包名（加载器按包名对账）。
    - banner 先定义 `var module = { exports: {} }; var exports = module.exports;` 并给 exports 打
      `Symbol.toStringTag='Module'`（loader 按 ESM 命名空间处理导出，缺省则 apply 装配契约失效）。
@@ -52,7 +52,7 @@ $env:PATH="$nodeDir;$env:PATH"
 | `node scripts/build-client.mjs` | exit 0，~110ms |
 | client.js 体积 | **208,266 bytes（203.4 KB，minified）** |
 | 残留 require 扫描 | 仅 `react`、`react/jsx-runtime`、`react-dom` 三个宿主 id（react-dom/client、@tanstack/react-virtual 未被示例用到）；**无未解析 require** |
-| smoke（scripts/smoke-client.mjs） | Node 内模拟 `window.__ModuleLoader__` + 模块表执行 factory：注册 id 正确、exports = `DifyStudioPanel, apply, default`，exit 0 |
+| smoke（scripts/smoke-client.mjs） | Node 内模拟 `window.__ModuleLoader__` + 模块表执行 factory：注册 id 正确、exports = `WorkflowCanvasPanel, apply, default`，exit 0 |
 | `tsc --noEmit` | exit 0（注意：`pnpm exec tsc` 会因 PATH 无 node 失败，直接用 bundled node 跑 `node node_modules\typescript\bin\tsc`） |
 
 ## 4. DSH 加载注意点（调研结论）
@@ -71,7 +71,7 @@ $env:PATH="$nodeDir;$env:PATH"
 
 ```js
 ctx.slots.inject('main', () => ctx.slots.register(
-  { name: 'main', id: 'dsh-dify-studio', order: 5 }, DifyStudioPanel))
+  { name: 'main', id: 'dsh-workflow-canvas', order: 5 }, WorkflowCanvasPanel))
 // sidebar 面板同理走 sidebar.panellist 槽
 ```
 

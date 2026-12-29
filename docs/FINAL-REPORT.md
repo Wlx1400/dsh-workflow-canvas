@@ -1,13 +1,13 @@
-# dsh-dify-studio — 阶段交付报告
+# DSH Workflow Canvas — 阶段交付报告
 
-> 日期：2026-12-29 · 环境：DSH Desktop `0.4.0-rc.1`（Windows）· 仓库：`F:\分区2\dsh-plugins\dsh-dify-studio`
+> 日期：2026-12-29 · 环境：DSH Desktop `0.4.0-rc.1`（Windows）· 仓库：`F:\分区2\dsh-plugins\dsh-workflow-canvas`
 > 约束：从零新建独立插件；**不依赖 Docker / 外部数据库 / 额外 Python 服务**；与 `dsh-visual-workflow` 零代码/零数据/零运行态共享（旧插件与 `~/.dsh/visual-workflow` 全程未修改）。
 
 ## 1. 交付结论
 
-- 已作为独立插件安装为 `dify-studio`（DSH 侧栏 **Dify Studio**，主面板工作台），使用 DSH 模型服务与官方 Agent 运行时，数据仅写入 `~/.dsh/dify-studio/`。
+- 已作为独立插件安装为 `workflow-canvas`（DSH 侧栏 **DSH Workflow Canvas**，主面板工作台），使用 DSH 模型服务与官方 Agent 运行时，数据仅写入 `~/.dsh/workflow-canvas/`。
 - 完成 P0 技术验证（React Flow 画布、Start→LLM→End、保存/加载/运行、持久化，以及 Dify 画布复用性评估）与 P1 核心阶段（11 类节点、图引擎、分支/变量、DSL 子集、调试/流式/取消/历史等）。
-- 启动并交付 P2 首批能力：运行监控、本地知识库与知识检索节点、工作流复制、**发布为 DSH 工具 `dify_studio_run`**。
+- 启动并交付 P2 首批能力：运行监控、本地知识库与知识检索节点、工作流复制、**发布为 DSH 工具 `workflow_canvas_run`**。
 - 最终测试：14 个 Host/端到端 smoke 套件 + Client bundle smoke + `tsc --noEmit` + esbuild 构建**全部通过**（0 失败）。
 - 旧插件 `dsh-Visual-Workflow` 最近 24 小时 0 个文件改动；数据目录恢复为 `exports/ + workflows/default.json + index.json + 旧 workflow.json`。
 
@@ -16,17 +16,17 @@
 ```
 src/shared/    workflow.ts（图模型/归一化/校验约束）、dify-dsl.ts（Dify DSL 子集双向映射）、
                run-events.ts、run-history.ts、monitor.ts、knowledge.ts
-src/host/      index.ts（插件入口：本地 API + DSH 工具注册）、http.ts（/dify-studio 路由）、
+src/host/      index.ts（插件入口：本地 API + DSH 工具注册）、http.ts（/workflow-canvas 路由）、
                engine.ts（确定性路径图执行）、single-node.ts（仅运行节点）、nodes.ts（执行器注册表）、
                llm.ts（DSH LLM 流式调用）、agent-node.ts（DSH Agent 运行时）、code-node.ts（DSH 只读沙箱 + 子进程）、
                http-node.ts（SSRF 防护 HTTP）、template.ts、storage.ts（多工作流/历史/监控）、
-               knowledge.ts（知识库存储/分块/BM25）、tool.ts（dify_studio_run 工具）
+               knowledge.ts（知识库存储/分块/BM25）、tool.ts（workflow_canvas_run 工具）
 src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控/知识库/单节点弹窗）、studio.css
 ```
 
 - Host 在 DSH 进程内运行，只通过 `ctx.get(...)` 运行时解析 `webServer`、`llm`、`agents`、`agentPresets`、`tools`、`agentDefaultModel` 等服务；不引入 `@deepseek-ai/*` 编译期依赖。
-- Client 为 DSH 客户端插件：React 19 + `@xyflow/react`（React Flow 12），CSS 使用 DSH 主题 token；通过同源 `POST /dify-studio/*` 访问 Host；不替换 app root、不使用 iframe。
-- 数据目录 `~/.dsh/dify-studio/`：`index.json`（应用索引/activeId）、`workflows/<id>.json`、`runs/<appId>.json`（每应用最近 20 条）、`knowledge/`、`exports/`、以及迁移后保留的旧 `workflow.json`。全部原子写；损坏文件隔离回退。
+- Client 为 DSH 客户端插件：React 19 + `@xyflow/react`（React Flow 12），CSS 使用 DSH 主题 token；通过同源 `POST /workflow-canvas/*` 访问 Host；不替换 app root、不使用 iframe。
+- 数据目录 `~/.dsh/workflow-canvas/`：`index.json`（应用索引/activeId）、`workflows/<id>.json`、`runs/<appId>.json`（每应用最近 20 条）、`knowledge/`、`exports/`、以及迁移后保留的旧 `workflow.json`。全部原子写；损坏文件隔离回退。
 
 ## 3. 节点矩阵（11 类）
 
@@ -60,7 +60,7 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - 工作流管理：多工作流下拉切换、新建、复制（「X 副本」）、删除（确认）、改名保存、旧单文件自动迁移、导出 DSL 到 `exports/`、导入 DSL。
 - 历史/撤销：Ctrl/Cmd+Z、Ctrl/Cmd+Shift+Z、Ctrl/Cmd+Y；覆盖节点/连线增删、拖动、属性编辑、重命名；350ms 防抖、50 步。
 - 知识库：创建/删除知识库、添加/删除文档（粘贴或读取 `.txt/.md/.json/.csv/.log` ≤300k 字符）、约 450 字块/80 重叠、BM25（k1=1.5/b=0.75，CJK bigram，单字 CJK 查询零命中时字符级回退）、检索测试（TopK 1–10、得分、耗时、命中块）。
-- 发布：自动注册 DSH 工具 `dify_studio_run`（按 id/名称/当前激活运行，可传 input；返回 output/steps/ms/usage；只读解析不改 activeId；写入运行历史 source='run'）。
+- 发布：自动注册 DSH 工具 `workflow_canvas_run`（按 id/名称/当前激活运行，可传 input；返回 output/steps/ms/usage；只读解析不改 activeId；写入运行历史 source='run'）。
 
 ## 5. Dify DSL 子集
 
@@ -81,8 +81,8 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - P0：Start→LLM→End 真实模型运行、保存/加载（`qwen-token-plan-cn/deepseek-v4.1-flash`）。
 - 分支/模板/变量、Code Python→JS、HTTP GET 公网。
 - Agent 真实工具循环：`pwsh` 列目录，会话日志 tool/call=1、tool/result=1。
-- Agent 取消：`Start-Sleep 30` 运行中停止 → 子进程 `killed`、`tool/result aborted`、`turn/end aborted(hook: dify-studio workflow cancelled)`。
-- Agent 超时：`timeoutMs=3000` → `AGENT_TIMEOUT`，子进程 `killed`、`turn/end aborted(hook: dify-studio agent node timeout)`。
+- Agent 取消：`Start-Sleep 30` 运行中停止 → 子进程 `killed`、`tool/result aborted`、`turn/end aborted(hook: workflow-canvas workflow cancelled)`。
+- Agent 超时：`timeoutMs=3000` → `AGENT_TIMEOUT`，子进程 `killed`、`turn/end aborted(hook: workflow-canvas agent node timeout)`。
 - 流式运行：1500 字 prompt，运行中已渲染部分文本而按钮仍「运行中」；LLM 25915 ms。
 - 取消：LLM 1500 字运行约 15.3 s 停止 → 历史 `RUN_CANCELLED`、无 result。
 - 历史：成功/失败记录回放与清空；运行到此节点不写历史。
@@ -91,7 +91,7 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - 知识检索节点：输出 `[1] 工作流引擎说明 (chunk 1, score 3.811)`，步骤 开始 0ms / 知识检索 4ms / 回答 0ms。
 - 单节点运行：LLM 688 ms 输出 `SINGLE-NODE-OK`，仅 1 步、无历史。
 - 复制：生成「新工作流 副本」，源文件 SHA-256 不变；删除副本恢复。
-- 工具发布：`cordis_inspect` 确认 Agent 工具列表含 `dify_studio_run`；真实 Agent 调用运行 `wf-toolquick`，`runs/wf-toolquick.json` 记 input `agent-tool-ok`、output `答复：agent-tool-ok`，activeId 不变。
+- 工具发布：`cordis_inspect` 确认 Agent 工具列表含 `workflow_canvas_run`；真实 Agent 调用运行 `wf-toolquick`，`runs/wf-toolquick.json` 记 input `agent-tool-ok`、output `答复：agent-tool-ok`，activeId 不变。
 
 ## 7. 已修复的真实缺陷
 
@@ -119,7 +119,7 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 
 ## 10. 交付后修复（2026-12-29）
 
-- **问题**：DSH 重启/重载后，Dify Studio 页面可打开，但 LLM 模型下拉只有「DSH 默认模型」，模型卡片显示「未检测到可用模型」，运行报 `HTTP 405`。
-- **定位**：`POST /dify-studio/bootstrap` 返回 405、GET 返回 404，说明 `/dify-studio` 未注册、请求落到 DSH Web 的 SPA fallback；`dify_studio_run` 工具也缺失，而插件仍显示 active。根因是 Host 入口未声明 Cordis 服务依赖：`webServer`/`tools` 晚就绪或被重建时，`apply` 不会重跑，路由与工具注册静默丢失。
+- **问题**：DSH 重启/重载后，DSH Workflow Canvas 页面可打开，但 LLM 模型下拉只有「DSH 默认模型」，模型卡片显示「未检测到可用模型」，运行报 `HTTP 405`。
+- **定位**：`POST /workflow-canvas/bootstrap` 返回 405、GET 返回 404，说明 `/workflow-canvas` 未注册、请求落到 DSH Web 的 SPA fallback；`workflow_canvas_run` 工具也缺失，而插件仍显示 active。根因是 Host 入口未声明 Cordis 服务依赖：`webServer`/`tools` 晚就绪或被重建时，`apply` 不会重跑，路由与工具注册静默丢失。
 - **修复**：`src/host/index.ts` 导出 `inject = ['webServer', 'tools']`，由 Cordis 在服务就绪后执行 `apply`、在服务重建时自动重载插件；`tests/host-smoke.mjs` 增加 `inject` 断言。
 - **验证**：重载后未认证探测返回 401（路由存在）；页面 bootstrap 成功，LLM 节点下拉显示「DSH 默认模型」+ 22 个模型（DeepSeek / GLM / Kimi / Qwen），选择 `DeepSeek-V4.1-Flash` 后下拉值与节点更新为 `deepseek-account / deepseek-flash` 覆盖、标记「未保存」；未保存修改在 HMR 重载后被丢弃，默认工作流 SHA-256 未变，无运行残留。`tsc`、构建、`host-smoke`、`tool-smoke`、client smoke 通过。

@@ -56,19 +56,19 @@
 
 ### 1.5 真实 DSH 运行时验证
 
-- 用临时工作流文件（v0.2.0：开始 → 条件分支 → 真/假模板 → 结束）替换 `~/.dsh/dify-studio/workflow.json`，在真实 DSH 窗口中打开 Dify Studio：
+- 用临时工作流文件（v0.2.0：开始 → 条件分支 → 真/假模板 → 结束）替换 `~/.dsh/workflow-canvas/workflow.json`，在真实 DSH 窗口中打开 DSH Workflow Canvas：
   - 新节点面板（基础 / 模型 / 逻辑与数据）正常显示；
   - 条件分支节点显示 true/false 出口与绿/红边；
   - 点击「运行」→ 状态「运行完成」，最终输出 `TRUE:ok`；
   - 步骤：开始 0 ms → 条件分支 1 ms（显示 `true 分支`）→ 真分支 0 ms → 结束；未执行假分支；
-  - 验证后已恢复原 P0 工作流文件（`~/.dsh/dify-studio/workflow.json`，1468 字节，已保存于 23:26:53）。
+  - 验证后已恢复原 P0 工作流文件（`~/.dsh/workflow-canvas/workflow.json`，1468 字节，已保存于 23:26:53）。
 - 截图：`docs/screenshot-p1.jpg`（主面板裁剪，无侧栏/账号信息）。
 
 ### 1.6 Code / HTTP 节点（P1.2，2026-12-28 追加）
 
 - **Code**（`code`）：`language: python | javascript`，`code` 定义 `main(inputs)` 并返回 JSON 可序列化值；`inputs = { input, vars, nodes }`。
   - 执行路径：DSH `sandbox.confine(argv, { mode: 'read-only', workspaceRoot })` → DSH `subprocess.spawn`；超时（默认 15s，上限 60s）、stdout/stderr 收集、结果标记解析、临时目录清理。
-  - 运行时自动探测：DSH bundled runtime 的 Python / Node，或 `config.pythonPath` / `config.nodePath` / 环境变量 `DIFY_STUDIO_PYTHON`、`DIFY_STUDIO_NODE`；找不到则 `CODE_RUNTIME_UNAVAILABLE`。
+  - 运行时自动探测：DSH bundled runtime 的 Python / Node，或 `config.pythonPath` / `config.nodePath` / 环境变量 `WORKFLOW_CANVAS_PYTHON`、`WORKFLOW_CANVAS_NODE`；找不到则 `CODE_RUNTIME_UNAVAILABLE`。
   - **沙箱不可用/子进程不可用则 fail closed**（503），不会无沙箱运行；结果对象各键成为节点输出字段，`text`（或 `output`/`result` / JSON）为主输出。
   - 限制：DSH 文件沙箱为 `read-only`，代码不能写文件；DSH 进程沙箱不阻断网络（需要网络请用 HTTP 节点）；代码运行在宿主内核（不是容器隔离）。
 - **HTTP**（`http`）：`method / url / headers / body / timeoutMs`；URL、Header、Body 支持变量；默认超时 30s（上限 120s）。
@@ -78,7 +78,7 @@
 - **真实运行验证**：
   - Code：`开始 → Python 代码 → JS 代码 → 结束`，输入 `hello`，最终输出 `js(py:hello)`；步骤：Python 1309 ms、JavaScript 1259 ms；运行完成。`code-runs/` 已清理，无残留。
   - HTTP：`开始 → HTTP GET https://example.com → 结束`，运行完成，最终输出为 example.com 的 HTML（含 `<title>Example Domain</title>`）。
-  - 验证后已恢复 P0 工作流文件（`~/.dsh/dify-studio/workflow.json`，1468 字节，hash 与备份一致）。
+  - 验证后已恢复 P0 工作流文件（`~/.dsh/workflow-canvas/workflow.json`，1468 字节，hash 与备份一致）。
   - 截图：`docs/screenshot-code.jpg`、`docs/screenshot-http.jpg`（主面板裁剪）。
 - **新增测试**：`isPrivateAddress` 15 个地址用例；`assertPublicUrl` 对 `127.0.0.1`、`10.0.0.1`、`localhost`、`[::1]`、`file:`、`ftp:`、userinfo URL 的拒绝；HTTP 节点私网 URL 经引擎返回 400 `HTTP_BLOCKED_PRIVATE_NETWORK`；无沙箱时 Code 节点返回 503 `CODE_SANDBOX_UNAVAILABLE`。`tsc`、构建、client smoke 均通过。
 
@@ -87,7 +87,7 @@
 - 存储布局：`index.json`（`activeId` + `apps[{id,name,createdAt,updatedAt}]`）与 `workflows/<id>.json`；每个工作流仍为 StudioWorkflow v0.2.0。
 - **旧单文件迁移**：启动时若没有 `index.json` 但存在 P0/P1 的 `workflow.json`，自动复制为 `workflows/default.json` 并写 index（旧文件保留作备份）。
 - 健壮性：`index.json` 损坏时隔离为 `index.invalid-*.json` 并从 `workflows/*.json` 重建；单个工作流损坏时隔离并回退其他工作流/默认模板；BOM 容忍保留。
-- 新 API（均经 `/dify-studio` 本地同源 POST）：
+- 新 API（均经 `/workflow-canvas` 本地同源 POST）：
   - `bootstrap { id? }` → `{ appId, workflow, savedAt, isDefault, apps, activeId, warning?, model, models }`；
   - `save { workflow, id? }` → `{ id, savedAt, apps }`；
   - `create { name? }` → `{ id, workflow, savedAt, apps }`；
@@ -103,12 +103,12 @@
   - 支持矩阵/运算符/变量引用/已知限制见 [DIFY-DSL.md](./DIFY-DSL.md)；测试 `tests/dify-dsl-smoke.mjs` 通过。
 - Host API：
   - `import-dsl { dsl }` → `{ workflow, warnings, skippedNodes? }`（不自动保存）；
-  - `export-dsl { workflow?, id?, saveToFile? }` → `{ dsl, warnings, path? }`；`saveToFile: true` 时把 YAML 写入 `$DSH_HOME/dify-studio/exports/<name>-<timestamp>.dify.yml`。
+  - `export-dsl { workflow?, id?, saveToFile? }` → `{ dsl, warnings, path? }`；`saveToFile: true` 时把 YAML 写入 `$DSH_HOME/workflow-canvas/exports/<name>-<timestamp>.dify.yml`。
 - Client UI：新增「导入 DSL」「导出 DSL」按钮。
   - 导入：原生文件选择器（.yml/.yaml/.json）→ YAML 解析 → Host import → 替换画布、显示 warnings、标为未保存；若当前有未保存修改会先确认。
   - 导出：Host 生成 YAML 文件保存到 `exports/`，底部状态显示完整路径；warnings（如 LLM 模型占位）显示在顶部 banner。
 - 真实 GUI 验证：
-  - 导出默认工作流：状态显示 `已导出 Dify DSL → C:\Users\wlx20\.dsh\dify-studio\exports\新工作流-2026-12-28T16-04-43-640Z.dify.yml`；文件存在（1542 字节，`version: 0.7.0`、含 start/llm/end 节点）。
+  - 导出默认工作流：状态显示 `已导出 Dify DSL → C:\Users\wlx20\.dsh\workflow-canvas\exports\新工作流-2026-12-28T16-04-43-640Z.dify.yml`；文件存在（1542 字节，`version: 0.7.0`、含 start/llm/end 节点）。
   - 用文件选择器导入 `docs/examples/sample.dify.yml`：应用名变为 `UI Import Test`，画布变为 Start → Template → End（Start 默认值 `hello from dify`，模板 `Imported: {{input}}`），状态「未保存」、底部「已导入 Dify DSL（尚未保存）」；点击运行输出 `Imported: hello from dify`。随后通过「重新加载」确认放弃未保存导入，界面恢复 default 已保存工作流，数据未被覆盖。
 - 测试：`tests/host-smoke.mjs` 新增 import/export API 往返（含导入后运行、导出文件落盘断言）；`tests/dify-dsl-smoke.mjs` 通过；`tsc`、构建、client smoke 通过。
 
@@ -140,13 +140,13 @@
   - 快捷键 `Ctrl+Z`、`Ctrl+Shift+Z`、`Ctrl+Y` 均按预期切换（CUA 窗口定向键盘）；
   - 名称输入框改为「撤销测试」，等待 >350 ms 后点空白失焦，`Ctrl+Z` → 名称恢复「新工作流」，确认防抖历史提交；撤销按钮禁用、重做可用；
   - 最后「重新加载 → 确定」放弃修改；`workflows/default.json` 前后 SHA-256 一致（`B147…CB0FF`，1468 字节）。
-- 窄容器适配（验证中发现）：工具栏新增按钮后在窄面板横向溢出并挤压画布，改为紧凑按钮 + 图标按钮 + 按钮分组（容器 ≤1100px 时操作组独占第二行）；移除 MiniMap（在窄画布/高缩放下遮挡 LLM/结束节点）；`.dify-studio` 启用容器查询，≤940px 时收窄节点面板与属性栏；`minZoom` 0.3 → 0.2。真实环境界面缩放约 175%（主面板约 823 CSS px）下完成上述验证。
+- 窄容器适配（验证中发现）：工具栏新增按钮后在窄面板横向溢出并挤压画布，改为紧凑按钮 + 图标按钮 + 按钮分组（容器 ≤1100px 时操作组独占第二行）；移除 MiniMap（在窄画布/高缩放下遮挡 LLM/结束节点）；`.workflow-canvas` 启用容器查询，≤940px 时收窄节点面板与属性栏；`minZoom` 0.3 → 0.2。真实环境界面缩放约 175%（主面板约 823 CSS px）下完成上述验证。
 - 测试：`tsc --noEmit`、构建、`host-smoke`、`dify-dsl-smoke`、`agent-node-smoke`、`client-smoke` 全部通过（本轮仅 Client 改动）。
 - 未覆盖/限制：拖拽节点与连线、节点属性编辑后的撤销未逐一手工验证（与删除/重命名共用同一快照路径）；历史逻辑在组件内，暂无独立单元测试（GUI 实测 + tsc）；切换应用/重新加载会清空历史；撤销回已保存内容后仍标「未保存」（不做自动比对）；截图见 `docs/screenshot-undo.jpg`。
 
 ### 1.12 流式运行（NDJSON 事件 + 实时输出面板，2026-12-29 追加）
 
-- Host（子代理 `stream-dev` 实现，lead 审阅）：新增共享契约 `src/shared/run-events.ts`（`run-start / node-start / node-token / node-end / run-end / run-error`）与 `POST /dify-studio/run-stream` NDJSON 端点；`runWorkflow` 增加可选 `onEvent` 第 5 参数，`node-start/node-end` 与最终 result 步骤一致；`callModel` 增加可选 `onTextDelta`，仅 LLM 节点发出 `node-token`；流已开始后的错误由 HTTP 层以 `run-error` 带内发出（不重复写 JSON）；`/run` 保持兼容。详见 [STREAMING.md](./STREAMING.md)。
+- Host（子代理 `stream-dev` 实现，lead 审阅）：新增共享契约 `src/shared/run-events.ts`（`run-start / node-start / node-token / node-end / run-end / run-error`）与 `POST /workflow-canvas/run-stream` NDJSON 端点；`runWorkflow` 增加可选 `onEvent` 第 5 参数，`node-start/node-end` 与最终 result 步骤一致；`callModel` 增加可选 `onTextDelta`，仅 LLM 节点发出 `node-token`；流已开始后的错误由 HTTP 层以 `run-error` 带内发出（不重复写 JSON）；`/run` 保持兼容。详见 [STREAMING.md](./STREAMING.md)。
 - Client（lead）：`callStudioStream` 以 `fetch` 流 + `TextDecoder` 按行解析 NDJSON；`handleRun` 切换到 `/run-stream`，维护 `liveRun`（节点进度 + 每节点 token 累积）；运行面板新增「实时输出 · 当前节点」、流式文本 + 光标、等待占位与节点状态列表，完成后无缝切换到最终输出/步骤；`run-error`/断流会清空实时态并显示错误。
 - 真实 GUI 验证（临时 `开始 → LLM → 结束`，prompt 要求约 1500 字文章，默认模型 `qwen-token-plan-cn/deepseek-v4.1-flash`）：
   - 运行开始约 1.8–2.1 s：工具栏按钮「运行中…」、运行面板「正在运行…」「实时输出 · LLM」「等待模型输出…」，节点列表「开始 完成 / LLM 执行中…」；
@@ -158,7 +158,7 @@
 
 ### 1.13 运行历史（持久化 + 历史列表/回放，2026-12-29 追加）
 
-- Host（子代理 `history-dev` 实现，lead 审阅）：`src/shared/run-history.ts` 共享类型；`storage.ts` 新增 `recordRun/listRuns/clearRuns`（每应用 `runs/<appId>.json`，新→旧最多 20 条，原子写，损坏隔离，字段截断 input 4000 / 输出与步骤 32000 / 变量 4000 / 错误 2000；删除 app 连带删除历史）；`http.ts` 新增 `POST /dify-studio/run-history`（id 缺省取 active app、limit clamp 1–50、`clear:true`），并在 `/run` 与 `/run-stream` 成功/失败时 best-effort 记录（source 区分 run/stream；前置错误不记录；记录失败不影响运行响应/事件流）。
+- Host（子代理 `history-dev` 实现，lead 审阅）：`src/shared/run-history.ts` 共享类型；`storage.ts` 新增 `recordRun/listRuns/clearRuns`（每应用 `runs/<appId>.json`，新→旧最多 20 条，原子写，损坏隔离，字段截断 input 4000 / 输出与步骤 32000 / 变量 4000 / 错误 2000；删除 app 连带删除历史）；`http.ts` 新增 `POST /workflow-canvas/run-history`（id 缺省取 active app、limit clamp 1–50、`clear:true`），并在 `/run` 与 `/run-stream` 成功/失败时 best-effort 记录（source 区分 run/stream；前置错误不记录；记录失败不影响运行响应/事件流）。
 - Client（lead）：`currentId`/`hydrated` 变化时加载历史，运行结束与打开列表时刷新；运行面板新增「历史 (N)」开关 → 列表（状态、时间、耗时、`流式` 标记、输出/错误预览），点击成功记录回放 `result` 到原运行面板（「历史记录 · 时间」），点击失败记录回放错误 + code；「清空历史」走原生确认；busy 期间禁用历史切换。
 - 真实 GUI 验证（默认工作流 `开始 → LLM → 结束`）：
   - 运行成功（流式，LLM **2119 ms**）后出现「历史 (1)」；列表项「成功 01:06:19 2119 ms · 流式 DSH（Dify Self-Hosted）…」；点击回放显示「历史记录 · 01:06:19」+ 最终输出 + 步骤明细；
@@ -232,13 +232,13 @@
 - Agent 取消真实路径（补齐 P1 待验证项）：临时 `开始 → Agent → 回答`，任务要求 shell 执行 `Start-Sleep -Seconds 30`；运行约 16.8 s 后点击「停止运行」。
   - 界面：错误 banner「运行已取消」，开始绿色 ✓、Agent 红色 `!`、回答无标记，历史 (1)。
   - 历史：`runs/default.json` → `status=error, source=stream, input="开始长时间任务", ms=16852, error.code=RUN_CANCELLED`，无 result。
-  - DSH 会话 `28acfb48-2d4e-4207-b50d-a6fc8a6ae1a7` 日志：`job/registered` pwsh `Start-Sleep -Seconds 30` → `job/settled status="killed" cause="kill"`；`tool/result isError=true, content="Error: tool call aborted", error=AbortError/ABORTED`；`turn/end reason={kind:'aborted', reason:{kind:'hook', reason:'dify-studio workflow cancelled'}}`。证明取消信号经 Host → `executeAgentNode` 官方 `agent.cancel()` → 工具循环中止并 kill 子进程。截图 `docs/screenshot-agent-cancel.jpg`。
+  - DSH 会话 `28acfb48-2d4e-4207-b50d-a6fc8a6ae1a7` 日志：`job/registered` pwsh `Start-Sleep -Seconds 30` → `job/settled status="killed" cause="kill"`；`tool/result isError=true, content="Error: tool call aborted", error=AbortError/ABORTED`；`turn/end reason={kind:'aborted', reason:{kind:'hook', reason:'workflow-canvas workflow cancelled'}}`。证明取消信号经 Host → `executeAgentNode` 官方 `agent.cancel()` → 工具循环中止并 kill 子进程。截图 `docs/screenshot-agent-cancel.jpg`。
   - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致）、移除 `runs/` 与临时脚本；该 Agent 会话按设计保留。
 - 未真实验证：Agent 工具审批挂起/批准（本机 danger-full-access 未触发）、Agent `timeoutMs` 超时真实路径、preset 错误（fake 测试覆盖）；真实 GUI 未验证点击「开始/结束/知识检索」等其它面板项（通用逻辑相同）。
 
 ### 1.20 复制工作流（Duplicate app，2026-12-29 追加）
 
-- Host（子代理 `duplicate-dev` 实现，lead 审阅）：`StudioStore.duplicateApp(id)` —— 校验 id、ensureIndex、`readAppFile` 源文件（深拷贝）、生成新 id `wf-…`、名称 `<源名> 副本`（≤120）、原子写入新文件、index 追加并把 `activeId` 设为副本；不复制 runs/知识库；源文件/历史不被修改；虚拟 default（空 index）可从 `defaultWorkflow()` 物化；损坏源文件报错且不新增 app。`POST /dify-studio/duplicate {id}` → `{ id, workflow, savedAt, apps }`；头部注释更新；详见代码/测试。
+- Host（子代理 `duplicate-dev` 实现，lead 审阅）：`StudioStore.duplicateApp(id)` —— 校验 id、ensureIndex、`readAppFile` 源文件（深拷贝）、生成新 id `wf-…`、名称 `<源名> 副本`（≤120）、原子写入新文件、index 追加并把 `activeId` 设为副本；不复制 runs/知识库；源文件/历史不被修改；虚拟 default（空 index）可从 `defaultWorkflow()` 物化；损坏源文件报错且不新增 app。`POST /workflow-canvas/duplicate {id}` → `{ id, workflow, savedAt, apps }`；头部注释更新；详见代码/测试。
 - Client（lead）：工具栏「新建」旁新增「复制」；若 dirty 则确认「将复制已保存版本」；调用 duplicate → `applyWorkflow`、更新 apps/currentId/savedAt、清 dirty；应用下拉立即显示副本。
 - 真实 GUI 验证：默认工作流「新工作流」→ 点击「复制」→ 应用下拉/名称/标题变为「新工作流 副本」，画布内容一致，状态已保存；文件检查：`workflows/wf-my7nhsji-udij.json`（1475 字节）新增，`default.json` 仍 1468 字节且 SHA-256 `B147…CB0FF` 未变，index apps 2 项、activeId=副本；随后点击「删除」→ 原生确认「确定删除当前工作流？此操作不可撤销。」→ 确定后回到「新工作流」、index 仅 default、副本文件移除；再恢复备份确认数据干净。截图 `docs/screenshot-duplicate.jpg`。
 - 测试：新增 `tests/duplicate-smoke.mjs`（副本名称/内容深比较、源不可变、相互独立、运行历史隔离、错误信封、损坏源、虚拟默认、create/save/delete/bootstrap 回归）通过；`host`、`run-history`、`monitor`、`tool`、`single-node`、`client` 冒烟、tsc、构建全部通过。
@@ -248,7 +248,7 @@
 
 - 临时 `开始 → Agent → 回答`：任务用 shell 执行 `Start-Sleep -Seconds 20`，`timeoutMs=3000`，preset/cwd 留空。
 - 结果（不人工干预）：约 3.2 s 后错误 banner「节点「Agent」失败：Agent 执行超时（AGENT_TIMEOUT）」；开始绿色 ✓、Agent 红色 `!`、回答无标记；历史 (1)；`runs/default.json` → `status=error, source=stream, input="开始超时任务", ms=3190, error.code=AGENT_TIMEOUT, error.message="节点「Agent」失败：Agent 执行超时"`，无 result。
-- DSH 会话 `721ad3a5-5e98-4e22-8a4c-be33096418f8`：pwsh job `Start-Sleep -Seconds 20` → `job/settled status="killed", cause="kill"`；`turn/end reason={kind:'aborted', reason:{kind:'hook', reason:'dify-studio agent node timeout'}}`。证明 `timeoutMs` 到点后走官方 cancel 中止工具循环并 kill 子进程。
+- DSH 会话 `721ad3a5-5e98-4e22-8a4c-be33096418f8`：pwsh job `Start-Sleep -Seconds 20` → `job/settled status="killed", cause="kill"`；`turn/end reason={kind:'aborted', reason:{kind:'hook', reason:'workflow-canvas agent node timeout'}}`。证明 `timeoutMs` 到点后走官方 cancel 中止工具循环并 kill 子进程。
 - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致）、移除 `runs/` 与临时脚本；该 Agent 会话按设计保留；截图 `docs/screenshot-agent-timeout.jpg`。
 - 仍未真实验证：工具审批挂起/批准（本机 danger-full-access 未触发）、preset 错误（fake 测试覆盖）；错误文本未包含具体毫秒值。
 
@@ -262,8 +262,8 @@
 
 ### 1.23 修复：LLM 模型下拉为空 / HTTP 405（Host 服务依赖，2026-12-29 追加）
 
-- 现象：DSH 进程重启（进程启动于 08:21）且 profile 状态变化后，Dify Studio 仍可打开并显示默认画布，但运行结果出现 `HTTP 405`、模型卡片显示「未检测到可用模型」，LLM Inspector 的模型下拉只有「DSH 默认模型（跟随设置）」；直接探测 `POST /dify-studio/bootstrap` 返回 405（GET 返回 404），`Tool.listTools` 中也看不到 `dify_studio_run`。插件在 `plugin_manager` 中仍显示 `enabled:true, fiberPhase:"active"`。
-- 排查：405/404 来自 DSH Web 的 SPA fallback（非插件 JSON 错误），说明 `/dify-studio` 路由未注册；工具注册同样缺失。对插件执行一次「停用 → 启用」后，未认证探测变为 401（路由存在），页面重新 bootstrap 成功，LLM 模型下拉列出「DSH 默认模型」+ 22 个模型（DeepSeek/GLM/Kimi/Qwen 分组），用键盘选择 `DeepSeek-V4.1-Flash` 后下拉值与节点均更新为 `deepseek-account / deepseek-flash` 覆盖、状态「未保存」。
+- 现象：DSH 进程重启（进程启动于 08:21）且 profile 状态变化后，DSH Workflow Canvas 仍可打开并显示默认画布，但运行结果出现 `HTTP 405`、模型卡片显示「未检测到可用模型」，LLM Inspector 的模型下拉只有「DSH 默认模型（跟随设置）」；直接探测 `POST /workflow-canvas/bootstrap` 返回 405（GET 返回 404），`Tool.listTools` 中也看不到 `workflow_canvas_run`。插件在 `plugin_manager` 中仍显示 `enabled:true, fiberPhase:"active"`。
+- 排查：405/404 来自 DSH Web 的 SPA fallback（非插件 JSON 错误），说明 `/workflow-canvas` 路由未注册；工具注册同样缺失。对插件执行一次「停用 → 启用」后，未认证探测变为 401（路由存在），页面重新 bootstrap 成功，LLM 模型下拉列出「DSH 默认模型」+ 22 个模型（DeepSeek/GLM/Kimi/Qwen 分组），用键盘选择 `DeepSeek-V4.1-Flash` 后下拉值与节点均更新为 `deepseek-account / deepseek-flash` 覆盖、状态「未保存」。
 - 根因与修复：Host 入口此前只通过 `ctx.get('webServer')`/`ctx.get('tools')` 懒解析服务，未声明 Cordis 依赖。若插件在 `webServer`/`tools` 就绪前激活，或这些服务被重建/重载，`apply` 不会重新执行，导致路由与工具丢失且无报错。`src/host/index.ts` 现导出 `inject = ['webServer', 'tools']`；`ctx.effect` 中的路由与工具注册随插件在服务就绪/重建时自动重跑。`tests/host-smoke.mjs` 增加对 `inject` 导出的断言。
 - 验证：`tsc`、构建、`host-smoke`、`tool-smoke`、client smoke 通过；HMR 重载后未认证探测仍为 401（路由已注册）；构建期间插件的未保存模型选择被重载丢弃，默认工作流文件 SHA-256 仍为 `B147…CB0FF`，无 `runs/` 残留。
 - 经验：排查此类「插件已启用但 API 404/405 且工具消失」时，先看 DSH Web 是否命中 fallback，再检查 Host 入口是否声明了注册型服务依赖；客户端可继续保留 bootstrap 失败时的默认画布降级，但错误会在运行结果区显示。
@@ -287,7 +287,7 @@
 
 ## 5. P2 启动：运行监控与本地知识库基础版（2026-12-29）
 
-- Host（子代理 `monitor-dev` 实现，lead 审阅）：`StudioStore.monitorStats(limit?)` 聚合所有应用保留的运行历史（每应用最近 20 条）与 index 应用列表；`POST /dify-studio/monitor`（`args.limit?` 默认 20、clamp 1–50）返回 `MonitorStats`（totals / apps / recent / retention）；**严格只读**（不迁移、不隔离、不写任何文件；损坏/缺失 runs 按空处理）。指标口径：cancelled 包含于 error（success+error=runs）、successRate/avgMs 空值 null、tokens 缺 totalTokens 用 input+output 补齐、无 usage 记 0；apps 按 runs 降序→appName→appId；recent 按 startedAt 新→旧、preview 空白归一+140 字截断；详见 [MONITOR.md](./MONITOR.md)。
+- Host（子代理 `monitor-dev` 实现，lead 审阅）：`StudioStore.monitorStats(limit?)` 聚合所有应用保留的运行历史（每应用最近 20 条）与 index 应用列表；`POST /workflow-canvas/monitor`（`args.limit?` 默认 20、clamp 1–50）返回 `MonitorStats`（totals / apps / recent / retention）；**严格只读**（不迁移、不隔离、不写任何文件；损坏/缺失 runs 按空处理）。指标口径：cancelled 包含于 error（success+error=runs）、successRate/avgMs 空值 null、tokens 缺 totalTokens 用 input+output 补齐、无 usage 记 0；apps 按 runs 降序→appName→appId；recent 按 startedAt 新→旧、preview 空白归一+140 字截断；详见 [MONITOR.md](./MONITOR.md)。
 - Client（lead）：工具栏新增「监控」按钮（busy 时禁用）；打开面板模态框（遮罩/关闭/Esc 可关，刷新重拉）：4 张统计卡（总运行、成功率、平均耗时、Token 总量）、按工作流表格（运行/成功率/平均耗时/Token/最近运行）、最近运行列表（状态/应用/时间·耗时/预览）；无写请求；空数据/加载/失败有对应状态。
 - 真实 GUI 验证：用 4 条真实运行（默认 LLM 成功 3022 ms / 464 tokens；Answer 成功 ×2；Answer 无效引用失败 ×1）打开监控 → 总运行 4（成功 3/失败 1/取消 0）、成功率 75.0%、平均耗时 757 ms（总耗时 3.03 s）、Token 464（输入 53/输出 411）；按工作流 `新工作流` 行 4 / 75.0% / 757 ms / 464 / 02:03:10；最近运行 4 行新→旧含失败记录；`Esc` 关闭；截图 `docs/screenshot-monitor.jpg`。验证后恢复默认工作流与 index（SHA-256 `B147…CB0FF` 一致）、移除测试历史并在界面刷新确认无残留历史按钮。
 - 测试：新增 `tests/monitor-smoke.mjs`（空数据形状、limit clamp、聚合口径/取消计入 error、token 兜底、排序、preview、runs-only app、损坏容忍、只读保证、删除清理）通过；`run-history`、`host`、`stream`、`cancel`、`node-debug`、`answer`、`dify-dsl`、`agent-node`、`client` 冒烟、tsc、构建全部通过。
@@ -298,7 +298,7 @@
 - Host（子代理 `kb-dev` 实现，lead 审阅）：新建 `src/host/knowledge.ts`（`createKnowledgeStore(dataDir)`，导出 `chunkText`/`tokenize` 供后续节点复用）；数据目录 `knowledge/index.json` 与 `knowledge/<kbId>.json`（与 workflows/runs 隔离）；7 个 API：`knowledge-list/create/get/delete/add-doc/delete-doc/query`。分块目标 450 字、重叠 80 字、断点取窗口内最后换行/句读；BM25 k1=1.5/b=0.75、中文 bigram、query token 去重、topK 1–10（默认 3）、`scoreThreshold` 可选、tie-break 稳定、命中截断 1200 字；损坏索引/库文件隔离容错；详见 [KNOWLEDGE.md](./KNOWLEDGE.md)。
 - Client（lead）：工具栏新增「知识库」按钮（busy 时禁用）；管理模态框（遮罩/关闭/Esc/刷新）：左栏知识库列表 + 新建（名称/描述）；右栏详情、删除知识库（确认）、文档列表（标题/字符数/块数/删除）、添加文档（标题 + 纯文本 textarea）、检索测试（查询/Top K 1–10/检索）与命中结果（排名、标题、chunk 序号、得分、块文本、总块数/TopK/耗时）；查询结果自动滚动到可见位置；操作错误/空态/加载态齐全。
 - **真实 GUI 验证发现并修复分块 bug**：首次粘贴 450 字文档显示 `450 chars · 81 块`；检查存储发现第 1 块 450 字后出现 80/79/78… 递减尾部块，原因是到达末尾的窗口仍按重叠回退起点。修复 `chunkText`（`end >= len` 时 break），新增「正好 450 字 → 1 块」「900 字 → ≤3 块」回归断言；修复后同一文档为 `450 chars · 1 块`。
-- 修复后真实 GUI 验证：创建「产品手册」（描述 Dify Studio 测试知识库）→ 添加 450 字文档「工作流引擎说明」→ `1 docs · 1 块`；查询「取消运行时如何标记？运行历史会记录什么？」Top K=3 → `1 总块数 · Top 3 · 1 ms`，命中 `#1 工作流引擎说明 chunk 1 · 得分 3.811`，结果区自动滚动显示完整块文本；截图 `docs/screenshot-knowledge.jpg`；「删除知识库」原生确认后回到空态，`Esc` 关闭；验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）、移除 `knowledge/` 测试目录。
+- 修复后真实 GUI 验证：创建「产品手册」（描述 DSH Workflow Canvas 测试知识库）→ 添加 450 字文档「工作流引擎说明」→ `1 docs · 1 块`；查询「取消运行时如何标记？运行历史会记录什么？」Top K=3 → `1 总块数 · Top 3 · 1 ms`，命中 `#1 工作流引擎说明 chunk 1 · 得分 3.811`，结果区自动滚动显示完整块文本；截图 `docs/screenshot-knowledge.jpg`；「删除知识库」原生确认后回到空态，`Esc` 关闭；验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）、移除 `knowledge/` 测试目录。
 - 文件读取补充（2026-12-29，本轮）：知识库添加文档表单新增「读取文本文件」按钮（`.txt/.md/.markdown/.json/.csv/.log`，≤300,000 字符）；客户端 `file.text()` 读取，空文件/超限/失败有错误提示；标题为空时自动取文件名。真实 GUI 验证：创建「文件导入验证」→ 原生打开对话框选择 `kb-sample.md`（342 字符）→ 标题自动 `kb-sample`、正文填入 → 添加文档后 `1 docs · 1 块`、`342 chars · 1 块`；截图 `docs/screenshot-knowledge-file.jpg`；验证后恢复默认工作流并移除 `knowledge/` 与临时文件。
 - 测试：新增 `tests/knowledge-smoke.mjs`（存储/分块/中英混合 BM25/topK/threshold/tie-break/校验/持久化/损坏容错/完整 HTTP 流程/不触碰 workflows 与 runs/分块回归）通过；`host`、`monitor`、`run-history`、`stream`、`cancel`、`node-debug`、`answer`、`dify-dsl`、`agent-node`、`client` 冒烟、tsc、构建全部通过。
 - 限制/未覆盖：v1 只有 BM25 词法检索（无 embedding/向量/rerank/增量索引）；支持粘贴/API 与客户端读取纯文本文件，无 PDF/DOCX/二进制解析；中文以 bigram 为主、单字 CJK 查询 BM25 零命中时回退字符级匹配（多字查询保持纯 BM25；无分词/语义）；每次查询读盘建索引，适合小规模；无权限隔离；真实 GUI 未验证文档删除按钮、多库切换、错误/加载状态与窄窗口（Host 测试覆盖文档删除/多库/错误）。发布尚未开始；Tool 节点、仅运行单节点、Agent 审批路径仍待做。
@@ -314,12 +314,12 @@
 - 测试：新增 `tests/knowledge-node-smoke.mjs`（节点运行/fields/Answer 透传、查询模板、错误码 KNOWLEDGE_BASE_REQUIRED/KB_NOT_FOUND/空查询、归一化 clamp、流式+预览、Dify DSL 导入导出/roundtrip、旧节点回归）通过；`knowledge`、`host`、`answer`、`stream`、`cancel`、`run-history`、`node-debug`、`monitor`、`dify-dsl`、`agent-node`、`client` 冒烟、tsc、构建全部通过。
 - 限制/未覆盖：检索为本地 BM25 词法检索（无 embedding/向量/reranking）；Dify 数据集不互通（导入后需重选本地知识库；导出 dataset_ids 需 Dify 重绑、自定义查询模板不保留）；真实 GUI 未验证节点面板拖拽新建、DSL 导入导出界面流程与错误展示（Host 测试覆盖错误/DSL）；Tool 节点、Agent 审批路径仍待做。
 
-### P2.4 发布：注册为 DSH 工具 `dify_studio_run`
+### P2.4 发布：注册为 DSH 工具 `workflow_canvas_run`
 
 - Host（子代理 `tool-dev` 实现，lead 审阅）：新建 `src/host/tool.ts`（`registerWorkflowTool`）；`index.ts` 经 `ctx.effect` 注册，tools 服务缺失/不支持/注册抛错时 warn+noop，不阻断插件；`storage.ts` 新增只读 `resolveSavedApp(reference?)`（id 优先→精确 name；省略=active；BOM 容忍；index 缺失/损坏从 workflows 重建内存视图；不写盘、不改 activeId；空库回退虚拟 default；损坏文件报 WORKFLOW_FILE_CORRUPT）。
-- 工具：`dify_studio_run`，参数 `workflow?`（id 或精确名称；省略=当前激活）、`input?`；调用 `runWorkflow(..., { signal: exec.signal })`；返回 `{workflowId, workflowName, output, steps, ms, usage?}`；`output.render` 生成有界文本（输出 >4000 字截断，结构化 output 保留完整）；`timeoutMs:600000`；成功/失败/取消均 best-effort 写入运行历史（source 记为 `'run'`，preview 不涉及）；参数非法/未知工作流不记录。
+- 工具：`workflow_canvas_run`，参数 `workflow?`（id 或精确名称；省略=当前激活）、`input?`；调用 `runWorkflow(..., { signal: exec.signal })`；返回 `{workflowId, workflowName, output, steps, ms, usage?}`；`output.render` 生成有界文本（输出 >4000 字截断，结构化 output 保留完整）；`timeoutMs:600000`；成功/失败/取消均 best-effort 写入运行历史（source 记为 `'run'`，preview 不涉及）；参数非法/未知工作流不记录。
 - 真实验证：
-  - `cordis_inspect` 的 Tool.listTools 确认当前 Agent 可调用工具包含 `dify_studio_run`（描述/参数/输出契约符合设计）；
+  - `cordis_inspect` 的 Tool.listTools 确认当前 Agent 可调用工具包含 `workflow_canvas_run`（描述/参数/输出契约符合设计）；
   - 真实 Agent 端到端：两个应用（`default`=`开始→Agent→回答`，任务要求调用工具运行 `wf-toolquick` input `agent-tool-ok`；`wf-toolquick`=`开始→回答` 输出 `答复：{{input}}`，activeId 保持 default）。运行 default → Agent **2344 ms** 完成，最终输出 `答复：agent-tool-ok`；`runs/default.json`：source=stream, output=答复：agent-tool-ok, ms=2346；`runs/wf-toolquick.json`：source=run, input=agent-tool-ok, output=答复：agent-tool-ok, ms=1；activeId 仍为 default；截图 `docs/screenshot-publish-tool.jpg`；验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致）、移除测试应用/runs/临时脚本。
 - 测试：新增 `tests/tool-smoke.mjs`（注册形状/注销、active+按 id+按名运行且 active 不变、input 覆盖、空输出渲染、非法参数/未知工作流 reject、取消 RUN_CANCELLED、历史成功/失败/取消 source run、usage、tools 缺失/不支持/register 抛错降级、本地 API 回归）通过；`host`、`run-history`、`monitor`、`stream`、`cancel`、`answer`、`dify-dsl`、`knowledge-node`、`client` 冒烟、tsc、构建全部通过。
 - 限制/未覆盖：单工具覆盖所有应用（无按应用启停/鉴权）；工具结果不含完整步骤明细、不支持 preview/stopAt；工具调用历史 source 记为 run（无法与本地 /run 区分）；Agent 工具根/preset 需可见该工具；外部 Web/API 发布未做（受 DSH Web 外层鉴权边界约束）；真实 Agent 工具取消/按名称解析未单独验证（tool-smoke 覆盖）。发布文档见 [PUBLISH.md](./PUBLISH.md)。

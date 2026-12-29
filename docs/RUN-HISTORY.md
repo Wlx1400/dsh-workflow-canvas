@@ -1,10 +1,10 @@
 # 运行历史（Run History）
 
-dsh-dify-studio 的 Host 侧为每个工作流维护一份**最近运行历史**，供 Client 历史面板展示。本文档描述存储、API、记录时机与容错行为。
+dsh-workflow-canvas 的 Host 侧为每个工作流维护一份**最近运行历史**，供 Client 历史面板展示。本文档描述存储、API、记录时机与容错行为。
 
 ## 数据位置与格式
 
-- 每个工作流一个文件：`<dataDir>/runs/<appId>.json`（`dataDir` 即配置里的 `dify-studio` 目录，默认 `$DSH_HOME/dify-studio`）。
+- 每个工作流一个文件：`<dataDir>/runs/<appId>.json`（`dataDir` 即配置里的 `workflow-canvas` 目录，默认 `$DSH_HOME/workflow-canvas`）。
 - 文件格式：
 
 ```json
@@ -33,7 +33,7 @@ dsh-dify-studio 的 Host 侧为每个工作流维护一份**最近运行历史**
 - `usage/branch/provider/model/ms/nodeId` 等字段原样保留，不截断、不改写。
 - 排序：文件内始终**新→旧**；列表接口按此顺序返回。
 
-## API：`POST /dify-studio/run-history`
+## API：`POST /workflow-canvas/run-history`
 
 请求体：`{ "args": { "id?": string, "limit?": number, "clear?": true } }`
 

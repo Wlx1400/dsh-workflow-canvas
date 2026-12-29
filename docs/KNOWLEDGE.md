@@ -1,13 +1,13 @@
 # 本地知识库（P2 基础版）
 
-`dsh-dify-studio` 的本地知识库：JSON 文件存储 + 确定性分块 + BM25 词法检索。
+`dsh-workflow-canvas` 的本地知识库：JSON 文件存储 + 确定性分块 + BM25 词法检索。
 v1 为纯词法检索（无 embedding/向量）；工作流「知识检索」节点已接入（见 [KNOWLEDGE-NODE.md](./KNOWLEDGE-NODE.md)）。
 Client 管理面板（工具栏「知识库」）已实现，见下文 Client 集成与真实验证。
 
 ## 数据位置与格式
 
 数据目录：`resolveDataDir(config)/knowledge/`（复用 `storage.ts` 的 `resolveDataDir`，
-即 `cordis.patch.yml` 配置的 `dataDir`，默认 `~/.dsh/dify-studio`）。
+即 `cordis.patch.yml` 配置的 `dataDir`，默认 `~/.dsh/workflow-canvas`）。
 
 - `knowledge/index.json`：`{ version: 1, bases: KnowledgeBaseSummary[] }`
 - `knowledge/<kbId>.json`：每个知识库一个文件：
@@ -58,7 +58,7 @@ Client 管理面板（工具栏「知识库」）已实现，见下文 Client �
 - 中文检索以 bigram 为主；当 query 恰好是**单个 CJK 字符**且 BM25 零命中时（单字无法匹配 bigram 索引），回退到 **CJK 字符级匹配**：按该字符在块中的出现次数作为得分，仍按得分降序、语料顺序 tie-break、topK 与 `scoreThreshold` 过滤。多字 query 不触发回退（保持纯 BM25 语义，避免无关短语因单个字符重合而误命中）；单字与该库无字符重叠时返回空。
 - 性能：每次查询读盘重建索引；规模小（每库几篇文档、几百块）时可接受。
 
-## API（POST /dify-studio/...，沿用 `{ok:true,value}` / `{ok:false,error}` 封装）
+## API（POST /workflow-canvas/...，沿用 `{ok:true,value}` / `{ok:false,error}` 封装）
 
 | 端点 | args | value |
 | --- | --- | --- |
@@ -73,13 +73,13 @@ Client 管理面板（工具栏「知识库」）已实现，见下文 Client �
 示例：
 
 ```
-POST /dify-studio/knowledge-create  {"args":{"name":"产品手册","description":"产品资料"}}
+POST /workflow-canvas/knowledge-create  {"args":{"name":"产品手册","description":"产品资料"}}
 -> {"ok":true,"value":{"base":{"id":"kb-...","name":"产品手册",...,"documentCount":0,"chunkCount":0},"bases":[...]}}
 
-POST /dify-studio/knowledge-add-doc {"args":{"kbId":"kb-...","text":"向量检索先把文档切分成块。..."}}
+POST /workflow-canvas/knowledge-add-doc {"args":{"kbId":"kb-...","text":"向量检索先把文档切分成块。..."}}
 -> {"ok":true,"value":{"base":{"id":"kb-...","documentCount":1,"chunkCount":3,"documents":[...]}}}
 
-POST /dify-studio/knowledge-query  {"args":{"kbId":"kb-...","query":"向量检索","topK":3}}
+POST /workflow-canvas/knowledge-query  {"args":{"kbId":"kb-...","query":"向量检索","topK":3}}
 -> {"ok":true,"value":{"result":{"kbId":"kb-...","kbName":"产品手册","query":"向量检索","topK":3,"totalChunks":3,"hits":[{"documentId":"doc-...","title":"...","chunkIndex":0,"text":"...","score":2.31}],"tookMs":1}}}
 ```
 
@@ -117,7 +117,7 @@ POST /dify-studio/knowledge-query  {"args":{"kbId":"kb-...","query":"向量检�
 
 - 首次 GUI 验证发现分块 bug：粘贴 450 字文档后界面显示 `450 chars · 81 块`；检查 `knowledge/kb-*.json` 发现第 1 块 450 字、随后 80/79/78… 递减尾部块。原因：到达末尾的窗口仍按重叠回退起点。修复 `chunkText`（`end >= len` 时 break）并在 `knowledge-smoke` 增加「正好 450 字 → 1 块」「900 字 → ≤3 块」回归断言；修复后同一文档显示 `450 chars · 1 块`。
 - 修复后完整 GUI 流程：
-  - 工具栏「知识库」→ 空态；填写名称「产品手册」、描述「Dify Studio 测试知识库」→ 新建成功（知识库 (1)，0 docs · 0 块）；
+  - 工具栏「知识库」→ 空态；填写名称「产品手册」、描述「DSH Workflow Canvas 测试知识库」→ 新建成功（知识库 (1)，0 docs · 0 块）；
   - 添加文档「工作流引擎说明」（约 450 字中文，覆盖工作流、运行历史/取消、知识库、Dify DSL/Answer/Agent）→ `450 chars · 1 块`，知识库摘要 `1 docs · 1 块`；
   - 检索测试输入「取消运行时如何标记？运行历史会记录什么？」Top K=3 → 结果 `1 总块数 · Top 3 · 1 ms`；命中 `#1 工作流引擎说明 chunk 1 · 得分 3.811`，展示完整块文本；截图 `docs/screenshot-knowledge.jpg`；
   - 「删除知识库」→ 原生确认「确定删除该知识库及其全部文档？此操作不可撤销。」→ 确认后回到空态；`Esc` 关闭。

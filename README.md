@@ -1,8 +1,10 @@
-# dsh-dify-studio
+# DSH Workflow Canvas
 
-DSH 的独立工作流画布插件。目标是最终在 DSH 内原生运行 Dify 风格的工作流画布与节点（TypeScript 引擎），**不依赖 Docker**，并与 `dsh-visual-workflow` 完全隔离。
+**DSH Workflow Canvas**（插件包名 `dsh-workflow-canvas`）是 DSH 的独立工作流画布插件：在 DSH 内原生运行可视化工作流画布与节点（TypeScript 引擎），**不依赖 Docker**，并与 `dsh-visual-workflow` 完全隔离。仓库：<https://github.com/Wlx1400/dsh-workflow-canvas>。
 
-> 当前状态（2026-12-29 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `dify_studio_run`）。14 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布。
+> 名称与商标说明：本插件已统一更名为 **DSH Workflow Canvas**；文中出现的「Dify」仅用于说明工作流 DSL 格式兼容性（Dify 为其权利人的商标），本项目与 Dify 官方无关联，也未复用其源码。
+
+> 当前状态（2026-12-29 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。14 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布。
 
 ## P1 首批进展（2026-12-28）
 
@@ -11,10 +13,10 @@ DSH 的独立工作流画布插件。目标是最终在 DSH 内原生运行 Dify
 - 新增 **Code**（Python / JavaScript，`main(inputs)`；DSH 只读沙箱 + 子进程，fail closed）与 **HTTP**（SSRF 防护、禁止私网/回环、不跟随重定向）节点。
 - **LLM 模型覆盖与变量辅助**：Inspector 可选 provider/model、温度、推理强度；LLM/模板/条件/变量赋值/HTTP 节点提供「可用变量」面板，点击复制引用。
 - **多工作流**：应用下拉切换、新建、**复制**、删除、可编辑名称；复制会生成「X 副本」并自动切换到副本（不含运行历史），原应用不变；数据存 `index.json` + `workflows/<id>.json`，旧 `workflow.json` 自动迁移；`exports/` 保存导出的 Dify DSL。
-- **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 11 类节点映射（含 Answer、知识检索；Agent 为占位导出/简化导入，知识检索为占位导出/需重绑数据集；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/dify-studio/exports/*.dify.yml`。
+- **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 11 类节点映射（含 Answer、知识检索；Agent 为占位导出/简化导入，知识检索为占位导出/需重绑数据集；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/workflow-canvas/exports/*.dify.yml`。
 - **Agent 节点**：通过 DSH 官方 `agents.create` + `followup` 运行真实 Agent（带工具循环、权限/审批/沙箱），可使用 preset、工作目录（cwd）、超时与步数软上限；会话按 DSH 正常会话持久化。详见 [docs/AGENT-NODE.md](docs/AGENT-NODE.md)。
 - **撤销/重做**：工具栏 ↶ / ↷ 或 `Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl/Cmd+Y`；覆盖节点/连线增删、移动、属性编辑与重命名（350 ms 防抖、最多 50 步，输入框聚焦时保留原生文本撤销）；窄面板下工具栏自动分组换行。
-- **流式运行**：`POST /dify-studio/run-stream`（NDJSON）逐步推送 `node-start / node-token / node-end / run-end`；运行面板实时显示当前节点、节点进度与 LLM 逐 token 文本，完成后切换到最终输出与步骤明细；`/run` 一次性接口保持兼容。详见 [docs/STREAMING.md](docs/STREAMING.md)。
+- **流式运行**：`POST /workflow-canvas/run-stream`（NDJSON）逐步推送 `node-start / node-token / node-end / run-end`；运行面板实时显示当前节点、节点进度与 LLM 逐 token 文本，完成后切换到最终输出与步骤明细；`/run` 一次性接口保持兼容。详见 [docs/STREAMING.md](docs/STREAMING.md)。
 - **取消运行**：流式运行中工具栏「运行」变为红色「停止」，运行面板也有「停止运行」；点击后断开 `/run-stream`，Host 通过 `AbortSignal` 中止当前节点（LLM/Agent/HTTP/Code 透传，同步节点在边界停止），取消的运行以 `RUN_CANCELLED` 失败记录进入历史；`/run` 不支持取消。详见 [docs/CANCEL.md](docs/CANCEL.md)。
 - **运行历史**：每次运行（含失败）按工作流持久化到 `runs/<appId>.json`，保留最近 20 次；运行面板「历史 (N)」可查看成功/失败列表并回放结果或错误，支持清空（确认）；每条记录含输入、结果/错误、耗时、来源（run/stream）与时间。详见 [docs/RUN-HISTORY.md](docs/RUN-HISTORY.md)。
 - **单节点调试（运行到此节点）**：选中节点后点击 Inspector 的「▶ 运行到此节点」，从「开始」沿真实路径执行到该节点即停止；不执行后续节点、不写入运行历史；运行面板显示「运行到此节点 · 节点名」与当前输出、已执行步骤。详见 [docs/NODE-DEBUG.md](docs/NODE-DEBUG.md)。
@@ -38,77 +40,77 @@ DSH 的独立工作流画布插件。目标是最终在 DSH 内原生运行 Dify
 - 真实 GUI 验证：临时 `开始 → 回答`（无 End）工作流，面板显示「回答」节点、画布渲染 `ANSWER`、Inspector 可编辑「回答内容」；运行输出 `答复：hello answer`，步骤「开始 / 回答」，两节点绿色 ✓，「历史 (1)」；随后恢复默认工作流。
 - 真实 GUI 验证：默认工作流选中 LLM →「仅运行节点」→ 输入改写为「请只回答：SINGLE-NODE-OK。不要解释。」→ 输出 `SINGLE-NODE-OK`；步骤仅「LLM」1 步（688 ms，56 in / 47 out tokens）；画布仅 LLM 绿色 ✓；无历史按钮、`runs/` 未创建；截图 `docs/screenshot-single-node.jpg`。
 - 真实 GUI 验证：点击节点面板「回答」→ 节点添加在画布中心并选中（未保存），`Ctrl+Z` 撤销后恢复；撤销禁用、重做可用；证明点击添加与历史集成正常。
-- 真实 GUI 验证（Agent 取消）：`开始 → Agent → 回答` 任务执行 `Start-Sleep -Seconds 30`，运行约 16.8 s 后点击「停止运行」→ 界面「运行已取消」、Agent 红色 `!`、历史 `RUN_CANCELLED`；DSH 会话日志显示 `pwsh` 子进程 `status=killed`、`tool/result` 为 `Error: tool call aborted`（AbortError/ABORTED）、`turn/end` 为 `aborted(hook: dify-studio workflow cancelled)`；截图 `docs/screenshot-agent-cancel.jpg`。
-- 真实 GUI 验证（Agent 超时）：`timeoutMs=3000` 的任务执行 `Start-Sleep -Seconds 20` → 约 3.2 s 后报「节点「Agent」失败：Agent 执行超时（AGENT_TIMEOUT）」，历史 `ms=3190, error=AGENT_TIMEOUT`；会话日志显示 pwsh job `killed`、`turn/end aborted(hook: dify-studio agent node timeout)`；截图 `docs/screenshot-agent-timeout.jpg`。
+- 真实 GUI 验证（Agent 取消）：`开始 → Agent → 回答` 任务执行 `Start-Sleep -Seconds 30`，运行约 16.8 s 后点击「停止运行」→ 界面「运行已取消」、Agent 红色 `!`、历史 `RUN_CANCELLED`；DSH 会话日志显示 `pwsh` 子进程 `status=killed`、`tool/result` 为 `Error: tool call aborted`（AbortError/ABORTED）、`turn/end` 为 `aborted(hook: workflow-canvas workflow cancelled)`；截图 `docs/screenshot-agent-cancel.jpg`。
+- 真实 GUI 验证（Agent 超时）：`timeoutMs=3000` 的任务执行 `Start-Sleep -Seconds 20` → 约 3.2 s 后报「节点「Agent」失败：Agent 执行超时（AGENT_TIMEOUT）」，历史 `ms=3190, error=AGENT_TIMEOUT`；会话日志显示 pwsh job `killed`、`turn/end aborted(hook: workflow-canvas agent node timeout)`；截图 `docs/screenshot-agent-timeout.jpg`。
 - 真实 GUI 验证：临时 `开始 → Agent → 结束` 中 Agent Inspector 显示模型下拉（默认「DSH 默认模型（跟随设置）」）、推理强度输入与生效模型；展开下拉列出 22 个模型项；未实际以非默认模型运行 Agent（Host 路由测试覆盖）。
 - 测试：Host 冒烟覆盖模板/分支/变量/缺失变量/无效图/旧版迁移/BOM 容忍；tsc、构建、client smoke 通过。
 
-![Dify Studio P1 分支工作流](docs/screenshot-p1.jpg)
+![DSH Workflow Canvas P1 分支工作流](docs/screenshot-p1.jpg)
 
-![Dify Studio Code 节点](docs/screenshot-code.jpg)
+![DSH Workflow Canvas Code 节点](docs/screenshot-code.jpg)
 
-![Dify Studio HTTP 节点](docs/screenshot-http.jpg)
+![DSH Workflow Canvas HTTP 节点](docs/screenshot-http.jpg)
 
-![Dify Studio 导入 Dify DSL](docs/screenshot-import.jpg)
+![DSH Workflow Canvas 导入 Dify DSL](docs/screenshot-import.jpg)
 
-![Dify Studio Agent 节点](docs/screenshot-agent.jpg)
+![DSH Workflow Canvas Agent 节点](docs/screenshot-agent.jpg)
 
-![Dify Studio 撤销/重做](docs/screenshot-undo.jpg)
+![DSH Workflow Canvas 撤销/重做](docs/screenshot-undo.jpg)
 
-![Dify Studio 流式输出](docs/screenshot-streaming.jpg)
+![DSH Workflow Canvas 流式输出](docs/screenshot-streaming.jpg)
 
-![Dify Studio 运行历史](docs/screenshot-history.jpg)
+![DSH Workflow Canvas 运行历史](docs/screenshot-history.jpg)
 
-![Dify Studio 运行到此节点](docs/screenshot-node-debug.jpg)
+![DSH Workflow Canvas 运行到此节点](docs/screenshot-node-debug.jpg)
 
-![Dify Studio 画布运行态](docs/screenshot-node-status.jpg)
+![DSH Workflow Canvas 画布运行态](docs/screenshot-node-status.jpg)
 
-![Dify Studio Agent 模型覆盖](docs/screenshot-agent-model.jpg)
+![DSH Workflow Canvas Agent 模型覆盖](docs/screenshot-agent-model.jpg)
 
-![Dify Studio 取消运行](docs/screenshot-cancel.jpg)
+![DSH Workflow Canvas 取消运行](docs/screenshot-cancel.jpg)
 
-![Dify Studio Answer 节点](docs/screenshot-answer.jpg)
+![DSH Workflow Canvas Answer 节点](docs/screenshot-answer.jpg)
 
 ## P2 进展（2026-12-29）
 
 - **运行监控**：工具栏「监控」打开只读聚合面板——总运行次数、成功率、平均耗时、Token 总量（输入/输出）；按工作流统计（运行数、成功率、平均耗时、Token、最近运行）；跨工作流最近运行（状态、应用、时间、耗时、输出/错误预览）。数据来自保留的运行历史（每工作流最近 20 次）；支持刷新与 `Esc`/遮罩关闭。详见 [docs/MONITOR.md](docs/MONITOR.md)。
 - **本地知识库（基础版）**：工具栏「知识库」管理本地知识库——创建/删除知识库、添加/删除文档（粘贴或读取 `.txt/.md/.json/.csv/.log` 文本文件，≤300k 字符；约 450 字分块、80 字重叠）、检索测试（BM25 词法检索，Top K 1–10，展示命中块、chunk 序号与得分）；数据存 `knowledge/index.json` 与 `knowledge/<kbId>.json`，与工作流/运行数据隔离。v1 为纯词法检索（无 embedding/向量），无 PDF/DOCX 解析。详见 [docs/KNOWLEDGE.md](docs/KNOWLEDGE.md)。
 - **知识检索节点（knowledge-retrieval）**：节点面板「知识库」分组新增知识检索节点——Inspector 选择本地知识库、查询模板（默认 `{{input}}`）、Top K（1–10）、得分阈值；运行时调用本地 BM25 检索，输出 `[n] 标题 (chunk, score)` + 命中块文本，fields 提供 kbId/kbName/count/totalChunks/topK/tookMs/sources；可接 LLM/Answer/模板下游。Dify DSL 支持有损映射（需在 Dify 侧重绑数据集）。详见 [docs/KNOWLEDGE-NODE.md](docs/KNOWLEDGE-NODE.md)。
-- **发布为 DSH 工具 `dify_studio_run`**：插件加载时自动把「运行已保存工作流」注册为 DSH Agent 工具（`ctx.tools.register`）；Agent 可按 id/精确名称/当前激活应用运行并传入 input，返回最终输出、步数、耗时与 token；工具运行写入运行历史/监控（source 记为 run）；只读解析、不切换 active 应用；尊重取消 signal。不新增外部 HTTP 接口，鉴权沿用 DSH 工具管线。详见 [docs/PUBLISH.md](docs/PUBLISH.md)。
+- **发布为 DSH 工具 `workflow_canvas_run`**：插件加载时自动把「运行已保存工作流」注册为 DSH Agent 工具（`ctx.tools.register`）；Agent 可按 id/精确名称/当前激活应用运行并传入 input，返回最终输出、步数、耗时与 token；工具运行写入运行历史/监控（source 记为 run）；只读解析、不切换 active 应用；尊重取消 signal。不新增外部 HTTP 接口，鉴权沿用 DSH 工具管线。详见 [docs/PUBLISH.md](docs/PUBLISH.md)。
 - 真实 GUI 验证：4 条真实历史（1 条 LLM 成功 3022 ms / 464 tokens、2 条 Answer 成功、1 条 Answer 失败）→ 监控面板显示 总运行 4、成功率 75.0%、平均耗时 757 ms、Token 464（53 in / 411 out）；按工作流 1 行；最近运行 4 行按新→旧含失败记录；`Esc` 关闭。之后清理测试历史并恢复默认工作流。
 - 真实 GUI 验证（知识库）：创建「产品手册」→ 添加 450 字文档「工作流引擎说明」（1 块）→ 查询「取消运行时如何标记？运行历史会记录什么？」得到 `#1 工作流引擎说明 chunk 1 · 得分 3.811`（`1 总块数 · Top 3 · 1 ms`）→ 删除知识库并确认；验证中发现并修复「末尾窗口继续重叠产生 81 个尾部块」的分块 bug，补充回归测试。
 - 真实 GUI 验证（知识库文件读取）：创建「文件导入验证」→「读取文本文件」选择 `kb-sample.md`（342 字符）→ 标题自动为 `kb-sample`、正文填入 → 添加文档后 `1 docs · 1 块`、`342 chars · 1 块`；截图 `docs/screenshot-knowledge-file.jpg`。
 - 真实 GUI 验证（知识检索节点）：临时工作流 `开始 → 知识检索 → 回答`（知识库「产品手册」，query `{{input}}`，Top K 3）运行成功：最终输出 `检索结果：[1] 工作流引擎说明 (chunk 1, score 3.811)` + 完整块文本；步骤「开始 0 ms / 知识检索 4 ms / 回答 0 ms」，三节点绿色 ✓，历史 (1)；截图 `docs/screenshot-knowledge-node.jpg`。
-- 真实 Agent 端到端验证（工具发布）：`cordis_inspect` 确认当前 Agent 工具列表包含 `dify_studio_run`；运行 `开始 → Agent → 回答`（任务要求调用工具运行 `wf-toolquick`，input=`agent-tool-ok`）→ Agent 2344 ms 完成，输出 `答复：agent-tool-ok`；`runs/wf-toolquick.json` 新增 `source=run, input=agent-tool-ok, output=答复：agent-tool-ok`；activeId 保持 default。截图 `docs/screenshot-publish-tool.jpg`。
+- 真实 Agent 端到端验证（工具发布）：`cordis_inspect` 确认当前 Agent 工具列表包含 `workflow_canvas_run`；运行 `开始 → Agent → 回答`（任务要求调用工具运行 `wf-toolquick`，input=`agent-tool-ok`）→ Agent 2344 ms 完成，输出 `答复：agent-tool-ok`；`runs/wf-toolquick.json` 新增 `source=run, input=agent-tool-ok, output=答复：agent-tool-ok`；activeId 保持 default。截图 `docs/screenshot-publish-tool.jpg`。
 
-![Dify Studio 运行监控](docs/screenshot-monitor.jpg)
+![DSH Workflow Canvas 运行监控](docs/screenshot-monitor.jpg)
 
-![Dify Studio 本地知识库](docs/screenshot-knowledge.jpg)
+![DSH Workflow Canvas 本地知识库](docs/screenshot-knowledge.jpg)
 
-![Dify Studio 知识检索节点](docs/screenshot-knowledge-node.jpg)
+![DSH Workflow Canvas 知识检索节点](docs/screenshot-knowledge-node.jpg)
 
-![Dify Studio 知识库文件读取](docs/screenshot-knowledge-file.jpg)
+![DSH Workflow Canvas 知识库文件读取](docs/screenshot-knowledge-file.jpg)
 
-![Dify Studio 工作流发布为 DSH 工具](docs/screenshot-publish-tool.jpg)
+![DSH Workflow Canvas 工作流发布为 DSH 工具](docs/screenshot-publish-tool.jpg)
 
-![Dify Studio 仅运行节点](docs/screenshot-single-node.jpg)
+![DSH Workflow Canvas 仅运行节点](docs/screenshot-single-node.jpg)
 
-![Dify Studio Agent 取消验证](docs/screenshot-agent-cancel.jpg)
+![DSH Workflow Canvas Agent 取消验证](docs/screenshot-agent-cancel.jpg)
 
-![Dify Studio 复制工作流](docs/screenshot-duplicate.jpg)
+![DSH Workflow Canvas 复制工作流](docs/screenshot-duplicate.jpg)
 
-![Dify Studio Agent 超时验证](docs/screenshot-agent-timeout.jpg)
+![DSH Workflow Canvas Agent 超时验证](docs/screenshot-agent-timeout.jpg)
 
 详细记录：[docs/P1-PROGRESS.md](docs/P1-PROGRESS.md)、设计：[docs/P1.0-DESIGN.md](docs/P1.0-DESIGN.md)。
 
 ## P0 验证状态（2026-12-28）
 
 - 类型检查、构建、Host 冒烟、Client bundle 冒烟全部通过；
-- 已通过 `plugin_manager install_bundle` 安装为 `dify-studio`，主面板与侧栏入口在真实 GUI 中可见；
-- 真实 GUI 中完成：画布加载 → 保存到 `~/.dsh/dify-studio/workflow.json` → 运行（默认模型 `qwen-token-plan-cn / deepseek-v4.1-flash`，约 6.7 s）；
-- 与 `dsh-visual-workflow` 零共享：旧插件目录与 `~/.dsh/visual-workflow` 未修改，新数据目录 `~/.dsh/dify-studio/` 独立。
+- 已通过 `plugin_manager install_bundle` 安装为 `workflow-canvas`，主面板与侧栏入口在真实 GUI 中可见；
+- 真实 GUI 中完成：画布加载 → 保存到 `~/.dsh/workflow-canvas/workflow.json` → 运行（默认模型 `qwen-token-plan-cn / deepseek-v4.1-flash`，约 6.7 s）；
+- 与 `dsh-visual-workflow` 零共享：旧插件目录与 `~/.dsh/visual-workflow` 未修改，新数据目录 `~/.dsh/workflow-canvas/` 独立。
 
-![Dify Studio P0](docs/screenshot-p0.jpg)
+![DSH Workflow Canvas P0](docs/screenshot-p0.jpg)
 
 详见 [P0 验证记录](docs/P0-VERIFICATION.md) 与 [P1 计划](docs/P1-PLAN.md)。Dify 画布可复用性实测见 [docs/research/dify-canvas-extraction.md](docs/research/dify-canvas-extraction.md)：直接抽取约 13.3 万行且深耦 Dify 应用层，结论为自建 React Flow 画布 + 仅复用少量纯类型/解析函数。
 
@@ -120,13 +122,13 @@ DSH 的独立工作流画布插件。目标是最终在 DSH 内原生运行 Dify
 $nodeDir = 'C:\Users\wlx20\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin'
 $pnpm = 'C:\Users\wlx20\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs'
 $env:PATH = "$nodeDir;$env:PATH"
-& "$nodeDir\node.exe" $pnpm install --dir 'F:\分区2\dsh-plugins\dsh-dify-studio'
-& "$nodeDir\node.exe" 'F:\分区2\dsh-plugins\dsh-dify-studio\scripts\build.mjs'
-& "$nodeDir\node.exe" 'F:\分区2\dsh-plugins\dsh-dify-studio\node_modules\typescript\bin\tsc' -p 'F:\分区2\dsh-plugins\dsh-dify-studio\tsconfig.json' --noEmit
-& "$nodeDir\node.exe" 'F:\分区2\dsh-plugins\dsh-dify-studio\scripts\smoke-client.mjs'
+& "$nodeDir\node.exe" $pnpm install --dir 'F:\分区2\dsh-plugins\dsh-workflow-canvas'
+& "$nodeDir\node.exe" 'F:\分区2\dsh-plugins\dsh-workflow-canvas\scripts\build.mjs'
+& "$nodeDir\node.exe" 'F:\分区2\dsh-plugins\dsh-workflow-canvas\node_modules\typescript\bin\tsc' -p 'F:\分区2\dsh-plugins\dsh-workflow-canvas\tsconfig.json' --noEmit
+& "$nodeDir\node.exe" 'F:\分区2\dsh-plugins\dsh-workflow-canvas\scripts\smoke-client.mjs'
 ```
 
-安装到 DSH profile：用 `plugin_manager` 的 `install_bundle`，target 指向本目录绝对路径（或 DSH「插件」页添加本地目录）。插件会注册为 `dify-studio` 行；启用后左侧栏出现 **Dify Studio** 入口。
+安装到 DSH profile：用 `plugin_manager` 的 `install_bundle`，target 指向本目录绝对路径（或 DSH「插件」页添加本地目录）。插件会注册为 `workflow-canvas` 行；启用后左侧栏出现 **DSH Workflow Canvas** 入口。
 
 ## 目录
 
@@ -146,16 +148,16 @@ docs/DETAIL.md           插件详情页文档
 
 ## 数据流
 
-- Client 通过同源 `POST /dify-studio/{bootstrap,save,run}` 访问 Host（同源来源校验；无 token）。
-- Host 将工作流保存到 `$DSH_HOME/dify-studio/index.json`（activeId + apps）与 `workflows/<id>.json`（原子写；旧 `workflow.json` 首次迁移并保留备份）。
+- Client 通过同源 `POST /workflow-canvas/{bootstrap,save,run}` 访问 Host（同源来源校验；无 token）。
+- Host 将工作流保存到 `$DSH_HOME/workflow-canvas/index.json`（activeId + apps）与 `workflows/<id>.json`（原子写；旧 `workflow.json` 首次迁移并保留备份）。
 - `run`：校验单链路 → Start 输出用户输入 → LLM 节点用 `{{input}}` 渲染 Prompt → 通过 `ctx.llm.stream()` 调用 DSH 默认模型 → End 输出最终文本。
 - Client bundle：React 走宿主模块表，`@xyflow/react` 与 CSS 文本内联；不引入 `@deepseek-ai/*` 运行时代码。
 
 ## 独立性与边界
 
-- 不 import/复用 `dsh-visual-workflow` 的任何模块、服务或数据；数据目录为 `~/.dsh/dify-studio/`，与其 `~/.dsh/visual-workflow/` 分离。
+- 不 import/复用 `dsh-visual-workflow` 的任何模块、服务或数据；数据目录为 `~/.dsh/workflow-canvas/`，与其 `~/.dsh/visual-workflow/` 分离。
 - 不修改 DSH 核心、不替换 app root、不使用 iframe。
-- P0 的 `/dify-studio` 接口采用本机同源信任模型（与现有 DSH 插件一致）；发布给他人使用前需要再加鉴权（P2）。
+- P0 的 `/workflow-canvas` 接口采用本机同源信任模型（与现有 DSH 插件一致）；发布给他人使用前需要再加鉴权（P2）。
 
 ## 参考
 

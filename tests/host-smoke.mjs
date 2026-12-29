@@ -14,7 +14,7 @@ const { apply, inject, isPrivateAddress, assertPublicUrl, createStore } = await 
 // recomposed; otherwise routes/tool registrations are silently lost.
 assert.deepEqual([...inject].sort(), ['tools', 'webServer'], 'declares webServer and tools as inject dependencies')
 
-const dataDir = await mkdtemp(join(tmpdir(), 'dify-studio-smoke-'))
+const dataDir = await mkdtemp(join(tmpdir(), 'workflow-canvas-smoke-'))
 let route = null
 const disposers = []
 let lastStreamOptions = null
@@ -59,13 +59,13 @@ const fakeCtx = {
 apply(fakeCtx, { dataDir, requestTimeoutMs: 5000 })
 assert.ok(route, 'route registered')
 assert.equal(route.kind, 'prefix')
-assert.equal(route.path, '/dify-studio')
+assert.equal(route.path, '/workflow-canvas')
 
 async function call(endpoint, args = {}, headers = { 'sec-fetch-site': 'same-origin' }) {
   const body = Buffer.from(JSON.stringify({ args }))
   const req = Readable.from([body])
   req.method = 'POST'
-  req.url = `/dify-studio/${endpoint}`
+  req.url = `/workflow-canvas/${endpoint}`
   req.headers = { 'content-type': 'application/json', ...headers }
   const res = {
     status: 0,
@@ -424,7 +424,7 @@ assert.equal(res.payload.value.activeId, 'default')
 assert.equal(res.payload.value.apps.length, 1)
 
 // 14c. legacy single workflow.json is migrated to workflows/default.json by a fresh store.
-const legacyDir = await mkdtemp(join(tmpdir(), 'dify-studio-legacy-'))
+const legacyDir = await mkdtemp(join(tmpdir(), 'workflow-canvas-legacy-'))
 await writeFile(join(legacyDir, 'workflow.json'), JSON.stringify(legacy), 'utf8')
 const legacyStore = createStore(legacyDir)
 const migrated = await legacyStore.loadApp()
@@ -455,7 +455,7 @@ for (const invalid of ['file:///etc/passwd', 'ftp://example.com/', 'http://user:
 res = await call('run', {
   workflow: wf('http-blocked', [
     node('s', 'start', '开始', { input: 'x' }),
-    node('h', 'http', 'HTTP', { method: 'GET', url: 'http://127.0.0.1:58481/dify-studio/bootstrap' }),
+    node('h', 'http', 'HTTP', { method: 'GET', url: 'http://127.0.0.1:58481/workflow-canvas/bootstrap' }),
     node('e', 'end', '结束'),
   ], [edge('s', 'h'), edge('h', 'e')]),
 })

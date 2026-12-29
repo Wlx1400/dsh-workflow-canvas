@@ -1,11 +1,11 @@
 # 运行监控（P2 · Host 聚合 API）
 
-`POST /dify-studio/monitor` 把各应用的运行历史聚合成一份只读统计快照，供 Client 监控面板展示。数据来源是既有的按应用运行历史（`<dataDir>/runs/<appId>.json`，每应用最多保留 20 条、新→旧）与应用索引（`index.json`）；`/monitor` 本身**不写入、不迁移、不隔离任何数据文件**，损坏或缺失的历史按空处理，不会导致接口失败。
+`POST /workflow-canvas/monitor` 把各应用的运行历史聚合成一份只读统计快照，供 Client 监控面板展示。数据来源是既有的按应用运行历史（`<dataDir>/runs/<appId>.json`，每应用最多保留 20 条、新→旧）与应用索引（`index.json`）；`/monitor` 本身**不写入、不迁移、不隔离任何数据文件**，损坏或缺失的历史按空处理，不会导致接口失败。
 
 ## API
 
 ```
-POST /dify-studio/monitor
+POST /workflow-canvas/monitor
 body: { args: { limit? } }
 → { ok: true, value: MonitorStats }
 ```

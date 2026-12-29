@@ -224,31 +224,31 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
 }
 
 /**
- * Register the plugin's local HTTP endpoints under /dify-studio:
- *   POST /dify-studio/bootstrap -> { appId, workflow, savedAt, isDefault, warning?, apps, activeId, model, models }
+ * Register the plugin's local HTTP endpoints under /workflow-canvas:
+ *   POST /workflow-canvas/bootstrap -> { appId, workflow, savedAt, isDefault, warning?, apps, activeId, model, models }
  *        args: { id? }  (loads that app and makes it active; defaults to the active app)
- *   POST /dify-studio/save      -> { id, savedAt, apps }   body { args: { workflow, id? } }
- *   POST /dify-studio/run       -> StudioRunResult        body { args: { workflow?, id?, input?, stopAtNodeId? } }
- *   POST /dify-studio/run-stream -> NDJSON StudioRunEvent stream; same body as /run plus onlyNodeId?
- *   POST /dify-studio/run-history -> RunHistoryPayload    body { args: { id?, limit?, clear? } }
- *   POST /dify-studio/monitor   -> MonitorStats             body { args: { limit? } }
- *   POST /dify-studio/create    -> { id, workflow, savedAt, apps }   args: { name? }
- *   POST /dify-studio/duplicate -> { id, workflow, savedAt, apps }   args: { id }
+ *   POST /workflow-canvas/save      -> { id, savedAt, apps }   body { args: { workflow, id? } }
+ *   POST /workflow-canvas/run       -> StudioRunResult        body { args: { workflow?, id?, input?, stopAtNodeId? } }
+ *   POST /workflow-canvas/run-stream -> NDJSON StudioRunEvent stream; same body as /run plus onlyNodeId?
+ *   POST /workflow-canvas/run-history -> RunHistoryPayload    body { args: { id?, limit?, clear? } }
+ *   POST /workflow-canvas/monitor   -> MonitorStats             body { args: { limit? } }
+ *   POST /workflow-canvas/create    -> { id, workflow, savedAt, apps }   args: { name? }
+ *   POST /workflow-canvas/duplicate -> { id, workflow, savedAt, apps }   args: { id }
  *        Copy an existing app into a new one named "<source> 副本"; the copy
  *        becomes active. Run history is not copied; the source app and its
  *        history are never modified.
- *   POST /dify-studio/delete    -> { activeId, apps, workflow, savedAt, isDefault }  args: { id }
- *   POST /dify-studio/import-dsl -> { workflow, warnings, skippedNodes? }  args: { dsl }
- *   POST /dify-studio/export-dsl -> { dsl, warnings, path? }  args: { workflow?, id?, saveToFile? }
+ *   POST /workflow-canvas/delete    -> { activeId, apps, workflow, savedAt, isDefault }  args: { id }
+ *   POST /workflow-canvas/import-dsl -> { workflow, warnings, skippedNodes? }  args: { dsl }
+ *   POST /workflow-canvas/export-dsl -> { dsl, warnings, path? }  args: { workflow?, id?, saveToFile? }
  *
  * Local knowledge base (P2, lexical BM25 retrieval; see docs/KNOWLEDGE.md):
- *   POST /dify-studio/knowledge-list       -> { bases }            args: {}
- *   POST /dify-studio/knowledge-create     -> { base, bases }      args: { name, description? }
- *   POST /dify-studio/knowledge-get        -> { base }             args: { id }
- *   POST /dify-studio/knowledge-delete     -> { bases }            args: { id }
- *   POST /dify-studio/knowledge-add-doc    -> { base }             args: { kbId, title?, text }
- *   POST /dify-studio/knowledge-delete-doc -> { base }             args: { kbId, docId }
- *   POST /dify-studio/knowledge-query      -> { result }           args: { kbId, query, topK?, scoreThreshold? }
+ *   POST /workflow-canvas/knowledge-list       -> { bases }            args: {}
+ *   POST /workflow-canvas/knowledge-create     -> { base, bases }      args: { name, description? }
+ *   POST /workflow-canvas/knowledge-get        -> { base }             args: { id }
+ *   POST /workflow-canvas/knowledge-delete     -> { bases }            args: { id }
+ *   POST /workflow-canvas/knowledge-add-doc    -> { base }             args: { kbId, title?, text }
+ *   POST /workflow-canvas/knowledge-delete-doc -> { base }             args: { kbId, docId }
+ *   POST /workflow-canvas/knowledge-query      -> { result }           args: { kbId, query, topK?, scoreThreshold? }
  *
  * /run and /run-stream record each completed or failed run into the per-app
  * history (best effort; pre-flight errors are not recorded).
@@ -289,13 +289,13 @@ export function registerStudioRoutes(
 ): () => void {
   const webServer = webServerOf(ctx)
   if (!webServer) {
-    ctx.logger?.warn?.('[dify-studio] webServer 服务不可用，本地 API 未挂载')
+    ctx.logger?.warn?.('[workflow-canvas] webServer 服务不可用，本地 API 未挂载')
     return () => {}
   }
   const knowledge = createKnowledgeStore(resolveDataDir(config))
   return webServer.register({
     kind: 'prefix',
-    path: '/dify-studio',
+    path: '/workflow-canvas',
     async handler(rawReq, rawRes) {
       const req = rawReq as StudioRequest
       const res = rawRes as StudioResponse

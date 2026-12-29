@@ -1,11 +1,11 @@
 # 运行取消（Host 侧）协议说明
 
-本文档记录 `dsh-dify-studio` 的运行取消机制：谁触发取消、signal 如何透传到各节点、错误码约定、历史记录行为与已知限制。Client 侧「停止」按钮与 AbortController 见下文「Client 集成」。
+本文档记录 `dsh-workflow-canvas` 的运行取消机制：谁触发取消、signal 如何透传到各节点、错误码约定、历史记录行为与已知限制。Client 侧「停止」按钮与 AbortController 见下文「Client 集成」。
 
 ## 触发范围：仅 `/run-stream`
 
-- **`POST /dify-studio/run-stream`** 支持客户端断开取消。handler 在写流头之前创建一个 `AbortController`，并通过 `res.on('close', ...)` 监听连接关闭：若响应尚未由 handler 正常结束（本地 `responseFinished` 标志在 `res.end()` 之前置位），则 `controller.abort()`，该 signal 与 `stopAtNodeId` 一起经 `options` 传给 `runWorkflow`。正常完成路径会在 `res.end()` 前置位标志并尽量用 `res.off?.('close', ...)` 移除监听，因此 Node 在正常结束后同样会触发的 `close` 事件不会误取消。
-- **`POST /dify-studio/run` 保持原样，不接 signal、不可取消**（请求-响应模型，客户端断开时结果无人消费；如需取消请使用 `/run-stream`）。
+- **`POST /workflow-canvas/run-stream`** 支持客户端断开取消。handler 在写流头之前创建一个 `AbortController`，并通过 `res.on('close', ...)` 监听连接关闭：若响应尚未由 handler 正常结束（本地 `responseFinished` 标志在 `res.end()` 之前置位），则 `controller.abort()`，该 signal 与 `stopAtNodeId` 一起经 `options` 传给 `runWorkflow`。正常完成路径会在 `res.end()` 前置位标志并尽量用 `res.off?.('close', ...)` 移除监听，因此 Node 在正常结束后同样会触发的 `close` 事件不会误取消。
+- **`POST /workflow-canvas/run` 保持原样，不接 signal、不可取消**（请求-响应模型，客户端断开时结果无人消费；如需取消请使用 `/run-stream`）。
 - 其余端点（bootstrap/save/run-history/…）与取消无关。
 
 ## Engine（`src/host/engine.ts`）

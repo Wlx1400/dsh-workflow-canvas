@@ -1,6 +1,6 @@
 # Answer（回答）节点
 
-本文档记录 `dsh-dify-studio` 的 Answer 节点：语义、数据字段、校验规则、与 End 的区别、Dify DSL 映射、Client 集成与已知限制。
+本文档记录 `dsh-workflow-canvas` 的 Answer 节点：语义、数据字段、校验规则、与 End 的区别、Dify DSL 映射、Client 集成与已知限制。
 
 ## 语义
 

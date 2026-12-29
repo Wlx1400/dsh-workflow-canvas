@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const pluginPath = fileURLToPath(new URL('../lib/index.js', import.meta.url))
 const { apply } = await import(pathToFileURL(pluginPath).href)
 
-const dataDir = await mkdtemp(join(tmpdir(), 'dify-studio-single-node-'))
+const dataDir = await mkdtemp(join(tmpdir(), 'workflow-canvas-single-node-'))
 const disposers = []
 let route = null
 let llmShouldFail = false
@@ -102,7 +102,7 @@ async function call(endpoint, args = {}, opts = {}) {
   const body = Buffer.from(JSON.stringify({ args }))
   const req = Readable.from([body])
   req.method = 'POST'
-  req.url = `/dify-studio/${endpoint}`
+  req.url = `/workflow-canvas/${endpoint}`
   req.headers = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }
   const res = makeRes()
   if (opts.closeAfterMs !== undefined) setTimeout(() => res.emit('close'), opts.closeAfterMs)

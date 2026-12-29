@@ -13,7 +13,7 @@ import type { StudioRunResult, StudioRunStep } from '../shared/workflow'
 import type { MonitorAppStats, MonitorRecentRun, MonitorStats, MonitorTotals } from '../shared/monitor'
 
 export interface StudioHostConfig {
-  /** Data directory configured through cordis.patch.yml (`dshHomePath('dify-studio')`). */
+  /** Data directory configured through cordis.patch.yml (`dshHomePath('workflow-canvas')`). */
   dataDir?: string
   /** Optional default model route override; otherwise the DSH agent default is used. */
   provider?: string
@@ -167,7 +167,7 @@ export function resolveDataDir(config: StudioHostConfig): string {
     return path.resolve(config.dataDir)
   }
   const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
-  return path.join(home, 'dify-studio')
+  return path.join(home, 'workflow-canvas')
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -2,27 +2,27 @@ import { registerStudioRoutes } from './http'
 import { createStore, resolveDataDir, type StudioHostConfig } from './storage'
 import { registerWorkflowTool } from './tool'
 
-export const name = 'dify-studio'
+export const name = 'workflow-canvas'
 
 /**
  * Cordis service dependencies. Declaring them makes the loader run `apply`
  * only after both services are ready, and re-run it when either service is
  * recomposed (for example after a profile/plugin reload). Without this the
  * Host half can activate before the HTTP carrier or tool registry exists and
- * silently lose its `/dify-studio` routes and the `dify_studio_run` tool.
+ * silently lose its `/workflow-canvas` routes and the `workflow_canvas_run` tool.
  */
 export const inject = ['webServer', 'tools']
 
 export type Config = StudioHostConfig
 
 /**
- * DSH Host half of dsh-dify-studio.
+ * DSH Host half of dsh-workflow-canvas.
  *
  * Provides:
- *  - local HTTP API under /dify-studio (bootstrap/save/run) for the client half;
+ *  - local HTTP API under /workflow-canvas (bootstrap/save/run) for the client half;
  *  - workflow persistence under the configured dataDir;
  *  - a linear Start -> LLM -> End executor using the DSH LLM service;
- *  - the DSH tool `dify_studio_run` (P2 publish), letting agents run a saved
+ *  - the DSH tool `workflow_canvas_run` (P2 publish), letting agents run a saved
  *    workflow through the DSH tool pipeline instead of any external HTTP API.
  *
  * Tool registration failure is non-fatal: a throwing `registerWorkflowTool`
@@ -36,16 +36,16 @@ export type Config = StudioHostConfig
 export function apply(ctx: { get(name: string): unknown; effect(fn: () => (() => void) | void, label?: string): unknown; logger?: { warn?(message: string): void } }, config: StudioHostConfig = {}): void {
   const dataDir = resolveDataDir(config)
   const store = createStore(dataDir)
-  ctx.effect(() => registerStudioRoutes(ctx, config, store), 'dify-studio: local api')
+  ctx.effect(() => registerStudioRoutes(ctx, config, store), 'workflow-canvas: local api')
   ctx.effect(() => {
     try {
       return registerWorkflowTool(ctx, config, store)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      ctx.logger?.warn?.(`[dify-studio] 工具注册流程异常，已跳过：${message}`)
+      ctx.logger?.warn?.(`[workflow-canvas] 工具注册流程异常，已跳过：${message}`)
       return () => {}
     }
-  }, 'dify-studio: workflow tool')
+  }, 'workflow-canvas: workflow tool')
 }
 
 // Exported for host tests (the plugin loader only needs apply/Config).

@@ -1,13 +1,13 @@
-# 流式运行（NDJSON）— `/dify-studio/run-stream`
+# 流式运行（NDJSON）— `/workflow-canvas/run-stream`
 
-本文档记录 dsh-dify-studio Host 侧流式运行的事件契约、端点行为、兼容性承诺与已知限制。
+本文档记录 dsh-workflow-canvas Host 侧流式运行的事件契约、端点行为、兼容性承诺与已知限制。
 事件类型定义位于 `src/shared/run-events.ts`（Host 与 Client 共享的唯一契约来源）。
 
 ## 端点
 
-`POST /dify-studio/run-stream`
+`POST /workflow-canvas/run-stream`
 
-- 请求体与 `/dify-studio/run` 完全相同：`{ args: { workflow?, id?, input? } }`。
+- 请求体与 `/workflow-canvas/run` 完全相同：`{ args: { workflow?, id?, input? } }`。
   - `args.workflow` 提供时先经 `normalizeWorkflow` 校验；否则按 `args.id` 从存储加载应用。
 - 成功响应头：
   - `Content-Type: application/x-ndjson; charset=utf-8`
@@ -34,7 +34,7 @@ run-end
 | `node-start` | `at`, `nodeId`, `nodeType`, `title`, `index` | 在实际执行某节点**之前**发出；`index` 为沿活跃路径的执行顺序，从 1 开始 |
 | `node-token` | `at`, `nodeId`, `delta` | 仅 LLM 节点：每个 `text-delta` 增量同步发出一次；`delta` 为该次增量的文本。所有 `node-token.delta` 按顺序拼接等于该节点最终输出文本 |
 | `node-end` | `at`, `nodeId`, `step` | 节点完成、`StudioRunStep` 构造并发出；`step` 与最终 `run-end.result.steps` 中对应元素内容一致 |
-| `run-end` | `at`, `result` | 成功到达结束节点后发出；`result` 与 `/dify-studio/run` 返回的 `StudioRunResult` 一致 |
+| `run-end` | `at`, `result` | 成功到达结束节点后发出；`result` 与 `/workflow-canvas/run` 返回的 `StudioRunResult` 一致 |
 | `run-error` | `at`, `error: { message, code }` | 流已开始后发生任何运行期错误（图校验、节点失败、LLM 超时等）时，由 HTTP 端点发出**恰好一次**，随后结束流；不会再有 `run-end` |
 
 要点：
@@ -45,7 +45,7 @@ run-end
 
 ## 兼容性
 
-- `POST /dify-studio/run` 行为完全不变：无事件、返回 `{ ok: true, value: StudioRunResult }` JSON。
+- `POST /workflow-canvas/run` 行为完全不变：无事件、返回 `{ ok: true, value: StudioRunResult }` JSON。
 - `runWorkflow(ctx, config, workflow, requestedInput?, onEvent?)`：新增的 `onEvent` 为可选参数，旧签名调用（4 参）不受影响；不传 `onEvent` 时引擎行为与之前完全一致。
 - `ModelCallRequest.onTextDelta` 为可选回调；回调内部异常被 try/catch 忽略，绝不中断模型调用。
 - `NodeExecutionInput.emit` 为可选事件通道，仅在流式运行时由引擎注入。

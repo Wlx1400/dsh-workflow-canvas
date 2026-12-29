@@ -16,8 +16,8 @@ import { build } from 'esbuild'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const { apply } = await import(pathToFileURL(join(ROOT, 'lib', 'index.js')).href)
 
-const dataDir = await mkdtemp(join(tmpdir(), 'dify-studio-kbnode-'))
-const tmpDir = await mkdtemp(join(tmpdir(), 'dify-studio-kbnode-dsl-'))
+const dataDir = await mkdtemp(join(tmpdir(), 'workflow-canvas-kbnode-'))
+const tmpDir = await mkdtemp(join(tmpdir(), 'workflow-canvas-kbnode-dsl-'))
 const disposers = []
 let route = null
 
@@ -41,7 +41,7 @@ async function call(endpoint, args = {}) {
   const body = Buffer.from(JSON.stringify({ args }))
   const req = Readable.from([body])
   req.method = 'POST'
-  req.url = `/dify-studio/${endpoint}`
+  req.url = `/workflow-canvas/${endpoint}`
   req.headers = { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }
   const res = {
     status: 0,

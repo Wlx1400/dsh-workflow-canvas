@@ -1,7 +1,7 @@
 # Dify DSL 子集适配器（`src/shared/dify-dsl.ts`）
 
 > Dify workflow DSL（导出格式，版本 0.1.0–0.7.0）与本插件 `StudioWorkflow`（v0.2.0）之间的双向转换。
-> 纯 shared 模块，不依赖 host/client；由 lead 后续接入 `/dify-studio/import` / `/dify-studio/export` API 与 UI 按钮。
+> 纯 shared 模块，不依赖 host/client；由 lead 后续接入 `/workflow-canvas/import` / `/workflow-canvas/export` API 与 UI 按钮。
 
 ## API
 
@@ -104,9 +104,9 @@ node tests/dify-dsl-smoke.mjs
 ## Host / Client 集成（2026-12-28，lead 接入）
 
 - Host `src/host/http.ts`：
-  - `POST /dify-studio/import-dsl`，body `{ args: { dsl } }` → `{ workflow, warnings, skippedNodes? }`（不落盘）；
-  - `POST /dify-studio/export-dsl`，body `{ args: { workflow?, id?, saveToFile? } }` → `{ dsl, warnings, path? }`；
-    `saveToFile: true` 时以 `yaml` 序列化写到 `$DSH_HOME/dify-studio/exports/<appName>-<timestamp>.dify.yml` 并返回绝对路径。
+  - `POST /workflow-canvas/import-dsl`，body `{ args: { dsl } }` → `{ workflow, warnings, skippedNodes? }`（不落盘）；
+  - `POST /workflow-canvas/export-dsl`，body `{ args: { workflow?, id?, saveToFile? } }` → `{ dsl, warnings, path? }`；
+    `saveToFile: true` 时以 `yaml` 序列化写到 `$DSH_HOME/workflow-canvas/exports/<appName>-<timestamp>.dify.yml` 并返回绝对路径。
 - Client：工具栏「导入 DSL」用原生文件选择器读取 `.yml/.yaml/.json`，`yaml.parse` 后调用 import API，替换画布并标为未保存；「导出 DSL」调用 export API（`saveToFile: true`），在底部状态显示导出路径，warnings 显示在顶部 banner。
 - 真实 GUI 验证：导出默认工作流得到 `version: 0.7.0` 的 YAML 文件；导入 `docs/examples/sample.dify.yml` 后运行输出 `Imported: hello from dify`。
 

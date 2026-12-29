@@ -20,7 +20,7 @@
 
 ## HTTP 接口
 
-仅 **`POST /dify-studio/run-stream`** 支持 `args.onlyNodeId`（非空字符串）：
+仅 **`POST /workflow-canvas/run-stream`** 支持 `args.onlyNodeId`（非空字符串）：
 
 ```json
 { "args": { "workflow": {...}, "onlyNodeId": "llm_1", "input": "可选输入" } }

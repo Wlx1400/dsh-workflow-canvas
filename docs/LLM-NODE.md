@@ -1,4 +1,4 @@
-# LLM 节点（对齐 Dify 文档，Block A/B/C）
+# LLM 节点（对齐 Dify 文档，Block A/B/C + AI 生成 + 模型变量）
 
 日期：2026-12-29
 依据：Dify 文档《[大语言模型](https://docs.dify.ai/zh/self-host/use-dify/nodes/llm.md)》（用户提供 2026-12-29 版本）。
@@ -8,8 +8,10 @@
 - **Block A（2026-12-29）**：多角色提示词、DSH 支持的模型参数、推理内容分离与流式输出、Dify DSL 映射与兼容策略；
 - **Block B（2026-12-29）**：结构化输出（JSON Schema / 可视化字段编辑、提示词回退、JSON 解析与 Schema 校验、`structured_output` 输出与顶层字段变量、Dify DSL 映射）。
 - **Block C（2026-12-29）**：错误处理——重试（最大次数/间隔/指数退避）、默认值回退、异常分支、`error_message`/`error_type` 输出、流式 `node-retry`、Dify DSL 映射；同时覆盖 HTTP/Code/Agent 的同类能力。
+- **Block B 补充（2026-12-29）**：AI 生成结构化输出 Schema（见 §8）。
+- **Block E（2026-12-29）**：跨节点共享模型配置——环境变量 LLM 类型与节点模型变量模式（见 §9）。
 
-上下文与引用、跨节点模型配置、Jinja2、文件/视觉、记忆等仍列在后续 Block。
+上下文与引用、Jinja2、文件/视觉、记忆等仍列在后续 Block。
 
 ## 1. 已实现（Block A）
 
@@ -61,7 +63,7 @@
 
 ### 2.1 自动化
 
-- 新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs` 与 `tests/error-handling-smoke.mjs`；`package.json` 的 `check` 增加三个套件。全部 17 个 smoke + client smoke + `tsc` + 构建通过。
+- 新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs`、`tests/error-handling-smoke.mjs` 与 `tests/environment-variables-smoke.mjs`；`package.json` 的 `check` 增加这些套件。全部 18 个 smoke + client smoke + `tsc` + 构建通过。
 - 覆盖：
   - 4 条不同角色消息的顺序、角色、模板替换、durable message id/source 与 `promptMessages` 优先于旧字段；
   - `temperature`、`maxTokens`、`reasoningEffort` 透传；
@@ -73,6 +75,8 @@
 - 更新 `tests/dify-dsl-smoke.mjs` 的 prompt 角色/参数/Jinja2/不支持参数断言。
 - 结构化输出覆盖（见 §6）：提示词注入、围栏/散文中的 JSON 解析、嵌套对象/数组/枚举/边界/附加字段校验、`structured_output` 与顶层字段、下游变量引用、`MISMATCH`/`INVALID`/`SCHEMA_INVALID` 错误、旧 systemPrompt/prompt 路径、保存/加载归一化；Dify DSL 的 `structured_output_enabled`/`structured_output.schema` 往返断言。
 - 错误处理覆盖（见 §7 / [ERROR-HANDLING.md](./ERROR-HANDLING.md)）：重试成功/上限/关闭、`node-retry` 事件、固定与指数退避、default-value（LLM/HTTP/Code 与 error 字段）、fail-branch 路由/成功回退/缺边校验、单节点回退、保存归一化；Dify DSL 的 retry/error/default/fail-branch 往返。
+- AI 生成 Schema 覆盖（见 §8）：提示词与参数透传、围栏解析、规范化、`$ref` 拒绝、坏输出与空描述。
+- 模型变量覆盖（见 §9 / [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)）：共享 provider/model、completion 参数覆盖节点参数、无 completion 参数时节点参数回退、缺失变量错误、保存/归一化；Dify DSL 环境变量与 `model_selector` 往返。
 
 ### 2.2 真实 DSH（0.4.0-rc.1 Desktop）
 
@@ -92,7 +96,7 @@
 | 核采样 top_p / 频率惩罚 / 存在惩罚 | 未实现 | DSH LLM 接口未暴露 |
 | stop 序列 | 未实现 | DSH 接口有但默认 `pi-ai` 适配器拒绝，已从 UI 移除 |
 | 预设（精确/平衡/创意） | 未实现 | 依赖未暴露参数；后续可退化为温度预设 |
-| 跨节点共享模型配置（环境变量 LLM 类型） | 未实现 | 需工作流级环境变量系统（Block E） |
+| 跨节点共享模型配置（环境变量 LLM 类型） | **已实现（仅 LLM 类型）** | **Block E**：应用级模型变量面板；LLM Inspector 变量模式；多个节点按名称引用共享 provider/model 与 completion 参数；Dify DSL `environment_variables` + `model_selector` 映射。string/number/secret 环境变量与 Agent 变量模式未实现（见 [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)） |
 | 系统/用户/助手多角色 | 已实现 | 可增删、排序、混合多条；变量替换 |
 | 简单完成模型文本续写 | 不支持 | 当前按 chat messages 运行；DSH 路由均为对话模型 |
 | 上下文变量（RAG 引用） | 未实现 | 现可手动引用知识检索节点的 `text`/`sources`；专门 context + citations 待做（Block D） |
@@ -111,7 +115,7 @@
 Block C 已完成（见 §7）。按剩余功能对 LLM 节点实用性的影响排序：
 
 1. **Block D：上下文与引用** —— context 选择器、把知识检索 sources 与 LLM 输出关联、引用/来源展示。
-2. **Block E：跨节点共享模型配置** —— 工作流环境变量（含 LLM 类型）+ 节点模型字段的变量模式。
+2. **Block E：跨节点共享模型配置** —— 已完成（见 §9）。
 3. **Block F：Jinja2、文件/视觉** —— 需评估模板引擎与附件输入；记忆（Chatflow）在本插件 workflow 模式下暂不适用。
 4. **Block B 后续**：可视化嵌套对象/数组编辑、原生结构化输出（需 DSH 适配器提供 response_format）。
 5. **更远的 Dify 对齐**：Question Classifier、Parameter Extractor、Tool、Iteration/Loop、Document Extractor、List Operator 等节点；以及 Chatflow 专属的记忆/对话变量。
@@ -191,3 +195,15 @@ Block C 已完成（见 §7）。按剩余功能对 LLM 节点实用性的影响
 - **自动化**：扩展 `tests/llm-structured-output-smoke.mjs`（未新增套件，仍为 17 个 smoke）：AI 端点提示词与参数字段透传、代码围栏解析、生成 Schema 规范化、`$ref` 拒绝、坏输出 502、空描述 400 且不调用模型。全量 smoke + client smoke + `tsc` + 构建通过。
 - **真实 DSH**：在默认工作流 LLM 节点（`qwen-token-plan-cn/deepseek-v4.1-flash`）上临时启用结构化输出，切到「AI 生成」，输入「从产品评论中提取：sentiment（positive/negative/neutral）、confidence（0 到 1 的数字）、summary（简短中文摘要）」并生成；真实模型返回合法 Schema：三个字段均带中文 `description`，`sentiment` 含 enum，`confidence` 有 0–1 边界，`summary` 有长度限制，`required` 含三项，`additionalProperties=false`。界面自动切到 JSON Schema 并显示结果；切到「字段」页显示 3 个字段且可编辑。未保存，重新加载后恢复默认工作流；`default.json` SHA-256 `ECBC91B0…` 不变、`runs=1`。截图：[screenshot-ai-schema.jpg](./screenshot-ai-schema.jpg)（AI 生成页）、[screenshot-ai-schema-result.jpg](./screenshot-ai-schema-result.jpg)（生成结果 JSON Schema）、[screenshot-ai-schema-fields.jpg](./screenshot-ai-schema-fields.jpg)（字段页）。
 - **限制**：生成质量依赖模型，需要用户复核；提示要求不使用 `$ref`/`$schema`/format 等，其中 `$ref` 会被拒绝，`$schema`/format 等未知关键字在运行期不生效；AI 生成只覆盖根 object 的顶层字段可视化，嵌套结构仍用 JSON Schema 页编辑；不保存生成历史/提示词；覆盖当前 Schema 时没有独立确认（可重新加载放弃或手工改回）。
+
+## 9. Block E：模型变量 / 环境变量 LLM 类型（2026-12-29）
+
+完整说明见 **[MODEL-VARIABLES.md](./MODEL-VARIABLES.md)**。摘要：
+
+- **数据**：`StudioWorkflow.workflow.environmentVariables` 保存 LLM 类型环境变量（id/name/valueType/value：provider/model/mode/completionParams）；LLM 节点用 `modelSelector: ['env', 变量名]` 引用。变量名唯一且符合 Dify 命名规则。
+- **界面**：工具栏「模型变量」打开面板，可新建（按当前 DSH 默认模型预填）、改名（同步引用节点）、改 provider/model/温度/maxTokens/推理强度/说明、删除（引用节点切回节点模型）。LLM Inspector 新增「使用工作流环境变量模型（共享）」，可绑定变量并显示生效模型；变量带 completion 参数时节点级参数输入禁用。环境变量编辑参与画布撤销/重做与保存。
+- **运行**：按名称查找变量并解析 provider/model；变量带 `completionParams` 时整体覆盖节点参数，否则节点参数作回退；缺失变量报 `LLM_ENV_MODEL_NOT_FOUND`（400），不调用模型；仍只走 `ctx.llm.stream()`。
+- **Dify DSL**：`workflow.environment_variables`（仅 LLM 类型）与 LLM 节点 `model_selector` 双向映射；非 LLM 类型与不支持的 completion_params warning 跳过；provider/model 按 Dify 名称保留，DSH 侧可能需要重选。
+- **自动化**：新增 `tests/environment-variables-smoke.mjs`；`dify-dsl-smoke` 增加环境变量与 model_selector 往返；18 个 smoke + client smoke + `tsc` + 构建通过。
+- **真实 DSH**：在默认工作流创建 `SHARED_MODEL`（DSH 默认模型）并绑定 LLM 节点，运行成功 904 ms，步骤 provider/model 为 `qwen-token-plan-cn/deepseek-v4.1-flash`，usage 28 in / 28 out；界面验证变量面板、绑定与生效模型提示。未保存，重新加载恢复默认；`default.json` SHA-256 `ECBC91B0…` 一致、`runs=1`。截图：[screenshot-model-variables.jpg](./screenshot-model-variables.jpg)、[screenshot-model-variable-run.jpg](./screenshot-model-variable-run.jpg)。
+- **限制**：仅 LLM 类型环境变量；字符串/数字/secret 类型与 `{{#env.NAME#}}` 模板引用未实现；Agent 节点不支持变量模型；completion 仅支持 temperature/maxTokens/reasoningEffort；Dify provider/model 名称与 DSH 目录不一致时需重选。

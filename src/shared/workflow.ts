@@ -141,6 +141,30 @@ export const STUDIO_RETRY_DEFAULTS = {
   backoffMaxIntervalMs: 10_000,
 } as const
 
+export interface StudioModelVariableParams {
+  temperature?: number
+  maxTokens?: number
+  reasoningEffort?: string
+}
+
+/** Dify LLM environment variable value (`name` is called `model` internally). */
+export interface StudioModelVariableValue {
+  provider: string
+  model: string
+  mode: 'chat'
+  completionParams?: StudioModelVariableParams
+}
+
+export interface StudioEnvironmentVariable {
+  id: string
+  name: string
+  valueType: 'llm'
+  value: StudioModelVariableValue
+  description?: string
+}
+
+export type StudioModelSelector = ['env', string]
+
 export interface StudioNodeData {
   kind: StudioNodeKind
   title: string
@@ -157,6 +181,8 @@ export interface StudioNodeData {
   /** LLM node: optional explicit route override; otherwise the DSH default model is used. */
   provider?: string
   model?: string
+  /** LLM node: Dify-style model variable mode (`['env', variableName]`). Overrides provider/model and possibly node parameters. */
+  modelSelector?: StudioModelSelector
   reasoningEffort?: string
   temperature?: number
   /** LLM node: optional output token cap (DSH GenerateOptions.maxTokens). */
@@ -240,6 +266,8 @@ export interface StudioWorkflow {
   }
   workflow: {
     graph: StudioGraph
+    /** App-level LLM environment variables (Dify `workflow.environment_variables`). */
+    environmentVariables?: StudioEnvironmentVariable[]
   }
 }
 
@@ -500,6 +528,74 @@ function safePosition(value: unknown): { x: number; y: number } {
 
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
+export function normalizeModelVariableParams(raw: unknown): StudioModelVariableParams | undefined {
+  if (!isRecord(raw)) return undefined
+  const params: StudioModelVariableParams = {}
+  const temperature = finiteNumber(raw.temperature)
+  if (temperature !== undefined && temperature >= 0 && temperature <= 2) params.temperature = temperature
+  const maxTokens = finiteNumber(raw.maxTokens ?? raw.max_tokens)
+  if (maxTokens !== undefined && maxTokens >= 1 && maxTokens <= 1_000_000) params.maxTokens = Math.floor(maxTokens)
+  const effortRaw = raw.reasoningEffort ?? raw.reasoning_effort
+  if (typeof effortRaw === 'string' && effortRaw.trim() !== '') params.reasoningEffort = effortRaw.trim().slice(0, 100)
+  return Object.keys(params).length > 0 ? params : undefined
+}
+
+/**
+ * Normalize app-level LLM environment variables. Only Dify's `llm` value type
+ * is supported in this block; string/number/secret environment variables are
+ * rejected by the workflow normalizer (DSL import skips them with a warning).
+ */
+export function normalizeEnvironmentVariables(raw: unknown): StudioEnvironmentVariable[] {
+  if (!Array.isArray(raw)) return []
+  const out: StudioEnvironmentVariable[] = []
+  const names = new Set<string>()
+  const ids = new Set<string>()
+  for (const item of raw.slice(0, 50)) {
+    if (!isRecord(item)) throw new StudioValidationError('环境变量必须是对象')
+    const valueType = item.valueType ?? item.value_type
+    if (valueType !== 'llm') throw new StudioValidationError('目前仅支持 LLM 类型的流程环境变量')
+    const name = (boundedString(item.name, 80) ?? '').trim()
+    if (!VARIABLE_NAME.test(name)) {
+      throw new StudioValidationError(`环境变量名不合法：${name || '（空）'}（需以字母/下划线开头，仅含字母、数字、下划线）`)
+    }
+    if (names.has(name)) throw new StudioValidationError(`环境变量名重复：${name}`)
+    names.add(name)
+    const value = isRecord(item.value) ? item.value : undefined
+    if (!value) throw new StudioValidationError(`环境变量「${name}」缺少 value 对象`)
+    const provider = (boundedString(value.provider, 200) ?? '').trim()
+    const model = (boundedString(value.model ?? value.name, 200) ?? '').trim()
+    if (provider === '' || model === '') {
+      throw new StudioValidationError(`环境变量「${name}」缺少 provider/model`)
+    }
+    const mode = value.mode ?? 'chat'
+    if (mode !== 'chat') throw new StudioValidationError(`环境变量「${name}」仅支持 chat 模式（当前 ${String(mode)}）`)
+    const completionParams = normalizeModelVariableParams(value.completionParams ?? value.completion_params)
+    let id = (boundedString(item.id, 160) ?? '').trim()
+    if (id === '') id = `env-${name}`
+    let uniqueId = id
+    let suffix = 2
+    while (ids.has(uniqueId)) {
+      uniqueId = `${id}-${suffix}`
+      suffix += 1
+    }
+    ids.add(uniqueId)
+    const description = boundedString(item.description, 500)
+    out.push({
+      id: uniqueId,
+      name,
+      valueType: 'llm',
+      value: {
+        provider,
+        model,
+        mode: 'chat',
+        ...(completionParams ? { completionParams } : {}),
+      },
+      ...(description !== undefined && description !== '' ? { description } : {}),
+    })
+  }
+  return out
+}
+
 function normalizeConditions(value: unknown): IfElseCondition[] {
   if (!Array.isArray(value)) return []
   const out: IfElseCondition[] = []
@@ -611,6 +707,19 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       if (model !== undefined) nodeData.model = model
       if (reasoningEffort !== undefined) nodeData.reasoningEffort = reasoningEffort
       if (nodeKind === 'llm') {
+        const rawSelector = data.modelSelector ?? data.model_selector
+        if (rawSelector !== undefined && rawSelector !== null) {
+          if (
+            !Array.isArray(rawSelector)
+            || rawSelector.length !== 2
+            || rawSelector[0] !== 'env'
+            || typeof rawSelector[1] !== 'string'
+            || !VARIABLE_NAME.test(rawSelector[1].trim())
+          ) {
+            throw new StudioValidationError('LLM 节点 modelSelector 必须为 ["env", 变量名]')
+          }
+          nodeData.modelSelector = ['env', rawSelector[1].trim()]
+        }
         const rawMessages = data.promptMessages
         if (Array.isArray(rawMessages)) {
           const messages: LlmPromptMessage[] = []
@@ -721,10 +830,17 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
 
   const app = isRecord(raw.app) ? raw.app : undefined
   const name = boundedString(app?.name, 120) || appNameFallback
+  const envSource = workflow ?? raw
+  const environmentVariables = normalizeEnvironmentVariables(
+    envSource.environmentVariables ?? envSource.environment_variables,
+  )
   return {
     version: STUDIO_WORKFLOW_VERSION,
     kind: 'app',
     app: { mode: 'workflow', name },
-    workflow: { graph: { nodes, edges } },
+    workflow: {
+      graph: { nodes, edges },
+      ...(environmentVariables.length > 0 ? { environmentVariables } : {}),
+    },
   }
 }

@@ -37,7 +37,10 @@ import {
   type LlmPromptRole,
   type StudioDefaultValue,
   type StudioDefaultValueType,
+  type StudioEnvironmentVariable,
   type StudioErrorStrategy,
+  type StudioModelVariableParams,
+  type StudioModelVariableValue,
   type StudioNodeData,
   type StudioNodeKind,
   type StudioRetryConfig,
@@ -76,6 +79,23 @@ function clampNumberInput(raw: string, min: number, max: number, fallback: numbe
   return Math.min(max, Math.max(min, value))
 }
 
+const ENV_VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/** Keep environment variable names valid and unique while typing. */
+function sanitizeModelVariableName(raw: string, taken: Set<string>, fallback = 'MODEL_VAR'): string {
+  let base = raw.replace(/[^A-Za-z0-9_]/g, '_').trim().slice(0, 80)
+  if (base === '') base = fallback
+  if (/^[0-9]/.test(base)) base = `_${base}`.slice(0, 80)
+  if (base === '' || !ENV_VARIABLE_NAME.test(base)) base = fallback
+  let candidate = base
+  let suffix = 2
+  while (taken.has(candidate)) {
+    candidate = `${base}_${suffix}`
+    suffix += 1
+  }
+  return candidate
+}
+
 type RunMark = 'running' | 'done' | 'error'
 const RunMarksContext = createContext<Record<string, RunMark>>({})
 
@@ -88,6 +108,8 @@ const zh = {
   'toolbar.stop': '停止',
   'toolbar.monitor': '监控',
   'toolbar.knowledge': '知识库',
+  'toolbar.modelVars': '模型变量',
+  'toolbar.modelVarsTitle': '工作流环境变量（LLM 类型）',
   'toolbar.reload': '重新加载',
   'toolbar.untitled': '新工作流',
   'toolbar.dirty': '未保存',
@@ -333,6 +355,15 @@ const zh = {
   'inspector.httpHint': 'URL / Header / Body 支持变量；不跟随重定向；禁止访问本机与内网地址。',
   'inspector.modelDefaultOption': 'DSH 默认模型（跟随设置）',
   'inspector.modelOverrideHint': '留空则使用 DSH 当前默认模型；可选择节点级模型覆盖，并设置温度与推理强度。',
+  'inspector.modelVariableMode': '使用工作流环境变量模型（共享）',
+  'inspector.modelVariable': '模型变量',
+  'inspector.modelVariableMissingOption': '缺少变量',
+  'inspector.modelVariableMissingHint': '引用的模型变量不存在，请在「模型变量」面板中创建或重新选择。',
+  'inspector.modelVariableBound': '生效模型：',
+  'inspector.modelVariableParamsOverride': '参数来自变量',
+  'inspector.modelVariableParamsOverrideHint': '该模型变量已配置 completion 参数，节点级温度/最大 Token/推理强度将被忽略。',
+  'inspector.modelVariableHint': '模型变量由多个 LLM 节点共享；修改后所有引用节点会一起更新。未配置 completion 参数时，节点的温度/Token/推理强度仍作为回退。',
+  'inspector.manageModelVariables': '管理模型变量',
   'inspector.temperature': '温度（可选，0–2）',
   'inspector.reasoningEffort': '推理强度（可选）',
   'inspector.maxTokens': '最大输出 Token（可选）',
@@ -403,6 +434,24 @@ const zh = {
   'inspector.agentMaxSteps': '最大步数（可选，软上限）',
   'inspector.agentModelNote': 'Agent 节点支持节点级模型与推理强度覆盖；未设置时跟随 DSH 默认模型。',
   'inspector.agentHint': '节点会创建一个真实 DSH Agent 会话（带工具循环）；需要审批的工具调用会挂起等待，在超时前到对应会话中批准。',
+  'env.title': '模型变量（环境变量 LLM 类型）',
+  'env.subtitle': '多个 LLM 节点可引用同一个变量；修改变量后引用节点共享新模型。当前仅支持 LLM 类型。',
+  'env.empty': '还没有模型变量',
+  'env.new': '+ 新建模型变量',
+  'env.name': '变量名',
+  'env.namePlaceholder': '例如 SHARED_MODEL',
+  'env.nameHint': '需以字母/下划线开头，仅含字母、数字、下划线；改名会自动同步引用它的节点。',
+  'env.model': '模型（provider / model）',
+  'env.modelPlaceholder': '选择 DSH 模型',
+  'env.modelMissing': '请选择 provider/model（当前为空）',
+  'env.temperature': '温度（可选，0–2）',
+  'env.maxTokens': '最大输出 Token（可选）',
+  'env.reasoningEffort': '推理强度（可选）',
+  'env.completionHint': '任填一个参数即覆盖引用节点的温度/最大 Token/推理强度；全部留空则使用各节点自己的参数。',
+  'env.description': '说明（可选）',
+  'env.delete': '删除变量',
+  'env.deleteHint': '删除会把引用该变量的 LLM 节点切回节点模型（不再引用变量）。',
+  'env.close': '关闭',
   'inspector.knowledgeBase': '知识库',
   'inspector.knowledgeNone': '未选择知识库',
   'inspector.knowledgeBaseHint': '选择本地知识库；需先在「知识库」面板创建并添加文档。',
@@ -423,6 +472,8 @@ const en: Record<keyof typeof zh, string> = {
   'toolbar.stop': 'Stop',
   'toolbar.monitor': 'Monitor',
   'toolbar.knowledge': 'Knowledge',
+  'toolbar.modelVars': 'Model variables',
+  'toolbar.modelVarsTitle': 'Workflow environment variables (LLM)',
   'toolbar.reload': 'Reload',
   'toolbar.untitled': 'New workflow',
   'toolbar.dirty': 'Unsaved',
@@ -668,6 +719,15 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.httpHint': 'Variables work in URL, headers and body; redirects are not followed; private and loopback addresses are blocked.',
   'inspector.modelDefaultOption': 'DSH default model (follow settings)',
   'inspector.modelOverrideHint': 'Leave empty to use the current DSH default. You can override provider/model per node and set temperature and reasoning effort.',
+  'inspector.modelVariableMode': 'Use a workflow model variable (shared)',
+  'inspector.modelVariable': 'Model variable',
+  'inspector.modelVariableMissingOption': 'missing variable',
+  'inspector.modelVariableMissingHint': 'The referenced model variable does not exist; create it in the Model variables panel or choose another one.',
+  'inspector.modelVariableBound': 'Effective model:',
+  'inspector.modelVariableParamsOverride': 'parameters from variable',
+  'inspector.modelVariableParamsOverrideHint': 'This model variable sets completion parameters; node temperature, max tokens and reasoning effort are ignored.',
+  'inspector.modelVariableHint': 'Model variables are shared by LLM nodes; changing one updates every node that references it. If the variable has no completion parameters, node temperature, max tokens and reasoning effort remain the fallback.',
+  'inspector.manageModelVariables': 'Manage model variables',
   'inspector.temperature': 'Temperature (optional, 0–2)',
   'inspector.reasoningEffort': 'Reasoning effort (optional)',
   'inspector.maxTokens': 'Max output tokens (optional)',
@@ -738,6 +798,24 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.agentMaxSteps': 'Max steps (optional, soft cap)',
   'inspector.agentModelNote': 'Agent nodes support per-node model and reasoning-effort overrides; otherwise the DSH default model is used.',
   'inspector.agentHint': 'Creates a real DSH agent session with a tool loop. Tool calls that need approval stay paused until approved in that session or the timeout expires.',
+  'env.title': 'Model variables (LLM environment variables)',
+  'env.subtitle': 'Several LLM nodes can reference the same variable; editing it updates all referencing nodes. Only the LLM type is supported for now.',
+  'env.empty': 'No model variables yet',
+  'env.new': '+ New model variable',
+  'env.name': 'Variable name',
+  'env.namePlaceholder': 'e.g. SHARED_MODEL',
+  'env.nameHint': 'Start with a letter or underscore; use letters, digits and underscores only. Renaming updates referencing nodes automatically.',
+  'env.model': 'Model (provider / model)',
+  'env.modelPlaceholder': 'Choose a DSH model',
+  'env.modelMissing': 'Choose a provider/model (currently empty)',
+  'env.temperature': 'Temperature (optional, 0–2)',
+  'env.maxTokens': 'Max output tokens (optional)',
+  'env.reasoningEffort': 'Reasoning effort (optional)',
+  'env.completionHint': 'Setting any parameter overrides the referencing nodes’ temperature/max tokens/reasoning effort; leave all empty to use each node’s own parameters.',
+  'env.description': 'Description (optional)',
+  'env.delete': 'Delete variable',
+  'env.deleteHint': 'Deleting switches referencing LLM nodes back to node-level model selection.',
+  'env.close': 'Close',
   'inspector.knowledgeBase': 'Knowledge base',
   'inspector.knowledgeNone': 'No knowledge base selected',
   'inspector.knowledgeBaseHint': 'Select a local knowledge base; create one and add documents in the Knowledge panel first.',
@@ -1495,9 +1573,15 @@ interface GraphSnapshot {
   name: string
   nodes: any[]
   edges: any[]
+  environmentVariables: StudioEnvironmentVariable[]
 }
 
-function snapshotOf(name: string, nodes: any[], edges: any[]): GraphSnapshot {
+function snapshotOf(
+  name: string,
+  nodes: any[],
+  edges: any[],
+  environmentVariables: StudioEnvironmentVariable[],
+): GraphSnapshot {
   return {
     name,
     nodes: nodes.map((node) => ({
@@ -1513,6 +1597,7 @@ function snapshotOf(name: string, nodes: any[], edges: any[]): GraphSnapshot {
       sourceHandle: typeof edge.sourceHandle === 'string' ? edge.sourceHandle : null,
       targetHandle: typeof edge.targetHandle === 'string' ? edge.targetHandle : null,
     })),
+    environmentVariables: JSON.parse(JSON.stringify(environmentVariables ?? [])),
   }
 }
 
@@ -1614,6 +1699,7 @@ function StudioPage({ locale }: StudioPageProps) {
   const [currentId, setCurrentId] = useState('default')
   const [nodes, setNodes, onNodesChange] = useNodesState<any>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<any>([])
+  const [environmentVariables, setEnvironmentVariables] = useState<StudioEnvironmentVariable[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [hydrated, setHydrated] = useState(false)
   const [busy, setBusy] = useState<'load' | 'save' | 'run' | null>(null)
@@ -1638,6 +1724,8 @@ function StudioPage({ locale }: StudioPageProps) {
   const [runMarks, setRunMarks] = useState<Record<string, RunMark>>({})
   const [singleOpen, setSingleOpen] = useState(false)
   const [singleInput, setSingleInput] = useState('')
+  const [envOpen, setEnvOpen] = useState(false)
+  const [envEditingId, setEnvEditingId] = useState<string | null>(null)
   const [monitorOpen, setMonitorOpen] = useState(false)
   const [monitor, setMonitor] = useState<MonitorStats | null>(null)
   const [monitorLoading, setMonitorLoading] = useState(false)
@@ -1689,13 +1777,19 @@ function StudioPage({ locale }: StudioPageProps) {
       targetHandle: edge.targetHandle ?? 'in',
       ...(edgeStyleFor(edge.sourceHandle) ? { style: edgeStyleFor(edge.sourceHandle) } : {}),
     }))
+    const nextEnvironmentVariables = JSON.parse(JSON.stringify(workflow.workflow?.environmentVariables ?? [])) as StudioEnvironmentVariable[]
     setNodes(nextNodes)
     setEdges(nextEdges)
+    setEnvironmentVariables(nextEnvironmentVariables)
     if (historyTimerRef.current !== null) {
       window.clearTimeout(historyTimerRef.current)
       historyTimerRef.current = null
     }
-    historyRef.current = { past: [], future: [], current: snapshotOf(nextName, nextNodes, nextEdges) }
+    historyRef.current = {
+      past: [],
+      future: [],
+      current: snapshotOf(nextName, nextNodes, nextEdges, nextEnvironmentVariables),
+    }
     setHistoryVersion((value) => value + 1)
     setSelectedId(null)
     setRunResult(null)
@@ -1830,6 +1924,9 @@ function StudioPage({ locale }: StudioPageProps) {
     [nodes, selectedId],
   )
   const selectedData = selectedNode ? (selectedNode.data as unknown as StudioNodeData) : null
+  const selectedLlmEnvVariable = selectedData?.kind === 'llm' && selectedData.modelSelector?.[0] === 'env'
+    ? environmentVariables.find((item) => item.name === selectedData.modelSelector![1])
+    : undefined
 
   const copyVariable = useCallback(async (ref: string) => {
     try {
@@ -1944,6 +2041,173 @@ function StudioPage({ locale }: StudioPageProps) {
     updateSelectedData({ promptMessages: next, systemPrompt: undefined, prompt: undefined })
   }, [updateSelectedData])
 
+  const openModelVariables = useCallback(() => {
+    setEnvOpen(true)
+    setEnvEditingId((current) => (
+      current !== null && environmentVariables.some((item) => item.id === current)
+        ? current
+        : environmentVariables[0]?.id ?? null
+    ))
+  }, [environmentVariables])
+
+  const closeModelVariables = useCallback(() => {
+    setEnvOpen(false)
+    setEnvEditingId(null)
+  }, [])
+
+  const patchModelVariable = useCallback((id: string, patch: Partial<StudioEnvironmentVariable>) => {
+    setEnvironmentVariables((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item))
+    markDirty()
+  }, [markDirty])
+
+  const patchModelVariableValue = useCallback((
+    id: string,
+    updater: (value: StudioModelVariableValue) => StudioModelVariableValue,
+  ) => {
+    setEnvironmentVariables((current) => current.map((item) => {
+      if (item.id !== id) return item
+      return { ...item, value: { ...updater(item.value), mode: 'chat' } }
+    }))
+    markDirty()
+  }, [markDirty])
+
+  const updateModelVariableParams = (
+    id: string,
+    patch: Partial<StudioModelVariableParams>,
+  ): void => {
+    patchModelVariableValue(id, (value) => {
+      const merged: StudioModelVariableParams = { ...(value.completionParams ?? {}), ...patch }
+      for (const key of Object.keys(merged) as Array<keyof StudioModelVariableParams>) {
+        if (merged[key] === undefined) delete merged[key]
+      }
+      return {
+        ...value,
+        completionParams: Object.keys(merged).length > 0 ? merged : undefined,
+      }
+    })
+  }
+
+  const addModelVariable = useCallback(() => {
+    const selectedModel = model
+      ? { provider: model.provider, model: model.model }
+      : modelOptions[0]
+        ? { provider: modelOptions[0].provider, model: modelOptions[0].model }
+        : { provider: '', model: '' }
+    const taken = new Set(environmentVariables.map((item) => item.name))
+    const variable: StudioEnvironmentVariable = {
+      id: `env-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: sanitizeModelVariableName('MODEL_VAR', taken),
+      valueType: 'llm',
+      value: { provider: selectedModel.provider, model: selectedModel.model, mode: 'chat' },
+    }
+    setEnvironmentVariables((current) => [...current, variable])
+    setEnvEditingId(variable.id)
+    markDirty()
+  }, [environmentVariables, markDirty, model, modelOptions])
+
+  const removeModelVariable = useCallback((id: string) => {
+    const target = environmentVariables.find((item) => item.id === id)
+    if (!target) return
+    setEnvironmentVariables((current) => current.filter((item) => item.id !== id))
+    setNodes((nds) => nds.map((node) => {
+      const data = node.data as unknown as StudioNodeData
+      if (data.kind === 'llm' && data.modelSelector?.[0] === 'env' && data.modelSelector[1] === target.name) {
+        return { ...node, data: { ...node.data, modelSelector: undefined } }
+      }
+      return node
+    }))
+    setEnvEditingId((current) => (
+      current === id ? environmentVariables.find((item) => item.id !== id)?.id ?? null : current
+    ))
+    markDirty()
+  }, [environmentVariables, markDirty, setNodes])
+
+  const renameModelVariable = useCallback((id: string, rawName: string) => {
+    const target = environmentVariables.find((item) => item.id === id)
+    if (!target) return
+    const taken = new Set(environmentVariables.filter((item) => item.id !== id).map((item) => item.name))
+    const nextName = sanitizeModelVariableName(rawName, taken, target.name)
+    if (nextName === target.name) return
+    setEnvironmentVariables((current) => current.map((item) => item.id === id ? { ...item, name: nextName } : item))
+    setNodes((nds) => nds.map((node) => {
+      const data = node.data as unknown as StudioNodeData
+      if (data.kind === 'llm' && data.modelSelector?.[0] === 'env' && data.modelSelector[1] === target.name) {
+        return { ...node, data: { ...node.data, modelSelector: ['env', nextName] } }
+      }
+      return node
+    }))
+    markDirty()
+  }, [environmentVariables, markDirty, setNodes])
+
+  const renderLlmModelSourceEditor = () => {
+    if (!selectedData || selectedData.kind !== 'llm') return null
+    const envMode = selectedData.modelSelector?.[0] === 'env'
+    const envName = selectedData.modelSelector?.[1] ?? ''
+    const envVariable = selectedLlmEnvVariable
+    return (
+      <div className="wfc-model-source">
+        <label className="wfc-field wfc-check">
+          <input
+            type="checkbox"
+            checked={envMode}
+            onChange={(event) => {
+              if (event.target.checked) {
+                const first = environmentVariables[0]
+                if (!first) {
+                  openModelVariables()
+                  return
+                }
+                updateSelectedData({ modelSelector: ['env', first.name] })
+              } else {
+                updateSelectedData({ modelSelector: undefined })
+              }
+            }}
+          />
+          <span>{t('inspector.modelVariableMode')}</span>
+        </label>
+        {envMode ? (
+          <>
+            <label className="wfc-field">
+              <span>{t('inspector.modelVariable')}</span>
+              <select
+                value={envName}
+                onChange={(event) => {
+                  const nextName = event.target.value
+                  updateSelectedData({ modelSelector: nextName === '' ? undefined : ['env', nextName] })
+                }}
+              >
+                {envName !== '' && !envVariable && (
+                  <option value={envName}>{t('inspector.modelVariableMissingOption')}: {envName}</option>
+                )}
+                {environmentVariables.map((variable) => (
+                  <option key={variable.id} value={variable.name}>
+                    {variable.name} · {variable.value.provider} / {variable.value.model}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {envVariable ? (
+              <p className="wfc-inspector-hint">
+                {t('inspector.modelVariableBound')} <code>{envVariable.value.provider} / {envVariable.value.model}</code>
+                {envVariable.value.completionParams ? ` · ${t('inspector.modelVariableParamsOverride')}` : ''}
+              </p>
+            ) : (
+              <p className="wfc-schema-error">{t('inspector.modelVariableMissingHint')}</p>
+            )}
+            <p className="wfc-inspector-hint">{t('inspector.modelVariableHint')}</p>
+            <div className="wfc-msg-add">
+              <button type="button" className="wfc-btn is-ghost" onClick={openModelVariables}>
+                {t('inspector.manageModelVariables')}
+              </button>
+            </div>
+          </>
+        ) : (
+          renderModelOverride()
+        )}
+      </div>
+    )
+  }
+
   const llmRoleLabel = (role: LlmPromptRole): string => {
     if (role === 'system') return t('inspector.roleSystem')
     if (role === 'assistant') return t('inspector.roleAssistant')
@@ -2045,16 +2309,30 @@ function StudioPage({ locale }: StudioPageProps) {
     }
     const nodeId = selectedId
     const data = selectedData
+    const envModelName = data.modelSelector?.[0] === 'env' ? data.modelSelector[1] : undefined
+    const envVariable = envModelName
+      ? environmentVariables.find((item) => item.name === envModelName)
+      : undefined
+    if (envModelName && !envVariable) {
+      setLlmAiError(t('inspector.modelVariableMissingHint'))
+      return
+    }
+    const envParams = envVariable?.value.completionParams
+    const provider = envVariable?.value.provider ?? data.provider
+    const modelName = envVariable?.value.model ?? data.model
+    const reasoningEffort = envParams ? envParams.reasoningEffort : data.reasoningEffort
+    const temperature = envParams ? envParams.temperature : data.temperature
+    const maxTokens = envParams ? envParams.maxTokens : data.maxTokens
     setLlmAiBusy(true)
     setLlmAiError(null)
     try {
       const generated = await callStudio<{ schema?: string }>('generate-schema', {
         description,
-        ...(data.provider ? { provider: data.provider } : {}),
-        ...(data.model ? { model: data.model } : {}),
-        ...(data.reasoningEffort ? { reasoningEffort: data.reasoningEffort } : {}),
-        ...(typeof data.temperature === 'number' ? { temperature: data.temperature } : {}),
-        ...(typeof data.maxTokens === 'number' ? { maxTokens: data.maxTokens } : {}),
+        ...(provider ? { provider } : {}),
+        ...(modelName ? { model: modelName } : {}),
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        ...(typeof temperature === 'number' ? { temperature } : {}),
+        ...(typeof maxTokens === 'number' ? { maxTokens } : {}),
       }, 180_000)
       if (typeof generated.schema !== 'string' || generated.schema.trim() === '') {
         throw new StudioApiError('AI 未返回 JSON Schema', 'LLM_SCHEMA_GENERATION_FAILED')
@@ -2416,6 +2694,172 @@ function StudioPage({ locale }: StudioPageProps) {
     )
   }
 
+  const renderModelVariablesModal = () => {
+    if (!envOpen) return null
+    const activeId = envEditingId !== null && environmentVariables.some((item) => item.id === envEditingId)
+      ? envEditingId
+      : environmentVariables[0]?.id ?? null
+    const editing = activeId !== null ? environmentVariables.find((item) => item.id === activeId) ?? null : null
+    const currentModelKey = editing && editing.value.provider && editing.value.model
+      ? `${editing.value.provider}\u0000${editing.value.model}`
+      : ''
+    const groups = new Map<string, ModelOption[]>()
+    for (const option of modelOptions) {
+      const list = groups.get(option.provider) ?? []
+      list.push(option)
+      groups.set(option.provider, list)
+    }
+    const hasCurrent = editing
+      ? modelOptions.some((option) => option.provider === editing.value.provider && option.model === editing.value.model)
+      : false
+    return (
+      <div className="wfc-monitor-backdrop wfc-env-backdrop" role="presentation" onClick={closeModelVariables}>
+        <div
+          className="wfc-monitor wfc-env-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('env.title')}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="wfc-monitor-head">
+            <div className="wfc-monitor-titles">
+              <strong>{t('env.title')}</strong>
+              <span>{t('env.subtitle')}</span>
+            </div>
+            <span className="wfc-monitor-head-actions">
+              <button className="wfc-btn is-ghost" type="button" onClick={closeModelVariables}>{t('env.close')}</button>
+            </span>
+          </div>
+          <div className="wfc-env-body">
+            <aside className="wfc-env-list">
+              {environmentVariables.length === 0 ? (
+                <div className="wfc-run-empty">{t('env.empty')}</div>
+              ) : environmentVariables.map((variable) => (
+                <button
+                  key={variable.id}
+                  type="button"
+                  className={`wfc-env-item${activeId === variable.id ? ' is-active' : ''}`}
+                  onClick={() => setEnvEditingId(variable.id)}
+                >
+                  <strong>{variable.name}</strong>
+                  <small>{variable.value.provider} / {variable.value.model}</small>
+                </button>
+              ))}
+              <button type="button" className="wfc-btn" onClick={addModelVariable}>{t('env.new')}</button>
+            </aside>
+            <div className="wfc-env-form">
+              {editing ? (
+                <>
+                  <label className="wfc-field">
+                    <span>{t('env.name')}</span>
+                    <input
+                      value={editing.name}
+                      onChange={(event) => renameModelVariable(editing.id, event.target.value)}
+                      placeholder={t('env.namePlaceholder')}
+                      spellCheck={false}
+                    />
+                    <small>{t('env.nameHint')}</small>
+                  </label>
+                  <label className="wfc-field">
+                    <span>{t('env.model')}</span>
+                    <select
+                      value={currentModelKey}
+                      onChange={(event) => {
+                        const value = event.target.value
+                        if (value === '') return
+                        const [provider, ...rest] = value.split('\u0000')
+                        patchModelVariableValue(editing.id, (current) => ({ ...current, provider, model: rest.join('\u0000') }))
+                      }}
+                    >
+                      {currentModelKey === '' && <option value="">{t('env.modelPlaceholder')}</option>}
+                      {editing.value.provider && editing.value.model && !hasCurrent && (
+                        <option value={currentModelKey}>{editing.value.provider} / {editing.value.model}</option>
+                      )}
+                      {Array.from(groups.entries()).map(([provider, options]) => (
+                        <optgroup key={provider} label={provider}>
+                          {options.map((option) => (
+                            <option key={`${option.provider}\u0000${option.model}`} value={`${option.provider}\u0000${option.model}`}>
+                              {option.name && option.name !== option.model ? `${option.name} (${option.model})` : option.model}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                    {currentModelKey === '' && <small className="wfc-schema-error">{t('env.modelMissing')}</small>}
+                  </label>
+                  <div className="wfc-error-grid">
+                    <label className="wfc-field">
+                      <span>{t('env.temperature')}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={2}
+                        step={0.1}
+                        value={editing.value.completionParams?.temperature ?? ''}
+                        onChange={(event) => {
+                          const raw = event.target.value
+                          updateModelVariableParams(editing.id, {
+                            temperature: raw === '' ? undefined : clampNumberInput(raw, 0, 2, editing.value.completionParams?.temperature ?? 0),
+                          })
+                        }}
+                        placeholder="—"
+                      />
+                    </label>
+                    <label className="wfc-field">
+                      <span>{t('env.maxTokens')}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={editing.value.completionParams?.maxTokens ?? ''}
+                        onChange={(event) => {
+                          const raw = event.target.value
+                          updateModelVariableParams(editing.id, {
+                            maxTokens: raw === '' ? undefined : clampIntegerInput(raw, 1, 1_000_000, editing.value.completionParams?.maxTokens ?? 1),
+                          })
+                        }}
+                        placeholder="—"
+                      />
+                    </label>
+                  </div>
+                  <label className="wfc-field">
+                    <span>{t('env.reasoningEffort')}</span>
+                    <input
+                      value={editing.value.completionParams?.reasoningEffort ?? ''}
+                      onChange={(event) => {
+                        const raw = event.target.value
+                        updateModelVariableParams(editing.id, { reasoningEffort: raw.trim() === '' ? undefined : raw.slice(0, 100) })
+                      }}
+                      placeholder="off / low / high / max"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <p className="wfc-inspector-hint">{t('env.completionHint')}</p>
+                  <label className="wfc-field">
+                    <span>{t('env.description')}</span>
+                    <input
+                      value={editing.description ?? ''}
+                      onChange={(event) => patchModelVariable(editing.id, { description: event.target.value.slice(0, 500) })}
+                      maxLength={500}
+                    />
+                  </label>
+                  <div className="wfc-env-danger-row">
+                    <p className="wfc-inspector-hint">{t('env.deleteHint')}</p>
+                    <button type="button" className="wfc-btn is-danger" onClick={() => removeModelVariable(editing.id)}>
+                      {t('env.delete')}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="wfc-run-empty">{t('env.empty')}</div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   const updateConditions = useCallback((updater: (current: IfElseCondition[]) => IfElseCondition[]) => {
     if (selectedId === null) return
     setNodes((nds) => nds.map((node) => {
@@ -2474,8 +2918,9 @@ function StudioPage({ locale }: StudioPageProps) {
           targetHandle: typeof edge.targetHandle === 'string' ? edge.targetHandle : null,
         })),
       },
+      environmentVariables: JSON.parse(JSON.stringify(environmentVariables ?? [])) as StudioEnvironmentVariable[],
     },
-  }), [edges, name, nodes])
+  }), [edges, environmentVariables, name, nodes])
 
   const errorText = useCallback((reason: unknown): string => {
     if (reason instanceof StudioApiError) {
@@ -3168,13 +3613,13 @@ function StudioPage({ locale }: StudioPageProps) {
 
   useEffect(() => {
     if (!hydrated) return
-    const snap = snapshotOf(name, nodes, edges)
+    const snap = snapshotOf(name, nodes, edges, environmentVariables)
     const hist = historyRef.current
     if (hist.current && snapshotKey(snap) === snapshotKey(hist.current)) return
     if (historyTimerRef.current !== null) window.clearTimeout(historyTimerRef.current)
     historyTimerRef.current = window.setTimeout(() => {
       historyTimerRef.current = null
-      const latest = snapshotOf(name, nodes, edges)
+      const latest = snapshotOf(name, nodes, edges, environmentVariables)
       const currentHistory = historyRef.current
       if (!currentHistory.current) {
         currentHistory.current = latest
@@ -3193,14 +3638,14 @@ function StudioPage({ locale }: StudioPageProps) {
         historyTimerRef.current = null
       }
     }
-  }, [name, nodes, edges, hydrated])
+  }, [environmentVariables, name, nodes, edges, hydrated])
 
   const commitHistoryNow = useCallback(() => {
     if (historyTimerRef.current !== null) {
       window.clearTimeout(historyTimerRef.current)
       historyTimerRef.current = null
     }
-    const latest = snapshotOf(name, nodes, edges)
+    const latest = snapshotOf(name, nodes, edges, environmentVariables)
     const hist = historyRef.current
     if (!hist.current) {
       hist.current = latest
@@ -3210,7 +3655,7 @@ function StudioPage({ locale }: StudioPageProps) {
     hist.past = [...hist.past.slice(-49), hist.current]
     hist.future = []
     hist.current = latest
-  }, [name, nodes, edges])
+  }, [environmentVariables, name, nodes, edges])
 
   const applyHistorySnapshot = useCallback((snapshot: GraphSnapshot) => {
     setName(snapshot.name)
@@ -3224,6 +3669,7 @@ function StudioPage({ locale }: StudioPageProps) {
       const style = edgeStyleFor(edge.sourceHandle)
       return { ...edge, ...(style ? { style } : {}) }
     }))
+    setEnvironmentVariables(JSON.parse(JSON.stringify(snapshot.environmentVariables ?? [])) as StudioEnvironmentVariable[])
     setSelectedId(null)
     setDirty(true)
     setError(null)
@@ -3415,6 +3861,9 @@ function StudioPage({ locale }: StudioPageProps) {
           <button className="wfc-btn" type="button" onClick={openKb} disabled={busy !== null || !hydrated}>
             {t('toolbar.knowledge')}
           </button>
+          <button className="wfc-btn" type="button" onClick={openModelVariables} disabled={busy !== null || !hydrated} title={t('toolbar.modelVarsTitle')}>
+            {t('toolbar.modelVars')}
+          </button>
           {busy === 'run' ? (
             <button className="wfc-btn is-danger" type="button" onClick={handleCancelRun}>
               {t('toolbar.stop')}
@@ -3551,7 +4000,7 @@ function StudioPage({ locale }: StudioPageProps) {
               {selectedData.kind === 'llm' && (
                 <>
                   {renderLlmPromptEditor()}
-                  {renderModelOverride()}
+                  {renderLlmModelSourceEditor()}
                   <label className="wfc-field">
                     <span>{t('inspector.temperature')}</span>
                     <input
@@ -3563,6 +4012,7 @@ function StudioPage({ locale }: StudioPageProps) {
                       onChange={(event) => updateSelectedData({
                         temperature: event.target.value === '' ? undefined : Number(event.target.value),
                       })}
+                      disabled={selectedLlmEnvVariable?.value.completionParams !== undefined}
                       placeholder="—"
                     />
                   </label>
@@ -3571,6 +4021,7 @@ function StudioPage({ locale }: StudioPageProps) {
                     <input
                       value={selectedData.reasoningEffort ?? ''}
                       onChange={(event) => updateSelectedData({ reasoningEffort: event.target.value === '' ? undefined : event.target.value })}
+                      disabled={selectedLlmEnvVariable?.value.completionParams !== undefined}
                       placeholder="off / low / high / max"
                       spellCheck={false}
                     />
@@ -3591,9 +4042,13 @@ function StudioPage({ locale }: StudioPageProps) {
                         const value = Number(raw)
                         updateSelectedData({ maxTokens: Number.isFinite(value) ? value : undefined })
                       }}
+                      disabled={selectedLlmEnvVariable?.value.completionParams !== undefined}
                       placeholder="—"
                     />
                   </label>
+                  {selectedLlmEnvVariable?.value.completionParams !== undefined && (
+                    <p className="wfc-inspector-hint">{t('inspector.modelVariableParamsOverrideHint')}</p>
+                  )}
                   <label className="wfc-field wfc-check">
                     <input
                       type="checkbox"
@@ -3608,13 +4063,15 @@ function StudioPage({ locale }: StudioPageProps) {
                   <div className="wfc-model-note">
                     <span>{t('inspector.model')}</span>
                     <strong>
-                      {selectedData.provider && selectedData.model
-                        ? `${selectedData.provider} / ${selectedData.model}`
-                        : model
-                          ? `${model.provider} / ${model.model}${model.reasoningEffort ? ` · ${model.reasoningEffort}` : ''}`
-                          : t('inspector.modelNone')}
+                      {selectedLlmEnvVariable
+                        ? `${selectedLlmEnvVariable.value.provider} / ${selectedLlmEnvVariable.value.model}`
+                        : selectedData.provider && selectedData.model
+                          ? `${selectedData.provider} / ${selectedData.model}`
+                          : model
+                            ? `${model.provider} / ${model.model}${model.reasoningEffort ? ` · ${model.reasoningEffort}` : ''}`
+                            : t('inspector.modelNone')}
                     </strong>
-                    {!selectedData.provider && model && <small>{t('inspector.modelDefault')}</small>}
+                    {!selectedLlmEnvVariable && !selectedData.provider && model && <small>{t('inspector.modelDefault')}</small>}
                   </div>
                   <p className="wfc-inspector-hint">{t('inspector.varHint')}</p>
                 </>
@@ -4218,6 +4675,8 @@ function StudioPage({ locale }: StudioPageProps) {
           )}
         </div>
       </footer>
+
+      {renderModelVariablesModal()}
 
       {monitorOpen && (
         <div className="wfc-monitor-backdrop" role="presentation" onClick={closeMonitor}>

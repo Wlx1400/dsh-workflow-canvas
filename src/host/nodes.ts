@@ -11,7 +11,7 @@ import {
   structuredOutputInstruction,
 } from './structured-output'
 import { resolveDataDir, type StudioHostConfig } from './storage'
-import type { StudioNode, StudioNodeKind } from '../shared/workflow'
+import type { StudioEnvironmentVariable, StudioNode, StudioNodeKind } from '../shared/workflow'
 import type { StudioRunEvent } from '../shared/run-events'
 
 /** State visible to a node executor. `variables` and `outputs` are live maps. */
@@ -26,6 +26,8 @@ export interface NodeExecutionInput {
   emit?: (event: StudioRunEvent) => void
   /** External cancellation signal for this run; forwarded to cancelling executors. */
   signal?: AbortSignal
+  /** App-level LLM environment variables for the current workflow. */
+  environmentVariables?: StudioEnvironmentVariable[]
 }
 
 export interface NodeExecutionOutcome {
@@ -67,6 +69,30 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
   async llm(exec) {
     const data = exec.node.data
     const context = templateContext(exec)
+    let modelProvider = data.provider
+    let modelName = data.model
+    let temperature = typeof data.temperature === 'number' ? data.temperature : undefined
+    let maxTokens = typeof data.maxTokens === 'number' ? data.maxTokens : undefined
+    let reasoningEffort = data.reasoningEffort
+    if (data.modelSelector && data.modelSelector[0] === 'env') {
+      const variableName = data.modelSelector[1]
+      const variable = (exec.environmentVariables ?? []).find((item) => item.name === variableName)
+      if (!variable) {
+        throw new StudioError(`LLM 节点引用的环境变量模型不存在：${variableName}`, 'LLM_ENV_MODEL_NOT_FOUND', 400)
+      }
+      if (variable.value.mode !== 'chat') {
+        throw new StudioError(`环境变量模型「${variableName}」不是 chat 模式`, 'LLM_ENV_MODEL_MODE_INVALID', 400)
+      }
+      modelProvider = variable.value.provider
+      modelName = variable.value.model
+      // Dify replaces node completion_params entirely when the shared variable
+      // carries a completion_params object; otherwise node parameters apply.
+      if (variable.value.completionParams) {
+        temperature = variable.value.completionParams.temperature
+        maxTokens = variable.value.completionParams.maxTokens
+        reasoningEffort = variable.value.completionParams.reasoningEffort
+      }
+    }
     const structuredSchema = data.structuredOutputEnabled === true
       ? parseStructuredOutputSchema(data.structuredOutputSchema)
       : undefined
@@ -97,11 +123,11 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
         ...(systemPrompt !== undefined ? { systemPrompt } : {}),
         userText: resolvedPrompt,
       }),
-      ...(data.provider ? { provider: data.provider } : {}),
-      ...(data.model ? { model: data.model } : {}),
-      ...(data.reasoningEffort ? { reasoningEffort: data.reasoningEffort } : {}),
-      ...(typeof data.temperature === 'number' ? { temperature: data.temperature } : {}),
-      ...(typeof data.maxTokens === 'number' ? { maxTokens: data.maxTokens } : {}),
+      ...(modelProvider ? { provider: modelProvider } : {}),
+      ...(modelName ? { model: modelName } : {}),
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+      ...(typeof temperature === 'number' ? { temperature } : {}),
+      ...(typeof maxTokens === 'number' ? { maxTokens } : {}),
       ...(data.separateReasoning === true ? { separateReasoning: true } : {}),
       ...(exec.signal ? { signal: exec.signal } : {}),
       ...(exec.emit

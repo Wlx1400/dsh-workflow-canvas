@@ -45,6 +45,8 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
 
 > **错误处理（Block C）**：`llm`/`code`/`http-request`/`agent` 的 `retry_config`（`retry_enabled` 或旧 `enabled`、`max_retries`、`retry_interval`、`exponential_backoff`）、`error_strategy`（`default-value`/`fail-branch`）与 `default_value[]` 双向映射；HTTP 默认值键 `body`/`status_code`/`headers` ↔ 插件 `text`/`status`/`headers`，默认值类型保留、运行时按文本处理。`fail-branch` 出线保留；详见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)。
 
+> **模型变量（Block E）**：`workflow.environment_variables` 中 `value_type:'llm'` 的条目与插件 `environmentVariables` 双向映射（`value.name` ↔ 内部 `model`；`completion_params.{temperature,max_tokens,reasoning_effort}` 双向）；LLM 节点的 `model_selector:['env', 名称]` 与 `modelSelector` 双向映射。非 LLM 类型环境变量导入时 warning 跳过；未知 completion 参数 warning 忽略。导出总带 `environment_variables` 列表（可为空）。详见 [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)。
+
 ## 运算符映射（import / export 双向）
 
 | Dify | Studio | | Dify | Studio |
@@ -76,7 +78,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 ## 信封与句柄
 
 - Import 容错：版本 0.1.0–0.7.0 均可（不依赖单一版本）；`version` 缺失按 0.1.0 处理；节点字段缺省容错；`data.type` 缺失时回退 `node.type`。
-- Export 输出：`{version:'0.7.0', kind:'app', app:{name, mode:'workflow'}, workflow:{graph:{nodes,edges}}}`；节点 `type:'custom'`、`data.type` 用 Dify 类型名（`http` → `http-request`）。
+- Export 输出：`{version:'0.7.0', kind:'app', app:{name, mode:'workflow'}, workflow:{environment_variables:[...], graph:{nodes,edges}}}`；节点 `type:'custom'`、`data.type` 用 Dify 类型名（`http` → `http-request`）；LLM 变量模式节点额外带 `model_selector:['env', 名称]`。
 - 句柄：Dify 非 if-else 边的 `source`/`target`/空/省略句柄 → `out`/`in`；异常分支边 `fail-branch` 在源节点启用 `fail-branch` 策略时保留，否则删除并 warning；if-else 边 `true`/`false` 或第一个 case_id → `true`，其余 → `false`。
 - 节点 id：尽量保留原 id（含 `.`/空格等非法字符或为空时清理为 `[A-Za-z0-9_-]` 并去重，边与文本中的变量引用同步改写，附 warning）。边 id 保留，重复/缺失时重生成。
 - 跳过节点后：删除引用它的边；若 resulting 图缺 start 或没有任何终端（End/Answer）或无支持节点 → 抛 `DifyDslError`（带 code）；缺入线/缺出线/条件分支句柄不全等结构问题写入 `warnings`（不阻断导入，运行时会给出明确错误）。
@@ -93,6 +95,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 8. Answer 节点只映射模板与图结构；Dify Chatflow 的 `variables` 声明、流式回答/人工输入等不迁移；多 Answer、无 End 的工作流在 Dify 侧兼容性未验证。
 9. 知识检索节点仅映射 TopK/阈值与结构：Dify `dataset_ids` 不映射到本地知识库（需在 DSH 重新选择），自定义查询模板导出为 `sys.query` 占位，reranking/weights 丢弃；多知识库/dataset 组合不迁移。
 10. **异常处理差异**：Dify 0.10.0 的 Graphon 仅使用固定间隔重试，不使用 `exponential_backoff`（插件按 DSL/文档实现并执行）；插件不重试取消与 400 配置错误；没有独立「备用模型」字段（可用 fail-branch 接另一 LLM 节点）；`error_type` 为插件错误码；默认值在插件内部以字符串传递，`array[file]` 仅文本保留。
+11. **环境变量仅 LLM 类型**：string/number/secret 环境变量与 `{{#env.NAME#}}` 模板引用未实现，导入时非 LLM 类型 warning 跳过；Dify 的 provider/model 名称按原样保留，DSH 目录不同时需重新选择；节点静态模型在变量模式下仍以 `dsh-default` 占位导出，Dify 以环境变量中的模型为准；Agent 节点不支持 `model_selector`。
 
 ## 测试
 
@@ -102,7 +105,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 node tests/dify-dsl-smoke.mjs
 ```
 
-覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径；以及 retry_config/exponential_backoff、error_strategy、default_value、fail-branch 出线、HTTP 默认值键/类型映射（Block C）。
+覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径；retry_config/exponential_backoff、error_strategy、default_value、fail-branch 出线、HTTP 默认值键/类型映射（Block C）；环境变量 LLM 类型与 model_selector 往返、非 LLM 类型/未知参数的 warning（Block E）。
 
 ## Host / Client 集成（2026-12-28，lead 接入）
 

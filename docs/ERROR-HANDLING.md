@@ -185,7 +185,7 @@ LLM / HTTP / Code / Agent 节点 Inspector 底部新增「异常处理」区：
 ## 7. 下一块
 
 - **Block D：上下文与引用**：LLM 的 `context` 变量选择器、知识检索来源与引用展示；
-- **Block E：跨节点共享模型配置**：工作流环境变量（含 LLM 类型）与节点模型字段的变量模式；
+- **Block E：跨节点共享模型配置** —— 已完成（见 [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)）；
 - **Block F：Jinja2 与文件/视觉**；
-- Block B 后续：AI 生成 JSON Schema、嵌套字段可视化；
+- Block B 后续：AI 生成 JSON Schema —— 已完成（见 LLM-NODE.md §8）；嵌套字段可视化待做；
 - 更远的 Dify 对齐：Tool、Question Classifier、Parameter Extractor、Iteration/Loop、Document Extractor、List Operator 等节点，以及 Chatflow 专属的记忆/对话变量能力。

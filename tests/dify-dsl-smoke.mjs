@@ -708,5 +708,92 @@ assert.deepEqual(exportedHttpData.default_value, [
   { key: 'headers', type: 'object', value: { 'x-fallback': '1' } },
 ])
 
+// ---------------------------------------------------------------------------
+// LLM environment variables (LLM type) and node model_selector.
+// ---------------------------------------------------------------------------
+const envModelDifyDsl = {
+  kind: 'app',
+  app: { name: 'env model' },
+  workflow: {
+    environment_variables: [
+      {
+        id: 'env-shared',
+        name: 'SHARED_MODEL',
+        description: 'Shared model',
+        value_type: 'llm',
+        value: {
+          provider: 'p1',
+          name: 'm1',
+          mode: 'chat',
+          completion_params: { temperature: 0.4, max_tokens: 256, reasoning_effort: 'high', top_p: 0.8 },
+        },
+      },
+      { id: 'env-secret', name: 'API_KEY', description: '', value_type: 'secret', value: 'x' },
+    ],
+    graph: {
+      nodes: [
+        {
+          id: 's', type: 'custom', position: { x: 0, y: 0 },
+          data: {
+            type: 'start', title: '开始',
+            variables: [{ variable: 'input', type: 'text-input', default: 'go' }],
+          },
+        },
+        {
+          id: 'l', type: 'custom', position: { x: 0, y: 0 },
+          data: {
+            type: 'llm', title: 'LLM',
+            prompt_template: [{ role: 'user', text: 'hello' }],
+            model: { provider: 'openai', name: 'gpt-4o', mode: 'chat', completion_params: { temperature: 0.9 } },
+            model_selector: ['env', 'SHARED_MODEL'],
+            context: { enabled: false, variable_selector: [] }, vision: { enabled: false },
+          },
+        },
+        { id: 'e', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'end', title: '结束', outputs: [] } },
+      ],
+      edges: [
+        { id: 's-l', source: 's', target: 'l', sourceHandle: 'source', targetHandle: 'target' },
+        { id: 'l-e', source: 'l', target: 'e', sourceHandle: 'source', targetHandle: 'target' },
+      ],
+    },
+  },
+}
+const importedEnvModel = importDifyDsl(envModelDifyDsl)
+assert.ok(warningIncluded(importedEnvModel.warnings, /环境变量「API_KEY」类型为 secret/))
+assert.ok(warningIncluded(importedEnvModel.warnings, /top_p/))
+const importedEnvVars = importedEnvModel.workflow.workflow.environmentVariables
+assert.equal(importedEnvVars.length, 1)
+assert.deepEqual(importedEnvVars[0], {
+  id: 'env-shared',
+  name: 'SHARED_MODEL',
+  valueType: 'llm',
+  description: 'Shared model',
+  value: {
+    provider: 'p1',
+    model: 'm1',
+    mode: 'chat',
+    completionParams: { temperature: 0.4, maxTokens: 256, reasoningEffort: 'high' },
+  },
+})
+const importedEnvLlm = byId(importedEnvModel.workflow, 'l').data
+assert.deepEqual(importedEnvLlm.modelSelector, ['env', 'SHARED_MODEL'])
+const exportedEnvModel = exportDifyDsl(importedEnvModel.workflow).dsl
+assert.deepEqual(exportedEnvModel.workflow.environment_variables, [
+  {
+    id: 'env-shared',
+    name: 'SHARED_MODEL',
+    description: 'Shared model',
+    value_type: 'llm',
+    value: {
+      provider: 'p1',
+      name: 'm1',
+      mode: 'chat',
+      completion_params: { temperature: 0.4, max_tokens: 256, reasoning_effort: 'high' },
+    },
+  },
+])
+const exportedEnvLlm = exportedEnvModel.workflow.graph.nodes.find((n) => n.id === 'l')
+assert.deepEqual(exportedEnvLlm.data.model_selector, ['env', 'SHARED_MODEL'])
+
 await rm(tmpDir, { recursive: true, force: true })
 console.log('[dify-dsl-smoke] OK: import (8 node types + tool skip), export structure, roundtrip, multi-case/legacy/error paths verified')

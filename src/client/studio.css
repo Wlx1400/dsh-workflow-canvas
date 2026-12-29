@@ -2106,3 +2106,98 @@
   flex-direction: column;
   gap: 8px;
 }
+
+/* LLM model variables / environment variables */
+.wfc-model-source {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.wfc-env-modal {
+  width: min(760px, 96%);
+}
+
+.wfc-env-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 225px minmax(0, 1fr);
+  gap: 14px;
+  padding: 14px 16px 18px;
+  overflow: auto;
+}
+
+.wfc-env-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wfc-env-list .wfc-btn {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.wfc-env-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 9px;
+  border: 1px solid var(--wfc-border);
+  border-radius: 8px;
+  background: var(--wfc-surface-2);
+  color: var(--wfc-text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.wfc-env-item strong {
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.wfc-env-item small {
+  max-width: 100%;
+  color: var(--wfc-muted);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.wfc-env-item.is-active {
+  border-color: var(--wfc-accent);
+  box-shadow: 0 0 0 1px var(--wfc-accent);
+}
+
+.wfc-env-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+.wfc-env-danger-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--wfc-border);
+}
+
+.wfc-env-danger-row .wfc-inspector-hint {
+  flex: 1;
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .wfc-env-body {
+    grid-template-columns: 1fr;
+  }
+}

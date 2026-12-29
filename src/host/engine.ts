@@ -212,7 +212,17 @@ export async function runWorkflow(
     const startedAt = Date.now()
     let attempt: Awaited<ReturnType<typeof runNodeAttempts>>
     try {
-      attempt = await runNodeAttempts({ node, input, variables, outputs, config, ctx, ...(onEvent ? { emit } : {}), ...(signal ? { signal } : {}) })
+      attempt = await runNodeAttempts({
+        node,
+        input,
+        variables,
+        outputs,
+        config,
+        ctx,
+        environmentVariables: workflow.workflow.environmentVariables ?? [],
+        ...(onEvent ? { emit } : {}),
+        ...(signal ? { signal } : {}),
+      })
     } catch (error) {
       // A node that failed because the run was cancelled must surface as
       // RUN_CANCELLED, never as a wrapped "node ... failed" error.

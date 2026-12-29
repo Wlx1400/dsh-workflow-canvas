@@ -375,3 +375,13 @@
 - 测试：扩展 `tests/llm-structured-output-smoke.mjs`（提示词/参数透传、围栏解析、规范化、$ref 拒绝、坏输出 502、空描述 400 且不调用模型）；仍为 17 个 smoke；全量通过。
 - 真实 DSH：默认工作流 LLM 节点（`qwen-token-plan-cn/deepseek-v4.1-flash`）临时启用结构化输出并切「AI 生成」，描述为「从产品评论中提取：sentiment（positive/negative/neutral）、confidence（0 到 1 的数字）、summary（简短中文摘要）」。真实模型返回完整 Schema：三字段带中文描述，sentiment 枚举、confidence 0–1 边界、summary 长度限制，required 三项，additionalProperties false；界面自动切到 JSON Schema，字段页显示 3 个字段。未保存，重新加载恢复默认；default SHA-256 `ECBC91B0…` 一致、runs=1。截图 `docs/screenshot-ai-schema.jpg`、`docs/screenshot-ai-schema-result.jpg`、`docs/screenshot-ai-schema-fields.jpg`。
 - 限制：质量依赖模型需复核；不支持 `$ref`；仅根 object 顶层字段可视化；生成不保存历史、覆盖当前 Schema 无独立确认；输出仍受 Dify/运行时 Schema 子集限制。
+
+## 10. LLM 模型变量 / 环境变量 LLM 类型（Block E，2026-12-29）
+
+- 数据/共享：`StudioWorkflow.workflow.environmentVariables` 保存 LLM 类型环境变量（id/name/valueType:llm/value:{provider,model,mode:'chat',completionParams?}）；LLM 节点新增 `modelSelector:['env',name]`。`normalizeWorkflow` 归一化变量名/唯一性/provider/model/mode/参数范围（temperature 0–2、maxTokens 1–1e6、reasoningEffort ≤100），仅接受 LLM 类型。
+- Host：`NodeExecutionInput` 传入 `environmentVariables`；LLM 执行时按 `modelSelector` 查找变量，使用其 provider/model；变量带 completionParams 时整体覆盖节点参数，否则节点参数回退；缺失变量 `LLM_ENV_MODEL_NOT_FOUND`(400)、错误 mode `LLM_ENV_MODEL_MODE_INVALID`(400)，均不调用模型；仍只走 `ctx.llm.stream()`。
+- Client：工具栏「模型变量」面板（列表/新建/改名同步引用节点/删除切回节点模型/模型下拉/温度/maxTokens/推理强度/说明）；LLM Inspector 新增「使用工作流环境变量模型（共享）」、变量选择、生效模型提示、参数覆盖提示与禁用节点参数输入；变量与节点变动进入画布 undo/redo 和保存；已有「管理模型变量」入口。
+- Dify DSL：`workflow.environment_variables`（LLM 类型）与 `model_selector` 双向映射；`value.name` ↔ 内部 `model`；completion_params 字段映射；非 LLM 类型/未知参数 warning 跳过；导出总带 `environment_variables`；dify-dsl-smoke 增加往返断言。
+- 测试：新增 `tests/environment-variables-smoke.mjs`（共享 provider/model、变量参数覆盖节点参数、无参数时节点参数回退、缺失变量 400 不调用模型、未知参数忽略、保存/加载）；`package.json` check 增至 18 个 smoke；全量 18 smoke + client smoke + tsc + 构建通过。
+- 真实 DSH：默认工作流临时创建 `SHARED_MODEL`（qwen-token-plan-cn/deepseek-v4.1-flash），LLM 勾选变量模式并绑定；真实运行成功 904ms，步骤显示 `qwen-token-plan-cn/deepseek-v4.1-flash`，输出「Dify 与 DSH 之间不存在公开确认的直接技术或产品关系，二者通常只是名称缩写相近，容易混淆。」，usage 28 in / 28 out / 56 total；界面验证变量面板、改名、绑定、生效模型与运行结果。未保存，重新加载丢弃改动并恢复默认；default SHA-256 `ECBC91B0…` 一致、runs=1。截图 `docs/screenshot-model-variables.jpg`、`docs/screenshot-model-variable-run.jpg`。
+- 限制：仅 LLM 类型环境变量；string/number/secret、`{{#env.NAME#}}` 引用、Agent 变量模式未实现；completion 仅支持 temperature/maxTokens/reasoningEffort；Dify provider/model 名称与 DSH 目录不一致时需重选；变量面板与节点绑定已真实验证，参数覆盖与缺失变量由自动化测试覆盖。

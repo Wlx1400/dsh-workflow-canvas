@@ -8,7 +8,7 @@
 - 已作为独立插件安装为 `workflow-canvas`（DSH 侧栏 **DSH Workflow Canvas**，主面板工作台），使用 DSH 模型服务与官方 Agent 运行时，数据仅写入 `~/.dsh/workflow-canvas/`。
 - 完成 P0 技术验证（React Flow 画布、Start→LLM→End、保存/加载/运行、持久化，以及 Dify 画布复用性评估）与 P1 核心阶段（11 类节点、图引擎、分支/变量、DSL 子集、调试/流式/取消/历史等）。
 - 启动并交付 P2 首批能力：运行监控、本地知识库与知识检索节点、工作流复制、**发布为 DSH 工具 `workflow_canvas_run`**。
-- 最终测试（含 2026-12-29 LLM Block A/B/C 新增套件）：17 个 Host/端到端 smoke 套件 + Client bundle smoke + `tsc --noEmit` + esbuild 构建**全部通过**（0 失败）。
+- 最终测试（含 2026-12-29 LLM Block A/B/C、AI 生成与 Block E 新增套件）：18 个 Host/端到端 smoke 套件 + Client bundle smoke + `tsc --noEmit` + esbuild 构建**全部通过**（0 失败）。
 - 旧插件 `dsh-Visual-Workflow` 最近 24 小时 0 个文件改动；数据目录恢复为 `exports/ + workflows/default.json + index.json + 旧 workflow.json`。
 
 ## 2. 架构
@@ -132,14 +132,14 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - **迁移与验证**：移除旧插件 bundle（数据未动）→ 原数据目录整体迁移到 `~/.dsh/workflow-canvas`（保留 default 工作流、1 条运行历史、导出文件；default SHA-256 `ECBC91B0…` 一致）→ 目录更名为 `dsh-workflow-canvas` → 重建 pnpm `node_modules`（目录移动后 junction 仍指向旧路径，导致 `yaml` 无法解析）→ 安装并启用 `dsh-workflow-canvas`、清除 profile 中残留的旧 junction。
   - 真实 GUI：侧栏仅有「DSH Workflow Canvas」；打开后加载用户已保存工作流（`已保存 08:43:41`、历史 (1)、LLM `qwen-token-plan-cn / deepseek-v4.1-flash`），模型下拉列出「DSH 默认模型」+ 22 个模型；新接口探测返回 401（路由已注册），旧接口 405（已移除）。
   - 工具：`cordis_inspect` 确认 `workflow_canvas_run` 已注册（旧工具未再出现）。
-  - `tsc`、构建、17 个 smoke 套件、client smoke 在更名后的新目录全部通过。
+  - `tsc`、构建、18 个 smoke 套件、client smoke 在更名后的新目录全部通过。
 - **Git**：`Wlx1400/dsh-workflow-canvas`（先以私有仓库上传，随后设为公开）；更名前版本已先推送（当时远端 HEAD `b0d0ccf`），更名作为后续提交推送。历史截图保留为更名前验证记录；`docs/screenshot-workflow-canvas.jpg` 为当前界面。
 
 ## 12. 许可证与公开仓库（2026-12-29）
 
 - **本项目许可**：原创代码与文档采用 **Apache License 2.0**（根目录 `LICENSE`，Copyright 2026 Wlx1400；`package.json` `license: Apache-2.0`）；`NOTICE` 提供版权与来源声明；`third_party/Dify-LICENSE.txt` 为 Dify 许可证参考副本，`third_party/README.md` 记录获取来源与用途。
 - **来源核查**：本插件为独立实现，未包含 Dify 源码、前端组件、LOGO 或其他 Dify 素材；与 Dify 工作流前端代码的行级比对仅匹配通用样板与 DSL 字段（11 行），无代码段复用。Dify 名称仅用于说明 DSL 兼容性，README 与 NOTICE 均含商标/非关联声明。
-- **公开与下载**：仓库已设为公开，可通过 `git clone`、GitHub **Code → Download ZIP** 或 [Releases v0.5.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.5.0)（含 LLM Block A/B/C 与 AI 生成 Schema）随时下载；README 新增「获取与安装（公开仓库）」。GitHub 许可证识别为 Apache-2.0，匿名 API 确认 `private: false`。
+- **公开与下载**：仓库已设为公开，可通过 `git clone`、GitHub **Code → Download ZIP** 或 [Releases v0.6.0](https://github.com/Wlx1400/dsh-workflow-canvas/releases/tag/v0.6.0)（含 LLM Block A/B/C、AI 生成 Schema 与模型变量）随时下载；README 新增「获取与安装（公开仓库）」。GitHub 许可证识别为 Apache-2.0，匿名 API 确认 `private: false`。
 - **Dify 许可证要点**：Dify 采用修改版 Apache 2.0（多租户商业授权、前端 LOGO/版权保留、外观专利提示等附加条款）；本项目不使用 Dify 源码/前端，故附参考副本与声明而不将其作为本项目许可证。该说明为工程层面记录，不构成法律意见；商业发行前建议专业审查。
 - **界面品牌**：清理界面头部残留的旧字母标识（`D` → `W`），更新当前界面截图；历史验证截图保留为更名前记录。
 
@@ -177,3 +177,12 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - **规范化与安全**：提示词要求 draft-07 子集、根 object、additionalProperties:false、禁用 `$ref`；生成结果经容错解析、`$ref` 拒绝、required 规范化/过滤、根 object 校验、additionalProperties 强制 false，并用运行期同一个 `parseStructuredOutputSchema` 复核。
 - **测试与验证**：扩展 `tests/llm-structured-output-smoke.mjs`（提示词/参数透传、围栏解析、规范化、$ref 拒绝、坏输出、空描述）；17 个 smoke + client smoke + tsc + 构建全部通过。真实 DSH 0.4.0-rc.1 默认工作流 LLM 节点生成 sentiment/confidence/summary 完整 Schema，字段页显示 3 字段；未保存重载后恢复默认数据（default SHA-256 `ECBC91B0…` 一致）。截图 [screenshot-ai-schema.jpg](./screenshot-ai-schema.jpg)、[screenshot-ai-schema-result.jpg](./screenshot-ai-schema-result.jpg)、[screenshot-ai-schema-fields.jpg](./screenshot-ai-schema-fields.jpg)。
 - **限制**：生成质量依赖模型；不支持 `$ref`；仅根 object 顶层字段可视化；无生成历史/覆盖确认。
+
+## 17. LLM 模型变量 / 环境变量 LLM 类型 Block E（2026-12-29）
+
+- **数据**：`StudioWorkflow.workflow.environmentVariables` 保存 LLM 类型环境变量（provider/model/mode/completionParams）；LLM 节点以 `modelSelector: ['env', 名称]` 引用。数据归一化限制变量名/唯一性、provider/model 必填、mode=chat、参数范围。
+- **界面**：工具栏「模型变量」面板（列表/新建/改名同步引用/删除切回节点模型/DSH 模型下拉/温度/最大 Token/推理强度/说明）；LLM Inspector「使用工作流环境变量模型（共享）」复选框、变量选择、生效模型提示、参数覆盖提示与禁用；环境变量改动参与 undo/redo、保存、应用切换。
+- **运行**：按名称解析变量 provider/model；变量带 completionParams 时整体覆盖节点参数，否则节点参数回退；缺失变量 `LLM_ENV_MODEL_NOT_FOUND`(400)、错误 mode `LLM_ENV_MODEL_MODE_INVALID`(400)，不调用模型；仍只通过 `ctx.llm.stream()`。
+- **DSL**：`workflow.environment_variables`（仅 LLM 类型）与 LLM `model_selector` 双向映射；非 LLM 类型和未知 completion_params warning 跳过；导出始终包含 `environment_variables` 列表。
+- **验证**：新增 `tests/environment-variables-smoke.mjs`；`dify-dsl-smoke` 增加环境变量与 model_selector 往返；共 18 个 smoke + client smoke + tsc + 构建全部通过。真实 DSH 0.4.0-rc.1 默认工作流创建 `SHARED_MODEL`（qwen-token-plan-cn/deepseek-v4.1-flash），LLM 绑定变量模式并运行成功 904 ms，usage 28 in / 28 out / 56 total；界面验证变量面板、改名、绑定与生效模型；未保存重载恢复默认（default SHA-256 `ECBC91B0…` 一致、runs=1）。截图 [screenshot-model-variables.jpg](./screenshot-model-variables.jpg)、[screenshot-model-variable-run.jpg](./screenshot-model-variable-run.jpg)。
+- **限制**：仅 LLM 类型环境变量；string/number/secret、`{{#env.NAME#}}` 模板引用与 Agent 变量模式未实现；completion 仅支持 temperature/maxTokens/reasoningEffort；Dify provider/model 名称与 DSH 目录不一致时需重选；变量面板/绑定已真实验证，参数覆盖与缺失变量为自动化覆盖。

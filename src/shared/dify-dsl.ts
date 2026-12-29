@@ -29,6 +29,7 @@ import {
   effectiveLlmPromptMessages,
   normalizeDefaultValues,
   normalizeErrorStrategy,
+  normalizeModelVariableParams,
   normalizeRetryConfig,
   normalizeWorkflow,
   StudioValidationError,
@@ -41,6 +42,7 @@ import type {
   LlmPromptRole,
   StudioDefaultValue,
   StudioEdge,
+  StudioEnvironmentVariable,
   StudioNode,
   StudioNodeData,
   StudioNodeKind,
@@ -192,6 +194,116 @@ function exportDifyRetryConfig(data: StudioNodeData): Record<string, unknown> | 
         }
       : {}),
   }
+}
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+const SUPPORTED_ENV_COMPLETION_KEYS = new Set(['temperature', 'max_tokens', 'maxTokens', 'reasoning_effort', 'reasoningEffort'])
+
+/** Import Dify `environment_variables` entries of the `llm` type. */
+function convertDifyEnvironmentVariables(raw: unknown, warnings: string[]): StudioEnvironmentVariable[] {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) {
+    warnings.push('workflow.environment_variables 不是数组，已忽略')
+    return []
+  }
+  const out: StudioEnvironmentVariable[] = []
+  const names = new Set<string>()
+  const ids = new Set<string>()
+  for (const item of raw.slice(0, 50)) {
+    if (!isRecord(item)) {
+      warnings.push('环境变量项不是对象，已跳过')
+      continue
+    }
+    const name = asString(item.name)?.trim() ?? ''
+    if (!ENV_NAME.test(name)) {
+      warnings.push(`环境变量名「${name || '(空)'}」不合法，已跳过`)
+      continue
+    }
+    const valueType = item.value_type ?? item.valueType
+    if (valueType !== 'llm') {
+      warnings.push(`环境变量「${name}」类型为 ${String(valueType)}：当前仅支持 LLM 类型环境变量，已跳过`)
+      continue
+    }
+    const value = isRecord(item.value) ? item.value : undefined
+    if (!value) {
+      warnings.push(`环境变量「${name}」缺少 value，已跳过`)
+      continue
+    }
+    const provider = asString(value.provider)?.trim() ?? ''
+    const model = (asString(value.name) ?? asString(value.model) ?? '').trim()
+    if (provider === '' || model === '') {
+      warnings.push(`环境变量「${name}」缺少 provider/model，已跳过`)
+      continue
+    }
+    const mode = asString(value.mode) ?? 'chat'
+    if (mode !== 'chat') {
+      warnings.push(`环境变量「${name}」mode="${mode}" 不支持（DSH 仅使用 chat），已跳过`)
+      continue
+    }
+    if (names.has(name)) {
+      warnings.push(`环境变量「${name}」名称重复，已跳过`)
+      continue
+    }
+    const completionRaw = value.completion_params ?? value.completionParams
+    if (isRecord(completionRaw)) {
+      const unsupported = Object.keys(completionRaw).filter((key) => !SUPPORTED_ENV_COMPLETION_KEYS.has(key))
+      if (unsupported.length > 0) {
+        warnings.push(`环境变量模型「${name}」的 completion_params 字段 ${unsupported.join(', ')} 在 DSH 中不支持，已忽略`)
+      }
+    }
+    const completionParams = normalizeModelVariableParams(completionRaw)
+    let id = asString(item.id)?.trim() ?? ''
+    if (id === '') id = `env-${name}`
+    let uniqueId = id
+    let suffix = 2
+    while (ids.has(uniqueId)) {
+      uniqueId = `${id}-${suffix}`
+      suffix += 1
+    }
+    names.add(name)
+    ids.add(uniqueId)
+    const description = asString(item.description)?.slice(0, 500)
+    out.push({
+      id: uniqueId,
+      name,
+      valueType: 'llm',
+      value: {
+        provider,
+        model,
+        mode: 'chat',
+        ...(completionParams ? { completionParams } : {}),
+      },
+      ...(description ? { description } : {}),
+    })
+  }
+  if (raw.length > 50) warnings.push('环境变量超过 50 个，仅导入前 50 个')
+  return out
+}
+
+/** Export Studio LLM environment variables to Dify `environment_variables`. */
+function exportDifyEnvironmentVariables(variables: StudioEnvironmentVariable[]): Array<Record<string, unknown>> {
+  return variables.map((variable) => {
+    const completion = variable.value.completionParams
+    const completionParams = completion
+      ? {
+          ...(completion.temperature !== undefined ? { temperature: completion.temperature } : {}),
+          ...(completion.maxTokens !== undefined ? { max_tokens: completion.maxTokens } : {}),
+          ...(completion.reasoningEffort !== undefined ? { reasoning_effort: completion.reasoningEffort } : {}),
+        }
+      : undefined
+    return {
+      id: variable.id,
+      name: variable.name,
+      description: variable.description ?? '',
+      value_type: 'llm',
+      value: {
+        provider: variable.value.provider,
+        name: variable.value.model,
+        mode: variable.value.mode,
+        ...(completionParams ? { completion_params: completionParams } : {}),
+      },
+    }
+  })
 }
 
 /** Dify block type -> Studio node kind. */
@@ -707,6 +819,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
   const usedIds = new Set<string>()
   const startIds = new Set<string>()
   const ctx: ImportRefContext = { idMap, startIds, warnings }
+  const environmentVariables = convertDifyEnvironmentVariables(workflowRoot?.environment_variables, warnings)
 
   // Pass 1: classify nodes, assign stable ids, remember start node ids.
   const parsed: ParsedNode[] = []
@@ -782,6 +895,25 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         break
       }
       case 'llm': {
+        const rawSelector = entry.data.model_selector
+        let envModelName: string | undefined
+        if (rawSelector !== undefined && rawSelector !== null) {
+          if (
+            Array.isArray(rawSelector)
+            && rawSelector.length === 2
+            && rawSelector[0] === 'env'
+            && typeof rawSelector[1] === 'string'
+            && ENV_NAME.test(rawSelector[1].trim())
+          ) {
+            envModelName = rawSelector[1].trim()
+            nodeData.modelSelector = ['env', envModelName]
+            if (!environmentVariables.some((variable) => variable.name === envModelName)) {
+              warnings.push(`LLM 节点引用的环境变量模型「${envModelName}」不存在或不是 LLM，运行时会失败`)
+            }
+          } else {
+            warnings.push(`LLM 节点 model_selector=${JSON.stringify(rawSelector)} 格式不支持，已忽略`)
+          }
+        }
         const promptMessages = convertDifyPromptMessages(entry.data.prompt_template, warnings)
           .map((message) => ({ role: message.role, text: convertImportText(message.text, ctx) }))
         if (promptMessages.length > 0) {
@@ -793,7 +925,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         if (model) {
           const provider = asString(model.provider)
           const modelName = asString(model.name) ?? asString(model.model)
-          if (provider || modelName) {
+          if ((provider || modelName) && !envModelName) {
             warnings.push(`LLM 节点模型配置（${provider ?? '?'}/${modelName ?? '?'}）未导入：DSH 使用默认模型路由`)
           }
           const completionParams = isRecord(model.completion_params) ? model.completion_params : undefined
@@ -1110,7 +1242,10 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
     version: '0.2.0',
     kind: 'app',
     app: { mode: 'workflow', name: appName },
-    workflow: { graph: { nodes: studioNodes, edges: studioEdges } },
+    workflow: {
+      graph: { nodes: studioNodes, edges: studioEdges },
+      ...(environmentVariables.length > 0 ? { environmentVariables } : {}),
+    },
   }
 
   let workflow: StudioWorkflow
@@ -1271,6 +1406,14 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
             warnings.push(`LLM 节点「${data.title || node.id}」已启用结构化输出但缺少 Schema，已忽略`)
           }
         }
+        const modelSelectorData: Record<string, unknown> = {}
+        if (data.modelSelector && data.modelSelector[0] === 'env') {
+          const envName = data.modelSelector[1]
+          modelSelectorData.model_selector = ['env', envName]
+          if (!(normalized.workflow.environmentVariables ?? []).some((variable) => variable.name === envName)) {
+            warnings.push(`LLM 节点「${data.title || node.id}」引用的环境变量模型「${envName}」不存在，导出后 Dify 运行时将失败`)
+          }
+        }
         nodes.push({
           id: node.id,
           type: 'custom',
@@ -1287,9 +1430,14 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
             context: { enabled: false, variable_selector: [] },
             vision: { enabled: false },
             ...structuredData,
+            ...modelSelectorData,
           },
         })
-        warnings.push(`LLM 节点「${data.title || node.id}」的模型为占位（dsh-default/dsh-default）：DSH 使用默认模型路由，导出的 provider/model 不代表真实模型`)
+        if (data.modelSelector && data.modelSelector[0] === 'env') {
+          warnings.push(`LLM 节点「${data.title || node.id}」使用环境变量模型「${data.modelSelector[1]}」：导出 environment_variables 与 model_selector，Dify 以环境变量中的 provider/model 为准`)
+        } else {
+          warnings.push(`LLM 节点「${data.title || node.id}」的模型为占位（dsh-default/dsh-default）：DSH 使用默认模型路由，导出的 provider/model 不代表真实模型`)
+        }
         break
       }
       case 'code': {
@@ -1478,6 +1626,7 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
     targetHandle: edge.targetHandle ?? 'in',
   }))
 
+  const exportedEnvironmentVariables = exportDifyEnvironmentVariables(normalized.workflow.environmentVariables ?? [])
   const dsl: Record<string, unknown> = {
     version: DIFY_DSL_VERSION,
     kind: 'app',
@@ -1486,9 +1635,10 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       mode: 'workflow',
     },
     workflow: {
+      environment_variables: exportedEnvironmentVariables,
       graph: { nodes, edges },
     },
   }
-  warnings.push('导出为 Dify DSL 0.7.0 子集：answer 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case')
+  warnings.push('导出为 Dify DSL 0.7.0 子集：answer 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
   return { dsl, warnings }
 }

@@ -2260,7 +2260,7 @@ function StudioPage({ locale }: StudioPageProps) {
     <div className="workflow-canvas">
       <header className="wfc-toolbar">
         <div className="wfc-brand">
-          <span className="wfc-brand-mark" aria-hidden="true">D</span>
+          <span className="wfc-brand-mark" aria-hidden="true">W</span>
           <span>{t('brand')}</span>
           <span className="wfc-brand-sub">{t('brandSub')}</span>
         </div>

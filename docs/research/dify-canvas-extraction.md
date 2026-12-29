@@ -109,3 +109,7 @@
 7. block-selector：7,305 行 → DSH 节点目录（去 marketplace/plugin 查询，`all-start-blocks.tsx:12-18` 类依赖全删）
 
 **P1 建议范围**：React Flow 画布 + 5 节点（start/code/http/if-else/llm-lite）+ DSL 导入导出 + 变量选择器 v1；预计新增代码 8–12k 行，其中可复用 Dify 文本 < 1k 行。
+
+## 后续实现说明（2026-12-29）
+
+以上为评估阶段的抽取建议。最终实现采用独立重写：画布、节点、变量系统与 `dify-dsl.ts` 均由本项目编写，未复制上表「可直拷」文件中的 Dify 代码或任何 Dify 前端资源；仅按公开的 Dify DSL 字段契约实现兼容。仓库不含 Dify 素材，Dify 许可证参考副本与声明见根目录 `NOTICE` 与 `third_party/`。

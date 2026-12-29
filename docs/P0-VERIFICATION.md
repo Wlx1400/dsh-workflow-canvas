@@ -51,7 +51,7 @@
 - 本地 Dify 1.21.1（commit `d37a006`）`web/app/components/workflow/` 实测：**1,095 个非测试文件 / 132,968 行**；画布 import 计数：`@/app` 1,996、`@langgenius/dify-ui` 1,034、i18n 1,061、`@/service` 206、reactflow 157。
 - nodes（615 文件 / 65,747 行）中 `start`、`code`、`http`、`if-else` 的**纯函数/解析器**（code-parser、curl-parser、条件工具等）可直拷，合计 <1k 行；`llm`/`tool`/`agent` 面板深绑 Dify 模型供应商/插件市场，不宜抽。
 - 变量解析枢纽（`variable/utils.ts` + `node-used-vars.ts` ≈1,932 行）硬编码 10+ 节点类型；store 反向依赖 rag-pipeline/workflow-app store；前端无独立 DSL serializer（导出走服务端）。
-- 结论：**抽取成本≈重写**，且直接搬运 Dify 前端会触发修改版 Apache 的 LOGO/版权条款与外观专利风险。P0 采用 **参考交互自建 React Flow 画布 + 自定 Dify 兼容 schema**；仅后续 P1 可少量复用无 UI 的纯类型/解析函数（保留 Apache 头与 NOTICE）。
+- 结论：**抽取成本≈重写**，且直接搬运 Dify 前端会触发修改版 Apache 的 LOGO/版权条款与外观专利风险。P0 采用 **参考交互自建 React Flow 画布 + 自定 Dify 兼容 schema**；仅后续 P1 可少量复用无 UI 的纯类型/解析函数（保留 Apache 头与 NOTICE）。后续实现复核：未复制上述 Dify 源码/素材，最终画布、节点与 DSL 适配器均为独立编写（见仓库 `NOTICE`）。
 - 详细证据：[docs/research/dify-canvas-extraction.md](./research/dify-canvas-extraction.md)。
 
 ## 6. 复现命令

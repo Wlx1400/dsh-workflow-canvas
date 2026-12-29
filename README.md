@@ -116,11 +116,20 @@
 
 ![DSH Workflow Canvas P0](docs/screenshot-p0.jpg)
 
-详见 [P0 验证记录](docs/P0-VERIFICATION.md) 与 [P1 计划](docs/P1-PLAN.md)。Dify 画布可复用性实测见 [docs/research/dify-canvas-extraction.md](docs/research/dify-canvas-extraction.md)：直接抽取约 13.3 万行且深耦 Dify 应用层，结论为自建 React Flow 画布 + 仅复用少量纯类型/解析函数。
+详见 [P0 验证记录](docs/P0-VERIFICATION.md) 与 [P1 计划](docs/P1-PLAN.md)。Dify 画布可复用性评估见 [docs/research/dify-canvas-extraction.md](docs/research/dify-canvas-extraction.md)：Dify 工作流前端约 13.3 万行且深耦其应用层，不适合直接抽取；最终实现为**自建 React Flow 画布**，未复制 Dify 源码或前端资源，仅依据公开的 Dify DSL 字段契约实现兼容导入/导出（见 [NOTICE](NOTICE)）。
+
+## 获取与安装（公开仓库）
+
+本仓库已设为公开，可随时下载：
+
+- `git clone https://github.com/Wlx1400/dsh-workflow-canvas.git`
+- 或在 GitHub 页面点击 **Code → Download ZIP**。
+- 在 DSH 的「插件」页添加本地目录，或在 Agent 中用 `plugin_manager install_bundle` 指向克隆/解压后的目录。
+- 安装后插件行为 `workflow-canvas`，侧栏入口显示 **DSH Workflow Canvas**；数据默认保存在 `~/.dsh/workflow-canvas/`。
 
 ## 快速开始（开发）
 
-系统 PATH 可能没有 node/pnpm。本环境使用 DSH 自带运行时：
+以下为开发机示例（路径中的用户名/目录请替换为你自己的环境）；系统 PATH 可能没有 node/pnpm，本环境使用 DSH 自带运行时：
 
 ```powershell
 $nodeDir = 'C:\Users\wlx20\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin'
@@ -167,3 +176,10 @@ docs/DETAIL.md           插件详情页文档
 
 - DSH 插件开发：`dsh-doc` skill（plugin-development / host-plugin / ui-plugin / practices）。
 - Dify 工作流概念与节点类型：本项目为独立实现，未复制 Dify 源码。
+
+## 许可证与第三方声明
+
+- 本项目原创代码与文档采用 **Apache License 2.0**，见 [LICENSE](LICENSE)；再分发时请保留 [NOTICE](NOTICE) 与许可证副本。
+- 本项目为独立实现：**不包含 Dify 源代码、前端组件、LOGO 或其他 Dify 素材**；仅按公开的 Dify 工作流 DSL 字段契约实现兼容导入/导出。「Dify」仅用于说明兼容性，是其权利人的商标；本项目与 Dify 官方无关联，也未获得其背书。
+- Dify 本身采用修改版 Apache 2.0（包含多租户商业授权、前端 LOGO/版权保留以及外观专利提示等附加条款）。其许可证参考副本见 [third_party/Dify-LICENSE.txt](third_party/Dify-LICENSE.txt)，说明见 [third_party/README.md](third_party/README.md)；该许可证适用于 Dify，不适用于本项目的原创代码。
+- 以上为工程层面的许可与来源说明，不构成法律意见；如计划商业发行，建议就 Dify 许可证中的交互设计/外观专利提示自行咨询专业意见。

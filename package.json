@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "DSH Workflow Canvas: native workflow canvas and node engine for DeepSeek Harness (independent plugin; no Docker)",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
@@ -20,6 +20,9 @@
     "tests",
     "locale",
     "docs",
+    "LICENSE",
+    "NOTICE",
+    "third_party",
     "cordis.patch.yml",
     "icon.svg",
     "README.md"

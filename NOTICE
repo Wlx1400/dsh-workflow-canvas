@@ -1,0 +1,8 @@
+DSH Workflow Canvas
+Copyright 2026 Wlx1400
+
+This project is an independent implementation of a workflow canvas and node engine for DeepSeek Harness (DSH). It is not affiliated with, endorsed by, or sponsored by Dify or LangGenius, Inc.
+
+No Dify source code, frontend components, logos, or other Dify assets are included in this repository. The project implements a subset of the Dify workflow DSL for interoperability; "Dify" is used only to describe that compatibility and is a trademark of its respective owner.
+
+Dify is licensed under a modified Apache License 2.0. A reference copy of Dify's license is included at third_party/Dify-LICENSE.txt for attribution and transparency. That license applies to Dify and its code/assets, not to this project's original code, which is licensed under the Apache License 2.0 (see LICENSE).

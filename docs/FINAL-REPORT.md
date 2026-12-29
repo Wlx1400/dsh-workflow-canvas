@@ -113,7 +113,7 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 
 ## 9. 提交与文档索引
 
-- 共 27 个提交（截至 2026-12-29 更名与迁移；自 P0 `a60a3f5` 起累计 90 文件、约 +22.2k 行 / -1.2k 行）。
+- 截至 2026-12-29 更名与迁移里程碑：共 27 个提交（自 P0 `a60a3f5` 起累计 90 文件、约 +22.2k 行 / -1.2k 行）；此后的许可与公开提交见 Git 历史。
 - 专题文档：`P0-VERIFICATION.md`、`P1.0-DESIGN.md`、`P1-PLAN.md`、`P1-PROGRESS.md`、`DETAIL.md`、`DIFY-DSL.md`、`NODE-DEBUG.md`、`SINGLE-NODE.md`、`STREAMING.md`、`CANCEL.md`、`RUN-HISTORY.md`、`MONITOR.md`、`KNOWLEDGE.md`、`KNOWLEDGE-NODE.md`、`AGENT-NODE.md`、`PUBLISH.md`、`FINAL-REPORT.md`（本文件）。
 - 截图：`docs/screenshot-*.jpg`（P0、P1 分支、Code、HTTP、导入、Agent、Agent 模型、撤销、流式、历史、运行态、运行到此节点、取消、Agent 取消/超时、Answer、监控、知识库、知识库文件、知识检索、发布工具、单节点、复制）。
 
@@ -133,4 +133,12 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
   - 真实 GUI：侧栏仅有「DSH Workflow Canvas」；打开后加载用户已保存工作流（`已保存 08:43:41`、历史 (1)、LLM `qwen-token-plan-cn / deepseek-v4.1-flash`），模型下拉列出「DSH 默认模型」+ 22 个模型；新接口探测返回 401（路由已注册），旧接口 405（已移除）。
   - 工具：`cordis_inspect` 确认 `workflow_canvas_run` 已注册（旧工具未再出现）。
   - `tsc`、构建、14 个 smoke 套件、client smoke 在更名后的新目录全部通过。
-- **Git**：私有仓库 `Wlx1400/dsh-workflow-canvas`；更名前版本已先推送（当时远端 HEAD `b0d0ccf`），更名作为后续提交推送。历史截图保留为更名前验证记录；`docs/screenshot-workflow-canvas.jpg` 为当前界面。
+- **Git**：`Wlx1400/dsh-workflow-canvas`（先以私有仓库上传，随后设为公开）；更名前版本已先推送（当时远端 HEAD `b0d0ccf`），更名作为后续提交推送。历史截图保留为更名前验证记录；`docs/screenshot-workflow-canvas.jpg` 为当前界面。
+
+## 12. 许可证与公开仓库（2026-12-29）
+
+- **本项目许可**：原创代码与文档采用 **Apache License 2.0**（根目录 `LICENSE`，Copyright 2026 Wlx1400；`package.json` `license: Apache-2.0`）；`NOTICE` 提供版权与来源声明；`third_party/Dify-LICENSE.txt` 为 Dify 许可证参考副本，`third_party/README.md` 记录获取来源与用途。
+- **来源核查**：本插件为独立实现，未包含 Dify 源码、前端组件、LOGO 或其他 Dify 素材；与 Dify 工作流前端代码的行级比对仅匹配通用样板与 DSL 字段（11 行），无代码段复用。Dify 名称仅用于说明 DSL 兼容性，README 与 NOTICE 均含商标/非关联声明。
+- **公开与下载**：仓库已设为公开，可通过 `git clone` 或 GitHub **Code → Download ZIP** 随时下载；README 新增「获取与安装（公开仓库）」。
+- **Dify 许可证要点**：Dify 采用修改版 Apache 2.0（多租户商业授权、前端 LOGO/版权保留、外观专利提示等附加条款）；本项目不使用 Dify 源码/前端，故附参考副本与声明而不将其作为本项目许可证。该说明为工程层面记录，不构成法律意见；商业发行前建议专业审查。
+- **界面品牌**：清理界面头部残留的旧字母标识（`D` → `W`），更新当前界面截图；历史验证截图保留为更名前记录。

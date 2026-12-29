@@ -1,4 +1,4 @@
-# LLM 节点（对齐 Dify 文档，Block A/B/C + AI 生成 + 模型变量 + Jinja2）
+# LLM 节点（对齐 Dify 文档，Block A/B/C/D + AI 生成 + 模型变量 + Jinja2）
 
 日期：2026-12-29
 依据：Dify 文档《[大语言模型](https://docs.dify.ai/zh/self-host/use-dify/nodes/llm.md)》（用户提供 2026-12-29 版本）。
@@ -11,8 +11,9 @@
 - **Block B 补充（2026-12-29）**：AI 生成结构化输出 Schema（见 §8）。
 - **Block E（2026-12-29）**：跨节点共享模型配置——环境变量 LLM 类型与节点模型变量模式（见 §9）。
 - **Block F 部分（2026-12-30）**：Jinja2 提示模板——按消息切换 Jinja2、输入变量映射、Nunjucks 渲染与 Dify DSL 往返（见 §10 与 [JINJA2.md](./JINJA2.md)）。
+- **Block D（2026-12-30）**：上下文与引用——`context` 变量、`{{#context#}}` 注入、知识检索 `result` 别名与 `citations` 来源展示、Dify DSL 映射（见 §11 与 [CONTEXT-CITATIONS.md](./CONTEXT-CITATIONS.md)）。
 
-上下文与引用、文件/视觉、记忆等仍列在后续 Block。
+文件/视觉、记忆等仍列在后续 Block。
 
 ## 1. 已实现（Block A）
 
@@ -24,6 +25,7 @@
   - 底部 `+ 系统`、`+ 用户`、`+ 助手` 添加消息；至少保留一条消息；
   - 每条消息支持 `{{input}}`、`{{#nodes.<id>.<field>#}}`、`{{#vars.<name>#}}` 模板变量；
   - 每条消息可切换 **Jinja2** 模板模式（编辑 `jinja2Text`），并按需配置 `jinja2Variables` 映射；详见 §10；
+  - 可通过 `context` 变量把上游文本/知识检索结果注入 `{{#context#}}`；详见 §11；
   - 最多 64 条消息，单条最长 32,000 字符；执行时跳过空白消息；全部为空时报 `LLM_PROMPT_EMPTY`。
 - 兼容旧工作流：`promptMessages` 不存在时，仍将旧的 `systemPrompt` + `prompt` 折叠为 system + user 消息；在 UI 中首次编辑/增删消息后自动转成 `promptMessages` 并清空旧字段。旧节点无需迁移即可继续运行。
 - Host 将消息转换成 DSH 的 durable message（`id` 为一次性 UUID；system 的 source 为 `system-prompt`，assistant 的 source 为该次解析出的 provider/model，user 的 source 为 `user`），按顺序放进 `GenerateOptions.messages`。旧单提示词路径保持原有 `options.system + RequestUserInput` 形状。
@@ -65,7 +67,7 @@
 
 ### 2.1 自动化
 
-- 新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs`、`tests/error-handling-smoke.mjs`、`tests/environment-variables-smoke.mjs` 与 `tests/jinja2-smoke.mjs`；`package.json` 的 `check` 增加这些套件。全部 19 个 smoke + client smoke + `tsc` + 构建通过。
+- 新增 `tests/llm-node-smoke.mjs`、`tests/llm-structured-output-smoke.mjs`、`tests/error-handling-smoke.mjs`、`tests/environment-variables-smoke.mjs`、`tests/jinja2-smoke.mjs` 与 `tests/context-citations-smoke.mjs`；`package.json` 的 `check` 增加这些套件。全部 20 个 smoke + client smoke + `tsc` + 构建通过。
 - 覆盖：
   - 4 条不同角色消息的顺序、角色、模板替换、durable message id/source 与 `promptMessages` 优先于旧字段；
   - `temperature`、`maxTokens`、`reasoningEffort` 透传；
@@ -80,6 +82,7 @@
 - AI 生成 Schema 覆盖（见 §8）：提示词与参数透传、围栏解析、规范化、`$ref` 拒绝、坏输出与空描述。
 - 模型变量覆盖（见 §9 / [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)）：共享 provider/model、completion 参数覆盖节点参数、无 completion 参数时节点参数回退、缺失变量错误、保存/归一化；Dify DSL 环境变量与 `model_selector` 往返。
 - Jinja2 覆盖（见 §10 / [JINJA2.md](./JINJA2.md)）：循环/条件/过滤器、JSON 数组与对象映射、普通/Jinja2 消息混用、严格未定义与语法错误（400 且不调用模型）、保存/加载、非法变量名保存校验；Dify DSL `edition_type`/`jinja2_text`/`prompt_config.jinja2_variables` 往返。
+- 上下文与引用覆盖（见 §11 / [CONTEXT-CITATIONS.md](./CONTEXT-CITATIONS.md)）：知识检索 `result` 上下文注入、citations 与 sources 关联、普通上游值、字面模板不递归、禁用上下文、旧字段路径、缺失引用错误、保存/加载；Dify DSL `context.variable_selector` 与知识检索 `result` 往返。
 
 ### 2.2 真实 DSH（0.4.0-rc.1 Desktop）
 
@@ -102,7 +105,7 @@
 | 跨节点共享模型配置（环境变量 LLM 类型） | **已实现（仅 LLM 类型）** | **Block E**：应用级模型变量面板；LLM Inspector 变量模式；多个节点按名称引用共享 provider/model 与 completion 参数；Dify DSL `environment_variables` + `model_selector` 映射。string/number/secret 环境变量与 Agent 变量模式未实现（见 [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)） |
 | 系统/用户/助手多角色 | 已实现 | 可增删、排序、混合多条；变量替换 |
 | 简单完成模型文本续写 | 不支持 | 当前按 chat messages 运行；DSH 路由均为对话模型 |
-| 上下文变量（RAG 引用） | 未实现 | 现可手动引用知识检索节点的 `text`/`sources`；专门 context + citations 待做（Block D） |
+| 上下文变量（RAG 引用） | **已实现（文本上下文 + 引用字段）** | **Block D**：LLM Inspector 上下文开关/变量/占位符插入；`{{#context#}}` 注入普通消息与旧字段；知识检索 `result` 别名与 `citations` 来源字段；运行面板引用来源；Dify DSL `context.variable_selector` 往返。文件/多模态上下文未实现（见 [CONTEXT-CITATIONS.md](./CONTEXT-CITATIONS.md)） |
 | 结构化输出（可视化/JSON Schema/AI 生成） | **已实现（可视化基础版/JSON Schema/AI 生成）** | **Block B + AI 生成补充**：JSON Schema 文本 + 基础可视化字段编辑、提示词回退、容错 JSON 解析与 Schema 校验、`structured_output`/顶层字段输出、AI 自然语言生成 Schema 均已实现；嵌套字段可视化与原生 response_format（DSH 未提供）、模型能力标记未做 |
 | 记忆（Chatflow 多轮） | 不适用/未实现 | 本插件是 workflow 模式；Dify 文档也将其限定为 Chatflow |
 | 文件/视觉（多模态、图片细节） | 未实现 | 需要文件变量/附件输入（Block F） |
@@ -117,7 +120,7 @@
 
 Block C 已完成（见 §7）。按剩余功能对 LLM 节点实用性的影响排序：
 
-1. **Block D：上下文与引用** —— context 选择器、把知识检索 sources 与 LLM 输出关联、引用/来源展示。
+1. **Block D：上下文与引用** —— 已完成（见 §11）。
 2. **Block E：跨节点共享模型配置** —— 已完成（见 §9）。
 3. **Block F 剩余：文件/视觉** —— Jinja2 已完成（见 §10）；附件/文件变量与多模态消息内容仍待实现；记忆（Chatflow）在本插件 workflow 模式下暂不适用。
 4. **Block B 后续**：可视化嵌套对象/数组编辑、原生结构化输出（需 DSH 适配器提供 response_format）。
@@ -221,4 +224,16 @@ Block C 已完成（见 §7）。按剩余功能对 LLM 节点实用性的影响
 - **Dify DSL**：`prompt_template` 的 `edition_type`/`jinja2_text` 与 `prompt_config.jinja2_variables` 双向映射；导入时非法/重复/缺失 selector 的映射 warning 跳过；导出时非单引用的映射 warning 忽略；模板源码不做引用转换。
 - **自动化**：新增 `tests/jinja2-smoke.mjs`（循环/条件/过滤器、JSON 数组/对象、普通与 Jinja2 混用、严格错误、保存/加载、非法变量名校验）；`dify-dsl-smoke` 增加 Jinja2 往返；19 个 smoke + client smoke + `tsc` + 构建通过。
 - **真实 DSH**：默认工作流 user 消息切换为 Jinja2，映射 `q = {{input}}`，模板 `{% if q %}请先单独输出一行 JINJA2-OK，然后回答：{{ q }}{% else %}请回答：{{ input }}{% endif %}`；界面验证变量重命名后模板同步。真实运行成功 803 ms，输出以 `JINJA2-OK` 开头；未保存重载后恢复默认（default SHA-256 `ECBC91B0…` 一致、`runs=1`）。截图：[screenshot-jinja2.jpg](./screenshot-jinja2.jpg)、[screenshot-jinja2-run.jpg](./screenshot-jinja2-run.jpg)。
-- **限制**：Nunjucks 不是 Python Jinja2，过滤器/测试与扩展不保证完全一致，模板不支持 `include`/`extends`；布尔/数字等标量映射仍为字符串（仅 JSON 数组/对象自动解析）；仅支持单个模板引用映射；文件/视觉、Context/记忆未实现。Nunjucks 作为运行时依赖 external，BSD-2-Clause 许可见 `third_party/Nunjucks-LICENSE.txt`。
+- **限制**：Nunjucks 不是 Python Jinja2，过滤器/测试与扩展不保证完全一致，模板不支持 `include`/`extends`；布尔/数字等标量映射仍为字符串（仅 JSON 数组/对象自动解析）；仅支持单个模板引用映射；文件/视觉、Context/记忆当时未实现（Context 见 §11）。Nunjucks 作为运行时依赖 external，BSD-2-Clause 许可见 `third_party/Nunjucks-LICENSE.txt`。
+
+## 11. Block D：上下文与引用（2026-12-30）
+
+完整说明、数据模型、真实运行证据与限制见 **[CONTEXT-CITATIONS.md](./CONTEXT-CITATIONS.md)**。摘要：
+
+- **数据**：LLM 节点新增 `context: { enabled, variable? }`；`variable` 是单个 Studio 模板引用。知识检索节点新增 Dify 兼容别名 `result`（等于格式化检索文本）。
+- **界面**：LLM Inspector 新增「上下文」区（启用开关、变量输入、在最后一条普通用户消息中插入 `{{#context#}}`、空变量/未引用/未启用告警）；可用变量面板列出 `{{#context#}}`、知识检索 `result` 与 LLM `citations`；运行结果与步骤详情显示「引用来源」，运行历史回放同样显示。
+- **运行**：普通消息与旧 `systemPrompt`/`prompt` 中的 `{{#context#}}` 被替换为解析后的上下文；上下文文本按字面插入不递归解析；缺失上下文引用报 `VARIABLE_NOT_FOUND`（400，不调用模型）；未启用/空上下文替换为空串。上下文引用知识检索节点字段时，以该节点 `sources` 生成 LLM 输出字段 `citations`；仍只走 `ctx.llm.stream()`。
+- **Dify DSL**：`context: { enabled, variable_selector }` 双向映射；导入 `['knowledge_1','result']` → `{{#knowledge_1.result#}}`；导出知识检索 `text` 上下文时归一为 `['<id>','result']`；启用但提示依赖占位符缺失、无变量或选择器无法映射时给 warning；`{{#context#}}` 原样往返。
+- **自动化**：新增 `tests/context-citations-smoke.mjs`；`dify-dsl-smoke` 增加 context 与知识检索 result 往返；知识检索测试增加 `result` 别名断言；20 个 smoke + client smoke + `tsc` + 构建通过。
+- **真实 DSH**：默认工作流上下文 `{{input}}` + 按钮插入占位符，运行成功（LLM 992 ms）；再创建临时知识库并导入 Dify DSL，重新绑定知识检索节点后运行成功 598 ms（LLM 594 ms），输出「资料的主题是：上下文变量如何将知识检索结果注入提示词并保留来源归属。」，LLM 步骤 `fields.citations=上下文说明#1`，运行面板显示「引用来源 上下文说明#1」。恢复备份后 default SHA-256 `ECBC91B0…` 一致、`runs=1`，临时知识库已移除。截图：[screenshot-context.jpg](./screenshot-context.jpg)、[screenshot-context-citations.jpg](./screenshot-context-citations.jpg)。
+- **限制**：DSH LLM 当前仅支持文本内容，上下文不支持文件/图片/对象数组；`citations` 是步骤字段而非 Dify `retriever_resources` SSE；只有显式节点字段引用才自动关联来源；`{{input}}` 间接传入检索结果不推断来源；Jinja2 消息不自动替换 `{{#context#}}`；知识检索 `dataset_ids` 仍需重绑；vision/文件、记忆未实现。

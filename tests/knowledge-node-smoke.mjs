@@ -114,6 +114,7 @@ assert.equal(fields.totalChunks, String(totalChunks))
 assert.equal(fields.topK, '3')
 assert.ok(Number.isFinite(Number(fields.tookMs)) && Number(fields.tookMs) >= 0)
 assert.match(fields.sources, /^检索说明#\d+(, .+)*$/)
+assert.equal(fields.result, kStep.output, 'Dify-compatible result alias exposes the formatted context text')
 
 // ---------------------------------------------------------------------------
 // 2. Query templates: node reference; no-hit run still succeeds.

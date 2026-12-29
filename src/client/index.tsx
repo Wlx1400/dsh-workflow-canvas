@@ -100,6 +100,8 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+const CONTEXT_TOKEN_RE = /\{\{\s*#\s*context\s*#\s*\}\}/
+
 /** Rename a Jinja2 variable only inside template tags, not in literal prose. */
 function renameJinja2TemplateVariable(template: string, oldName: string, newName: string): string {
   const tagPattern = /(\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}|\{#[\s\S]*?#\})/g
@@ -175,6 +177,16 @@ const zh = {
   'inspector.jinja2AddVar': '+ 添加输入变量',
   'inspector.jinja2RemoveVar': '删除',
   'inspector.jinja2NoVars': '尚未映射输入变量；模板只能使用常量。',
+  'inspector.context': '上下文',
+  'inspector.contextEnabled': '启用上下文变量',
+  'inspector.contextVariable': '上下文变量',
+  'inspector.contextPlaceholder': '例如 {{#nodes.knowledge_1.result#}}',
+  'inspector.contextHint': '选择一个上游变量作为上下文（如知识检索的 result/text）；普通提示消息中的 {{#context#}} 会被替换为该值。Jinja2 消息不会自动替换，请在输入变量中显式映射。',
+  'inspector.contextInsert': '在最后一条普通用户消息中插入 {{#context#}}',
+  'inspector.contextNotUsed': '已启用上下文，但普通提示消息中没有 {{#context#}}；上下文不会进入提示词，引用来源仍会输出。',
+  'inspector.contextPlaceholderDisabled': '提示词包含 {{#context#}}，但上下文未启用；渲染时会替换为空文本。',
+  'inspector.contextMissingVariable': '已启用上下文，但未填写变量；将按空上下文渲染。',
+  'inspector.contextCitationsHint': '若上下文引用知识检索节点，其 sources 会写入 LLM 的 citations 字段，并在运行结果中显示引用来源。',
   'inspector.messageRole': '消息角色',
   'inspector.roleSystem': '系统',
   'inspector.roleUser': '用户',
@@ -295,6 +307,7 @@ const zh = {
   'run.live': '实时输出',
   'run.liveWaiting': '等待模型输出…',
   'run.reasoning': '推理过程',
+  'run.citations': '引用来源',
   'run.nodeRunning': '执行中…',
   'run.nodeDone': '完成',
   'run.nodeError': '异常',
@@ -552,6 +565,16 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.jinja2AddVar': '+ Add input variable',
   'inspector.jinja2RemoveVar': 'Remove',
   'inspector.jinja2NoVars': 'No input variables mapped yet; the template can only use constants.',
+  'inspector.context': 'Context',
+  'inspector.contextEnabled': 'Enable context variable',
+  'inspector.contextVariable': 'Context variable',
+  'inspector.contextPlaceholder': 'e.g. {{#nodes.knowledge_1.result#}}',
+  'inspector.contextHint': 'Choose one upstream variable as context (such as a knowledge-retrieval result/text). {{#context#}} in normal prompt messages is replaced with its value. Jinja2 messages are not substituted automatically; map it explicitly as an input variable.',
+  'inspector.contextInsert': 'Insert {{#context#}} into the last plain user message',
+  'inspector.contextNotUsed': 'Context is enabled, but no plain prompt message contains {{#context#}}; it will not enter the prompt, although citations are still emitted.',
+  'inspector.contextPlaceholderDisabled': 'The prompt contains {{#context#}}, but context is disabled; it will render as empty text.',
+  'inspector.contextMissingVariable': 'Context is enabled but no variable is selected; it will render as empty context.',
+  'inspector.contextCitationsHint': 'When context references a knowledge-retrieval node, its sources become the LLM citations field and are shown in the run result.',
   'inspector.messageRole': 'Message role',
   'inspector.roleSystem': 'System',
   'inspector.roleUser': 'User',
@@ -672,6 +695,7 @@ const en: Record<keyof typeof zh, string> = {
   'run.live': 'Streaming',
   'run.liveWaiting': 'Waiting for model output…',
   'run.reasoning': 'Reasoning',
+  'run.citations': 'Citations',
   'run.nodeRunning': 'running…',
   'run.nodeDone': 'done',
   'run.nodeError': 'error',
@@ -1984,6 +2008,9 @@ function StudioPage({ locale }: StudioPageProps) {
     const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'answer', 'knowledge-retrieval']
     if (!templateKinds.includes(selectedData.kind)) return []
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
+    if (selectedData.kind === 'llm' && selectedData.context?.enabled) {
+      refs.push({ ref: '{{#context#}}', label: t('inspector.context') })
+    }
     for (const item of nodes) {
       if (item.id === selectedId) continue
       const data = item.data as unknown as StudioNodeData
@@ -1994,6 +2021,9 @@ function StudioPage({ locale }: StudioPageProps) {
       if (data.kind === 'if-else') refs.push({ ref: `{{#nodes.${item.id}.result#}}`, label: `${title} · result` })
       if (data.kind === 'http') refs.push({ ref: `{{#nodes.${item.id}.status#}}`, label: `${title} · status` })
       if (data.kind === 'llm') refs.push({ ref: `{{#nodes.${item.id}.reasoning_content#}}`, label: `${title} · reasoning_content` })
+      if (data.kind === 'llm' && data.context?.enabled) {
+        refs.push({ ref: `{{#nodes.${item.id}.citations#}}`, label: `${title} · citations` })
+      }
       if (data.kind === 'llm' && data.structuredOutputEnabled === true) {
         refs.push({ ref: `{{#nodes.${item.id}.structured_output#}}`, label: `${title} · structured_output` })
         for (const key of structuredOutputPropertyNames(data.structuredOutputSchema)) {
@@ -2005,6 +2035,7 @@ function StudioPage({ locale }: StudioPageProps) {
         refs.push({ ref: `{{#nodes.${item.id}.error_message#}}`, label: `${title} · error_message` })
       }
       if (data.kind === 'knowledge-retrieval') {
+        refs.push({ ref: `{{#nodes.${item.id}.result#}}`, label: `${title} · result` })
         refs.push({ ref: `{{#nodes.${item.id}.count#}}`, label: `${title} · count` })
         refs.push({ ref: `{{#nodes.${item.id}.sources#}}`, label: `${title} · sources` })
       }
@@ -2246,6 +2277,81 @@ function StudioPage({ locale }: StudioPageProps) {
         ) : (
           renderModelOverride()
         )}
+      </div>
+    )
+  }
+
+  const renderLlmContextEditor = () => {
+    if (!selectedData || selectedData.kind !== 'llm') return null
+    const enabled = selectedData.context?.enabled === true
+    const variable = selectedData.context?.variable ?? ''
+    const messages = effectiveLlmPromptMessages(selectedData)
+    const hasPlaceholder = messages.some((message) => message.editionType !== 'jinja2' && CONTEXT_TOKEN_RE.test(message.text))
+    const insertPlaceholder = (): void => {
+      if (hasPlaceholder) return
+      const next = messages.map((message) => ({ ...message }))
+      let index = -1
+      for (let i = next.length - 1; i >= 0; i -= 1) {
+        if (next[i].role === 'user' && next[i].editionType !== 'jinja2') {
+          index = i
+          break
+        }
+      }
+      if (index >= 0) {
+        const target = next[index]
+        next[index] = {
+          ...target,
+          text: `${target.text}${target.text.trim() === '' ? '' : '\n'}{{#context#}}`,
+        }
+      } else {
+        next.push({ role: 'user', text: '{{#context#}}' })
+      }
+      updateLlmPromptMessages(next)
+    }
+    return (
+      <div className="wfc-context-editor">
+        <label className="wfc-field wfc-check">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => updateSelectedData({
+              context: {
+                enabled: event.target.checked,
+                ...(variable.trim() !== '' ? { variable } : {}),
+              },
+            })}
+          />
+          <span>{t('inspector.contextEnabled')}</span>
+        </label>
+        <label className="wfc-field">
+          <span>{t('inspector.contextVariable')}</span>
+          <input
+            value={variable}
+            onChange={(event) => updateSelectedData({
+              context: {
+                enabled,
+                ...(event.target.value !== '' ? { variable: event.target.value } : {}),
+              },
+            })}
+            placeholder={t('inspector.contextPlaceholder')}
+            spellCheck={false}
+          />
+        </label>
+        <div className="wfc-msg-add">
+          <button
+            type="button"
+            className="wfc-btn is-ghost"
+            onClick={insertPlaceholder}
+            disabled={hasPlaceholder}
+          >
+            {t('inspector.contextInsert')}
+          </button>
+        </div>
+        <small>{t('inspector.contextHint')}</small>
+        <small>{t('inspector.contextCitationsHint')}</small>
+        {enabled && variable.trim() === '' && <small className="wfc-context-warn">{t('inspector.contextMissingVariable')}</small>}
+        {enabled && !hasPlaceholder && <small className="wfc-context-warn">{t('inspector.contextNotUsed')}</small>}
+        {!enabled && hasPlaceholder && <small className="wfc-context-warn">{t('inspector.contextPlaceholderDisabled')}</small>}
       </div>
     )
   }
@@ -4136,6 +4242,7 @@ function StudioPage({ locale }: StudioPageProps) {
               {selectedData.kind === 'llm' && (
                 <>
                   {renderLlmPromptEditor()}
+                  {renderLlmContextEditor()}
                   {renderLlmModelSourceEditor()}
                   <label className="wfc-field">
                     <span>{t('inspector.temperature')}</span>
@@ -4717,6 +4824,19 @@ function StudioPage({ locale }: StudioPageProps) {
                 </div>
               )}
               <div className="wfc-run-output">{runResult.output || t('run.empty')}</div>
+              {(() => {
+                const citations = Array.from(new Set(
+                  runResult.steps
+                    .map((step) => step.fields?.citations?.trim() ?? '')
+                    .filter((value) => value !== ''),
+                ))
+                return citations.length > 0 ? (
+                  <div className="wfc-run-citations">
+                    <span>{t('run.citations')}</span>
+                    <div>{citations.join(' · ')}</div>
+                  </div>
+                ) : null
+              })()}
               <div className="wfc-steps">
                 {runResult.steps.map((step, index) => (
                   <details key={`${step.nodeId}-${index}`} className="wfc-step">
@@ -4745,10 +4865,13 @@ function StudioPage({ locale }: StudioPageProps) {
                     <div className="wfc-step-body">
                       <div><span>input</span><pre>{step.input || '—'}</pre></div>
                       <div><span>output</span><pre>{step.output || '—'}</pre></div>
-                      {step.fields && Object.entries(step.fields).some(([key, value]) => !(key === 'reasoning_content' && value === '')) && (
+                      {step.fields?.citations && (
+                        <div><span>{t('run.citations')}</span><pre>{step.fields.citations}</pre></div>
+                      )}
+                      {step.fields && Object.entries(step.fields).some(([key, value]) => key !== 'citations' && !(key === 'reasoning_content' && value === '')) && (
                         <div>
                           <span>fields</span>
-                          <pre>{Object.entries(step.fields).filter(([key, value]) => !(key === 'reasoning_content' && value === '')).map(([key, value]) => `${key}=${value}`).join('\n')}</pre>
+                          <pre>{Object.entries(step.fields).filter(([key, value]) => key !== 'citations' && !(key === 'reasoning_content' && value === '')).map(([key, value]) => `${key}=${value}`).join('\n')}</pre>
                         </div>
                       )}
                     </div>

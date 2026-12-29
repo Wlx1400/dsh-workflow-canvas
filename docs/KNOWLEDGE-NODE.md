@@ -49,8 +49,9 @@
 | `topK` | 生效的 topK（clamp 后） |
 | `tookMs` | 检索耗时（毫秒） |
 | `sources` | `标题#chunkIndex+1` 以 `, ` 连接；无命中为空串 |
+| `result` | Dify 兼容别名，值等于格式化检索文本 `text`；供 LLM `context.variable_selector: ['<id>','result']` 与模板引用使用 |
 
-下游用法示例：回答节点模板 `根据以下资料回答：{{input}}`（`{{input}}` 即检索文本），或 `{{#nodes.k.text#}}` / `{{#nodes.k.sources#}}` 显式引用。
+下游用法示例：回答节点模板 `根据以下资料回答：{{input}}`（`{{input}}` 即检索文本），或 `{{#nodes.k.text#}}` / `{{#nodes.k.result#}}` / `{{#nodes.k.sources#}}` 显式引用；LLM 节点可将 `context.variable` 设为 `{{#nodes.k.result#}}`，并在提示词中用 `{{#context#}}` 注入，来源会自动写入 `citations`（见 [CONTEXT-CITATIONS.md](./CONTEXT-CITATIONS.md)）。
 
 ## 错误码
 

@@ -335,6 +335,7 @@ const llmExtra = importDifyDsl({
                 { variable: 'missing', value_selector: [] },
               ],
             },
+            context: { enabled: true, variable_selector: ['sys', 'query'] },
             model: {
               provider: 'openai',
               name: 'gpt-4o',
@@ -379,6 +380,7 @@ assert.deepEqual(extra.promptMessages, [
   { role: 'user', text: '', editionType: 'jinja2', jinja2Text: '{% for x in y %}{{ x }}{% endfor %}' },
 ])
 assert.deepEqual(extra.jinja2Variables, [{ name: 'y', value: '{{input}}' }])
+assert.deepEqual(extra.context, { enabled: true, variable: '{{input}}' })
 assert.equal(extra.temperature, 0.7)
 assert.equal(extra.maxTokens, 256)
 assert.equal(extra.reasoningEffort, 'high')
@@ -391,6 +393,7 @@ assert.deepEqual(JSON.parse(extra.structuredOutputSchema), {
   additionalProperties: false,
 })
 assert.ok(warningIncluded(llmExtra.warnings, /Jinja2 输入变量「missing」缺少 value_selector/))
+assert.ok(warningIncluded(llmExtra.warnings, /启用了 context.*没有 \{\{#context#\}\}/))
 assert.ok(warningIncluded(llmExtra.warnings, /role="tool"/))
 assert.ok(warningIncluded(llmExtra.warnings, /top_p/))
 assert.ok(warningIncluded(llmExtra.warnings, /stop/))
@@ -410,6 +413,7 @@ assert.deepEqual(llmExtraNode.data.prompt_template[4], {
 assert.deepEqual(llmExtraNode.data.prompt_config, {
   jinja2_variables: [{ variable: 'y', value_selector: ['sys', 'query'] }],
 })
+assert.deepEqual(llmExtraNode.data.context, { enabled: true, variable_selector: ['sys', 'query'] })
 assert.equal(llmExtraNode.data.model.completion_params.max_tokens, 256)
 assert.equal(llmExtraNode.data.model.completion_params.reasoning_effort, 'high')
 assert.equal(llmExtraNode.data.model.completion_params.stop, undefined)
@@ -420,6 +424,50 @@ assert.deepEqual(llmExtraNode.data.structured_output.schema, {
   required: ['answer'],
   additionalProperties: false,
 })
+
+// --- Knowledge context: Dify `context.variable_selector` -> Studio context ---
+const contextKnowledge = importDifyDsl({
+  kind: 'app',
+  app: { name: 'context knowledge' },
+  workflow: {
+    graph: {
+      nodes: [
+        { id: 's', type: 'custom', data: { type: 'start', variables: [] } },
+        {
+          id: 'k', type: 'custom',
+          data: {
+            type: 'knowledge-retrieval', title: '资料',
+            dataset_ids: ['dataset-1'],
+            query_variable_selector: ['sys', 'query'],
+          },
+        },
+        {
+          id: 'l', type: 'custom',
+          data: {
+            type: 'llm', title: 'LLM',
+            prompt_template: [{ role: 'user', text: '使用资料回答：\n{{#context#}}' }],
+            context: { enabled: true, variable_selector: ['k', 'result'] },
+            model: { provider: 'openai', name: 'gpt-4o', mode: 'chat' },
+          },
+        },
+        { id: 'e', type: 'custom', data: { type: 'end' } },
+      ],
+      edges: [
+        { id: 'e1', source: 's', target: 'k' },
+        { id: 'e2', source: 'k', target: 'l' },
+        { id: 'e3', source: 'l', target: 'e' },
+      ],
+    },
+  },
+})
+const contextKnowledgeLlm = byId(contextKnowledge.workflow, 'l').data
+assert.deepEqual(contextKnowledgeLlm.context, { enabled: true, variable: '{{#k.result#}}' })
+assert.equal(contextKnowledgeLlm.promptMessages[0].text, '使用资料回答：\n{{#context#}}')
+assert.ok(!warningIncluded(contextKnowledge.warnings, /启用了 context/), 'placeholder satisfies the context warning')
+const contextKnowledgeExport = exportDifyDsl(contextKnowledge.workflow)
+const exportedContextLlm = contextKnowledgeExport.dsl.workflow.graph.nodes.find((n) => n.id === 'l').data
+assert.deepEqual(exportedContextLlm.context, { enabled: true, variable_selector: ['k', 'result'] })
+assert.equal(exportedContextLlm.prompt_template[0].text, '使用资料回答：\n{{#context#}}')
 
 // ---------------------------------------------------------------------------
 // 2. Multi-case if-else: only the first case is kept, warning + edge dropped.
@@ -813,4 +861,4 @@ const exportedEnvLlm = exportedEnvModel.workflow.graph.nodes.find((n) => n.id ==
 assert.deepEqual(exportedEnvLlm.data.model_selector, ['env', 'SHARED_MODEL'])
 
 await rm(tmpDir, { recursive: true, force: true })
-console.log('[dify-dsl-smoke] OK: import (8 node types + tool skip), export structure, roundtrip, multi-case/legacy/error paths verified')
+console.log('[dify-dsl-smoke] OK: import (all supported node types + tool skip), export structure, roundtrip, multi-case/legacy/error paths verified')

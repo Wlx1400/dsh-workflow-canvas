@@ -1013,8 +1013,35 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         } else if (entry.data.structured_output !== undefined) {
           warnings.push('LLM 节点的 structured_output 存在但 structured_output_enabled 不为 true，已忽略')
         }
-        if (isRecord(entry.data.context) && entry.data.context.enabled === true) {
-          warnings.push('LLM 节点的 context（知识库上下文）不支持，已忽略')
+        if (isRecord(entry.data.context)) {
+          const contextEnabled = entry.data.context.enabled === true
+          const contextSelector = Array.isArray(entry.data.context.variable_selector)
+            ? entry.data.context.variable_selector.filter((part): part is string => typeof part === 'string')
+            : []
+          let contextVariable = ''
+          if (contextSelector.length > 0) {
+            contextVariable = selectorToRef(contextSelector, ctx)
+            if (contextVariable === '') {
+              warnings.push(`LLM 节点的 context 变量选择器 ${JSON.stringify(contextSelector)} 无法映射，上下文将为空`)
+            }
+          }
+          if (contextEnabled && contextVariable === '') {
+            warnings.push('LLM 节点启用了 context 但缺少可用的 variable_selector，上下文将为空')
+          } else if (contextEnabled) {
+            const hasPlaceholder = promptMessages.some((message) =>
+              message.editionType !== 'jinja2' && message.text.includes('{{#context#}}'))
+            if (!hasPlaceholder) {
+              warnings.push('LLM 节点启用了 context，但提示消息中没有 {{#context#}}；上下文不会注入提示词（引用来源仍会输出）')
+            }
+          }
+          if (contextEnabled || contextVariable !== '') {
+            nodeData.context = {
+              enabled: contextEnabled,
+              ...(contextVariable !== '' ? { variable: contextVariable } : {}),
+            }
+          }
+        } else if (entry.data.context !== undefined && entry.data.context !== null) {
+          warnings.push('LLM 节点的 context 不是对象，已忽略')
         }
         if (isRecord(entry.data.vision) && entry.data.vision.enabled === true) {
           warnings.push('LLM 节点的 vision（视觉）不支持，已忽略')
@@ -1453,6 +1480,24 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         if (jinja2VariableItems.length > 0 || allMessages.some((message) => message.editionType === 'jinja2')) {
           promptConfigData.prompt_config = { jinja2_variables: jinja2VariableItems }
         }
+        let contextSelector: string[] | null = null
+        if (data.context?.variable) {
+          contextSelector = refToSelector(data.context.variable)
+          if (!contextSelector) {
+            warnings.push(`LLM 节点「${data.title || node.id}」的 context 变量不是单一引用，无法导出上下文选择器`)
+          } else if (contextSelector.length >= 2 && contextSelector[1] === 'text') {
+            const target = normalized.workflow.graph.nodes.find((item) => item.id === contextSelector?.[0])
+            if (target?.data.kind === 'knowledge-retrieval') {
+              contextSelector = [contextSelector[0], 'result']
+            }
+          }
+        } else if (data.context?.enabled === true) {
+          warnings.push(`LLM 节点「${data.title || node.id}」启用了 context 但未选择变量，导出为空选择器`)
+        }
+        const contextData: Record<string, unknown> = {
+          enabled: data.context?.enabled === true,
+          variable_selector: contextSelector ?? [],
+        }
         const completionParams: Record<string, unknown> = {}
         if (typeof data.temperature === 'number') completionParams.temperature = data.temperature
         if (typeof data.maxTokens === 'number') completionParams.max_tokens = data.maxTokens
@@ -1498,7 +1543,7 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
               mode: 'chat',
               completion_params: completionParams,
             },
-            context: { enabled: false, variable_selector: [] },
+            context: contextData,
             vision: { enabled: false },
             ...structuredData,
             ...modelSelectorData,

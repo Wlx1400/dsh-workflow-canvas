@@ -96,6 +96,12 @@ export interface LlmJinja2Variable {
   value: string
 }
 
+/** LLM node context input (Dify `context`): one Studio template reference injected at `{{#context#}}`. */
+export interface LlmContextConfig {
+  enabled: boolean
+  variable?: string
+}
+
 /** Node kinds that expose Dify-style error handling in the editor. */
 export const ERROR_HANDLING_NODE_KINDS: readonly StudioNodeKind[] = ['llm', 'http', 'code', 'agent']
 
@@ -190,6 +196,8 @@ export interface StudioNodeData {
   promptMessages?: LlmPromptMessage[]
   /** LLM node: Dify `prompt_config.jinja2_variables` mappings for Jinja2 prompt messages. */
   jinja2Variables?: LlmJinja2Variable[]
+  /** LLM node: Dify `context` input selector; normal messages replace `{{#context#}}` with its text. */
+  context?: LlmContextConfig
   /** LLM node: optional explicit route override; otherwise the DSH default model is used. */
   provider?: string
   model?: string
@@ -778,6 +786,16 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
         }
         const jinja2Variables = normalizeJinja2Variables(data.jinja2Variables)
         if (jinja2Variables.length > 0) nodeData.jinja2Variables = jinja2Variables
+        if (isRecord(data.context)) {
+          const contextVariable = boundedString(data.context.variable, 4000)?.trim() ?? ''
+          const contextEnabled = data.context.enabled === true
+          if (contextEnabled || contextVariable !== '') {
+            nodeData.context = {
+              enabled: contextEnabled,
+              ...(contextVariable !== '' ? { variable: contextVariable } : {}),
+            }
+          }
+        }
         const temperature = finiteNumber(data.temperature)
         if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
         const maxTokens = finiteNumber(data.maxTokens)

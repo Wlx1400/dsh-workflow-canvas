@@ -4,7 +4,7 @@
 
 依据：Dify 文档《[大语言模型](https://docs.dify.ai/zh/self-host/use-dify/nodes/llm.md)》的 Jinja2 提示模板；Dify 前端 `PromptItem` / `prompt_config.jinja2_variables` / `use-llm-prompt-config`；Graphon 0.10.0 `llm_utils.render_jinja2_message` 与默认 `jinja2.Environment(autoescape=False, undefined=StrictUndefined)`；Dify 0.10.0 的 LLM 节点 `prompt_config` 契约。
 
-本文件记录 LLM 节点按消息启用 Jinja2 模板的实现。它属于 Dify 对齐的 **Block F（Jinja2、文件/视觉）** 中的 Jinja2 部分；文件/视觉与 Block D 上下文/引用仍未实现。
+本文件记录 LLM 节点按消息启用 Jinja2 模板的实现。它属于 Dify 对齐的 **Block F（Jinja2、文件/视觉）** 中的 Jinja2 部分；Block D 上下文/引用已另行实现（见 [CONTEXT-CITATIONS.md](./CONTEXT-CITATIONS.md)），文件/视觉仍未实现。
 
 ## 1. 数据模型
 
@@ -117,11 +117,11 @@ LLM Inspector 的每条提示消息在角色下拉旁新增 **Jinja2** 切换：
 - 映射值为 Studio 字符串：只自动解析 JSON 数组/对象；`true`/`false`、数字等 JSON 标量保持字符串（可用 `== 'true'` 或 `|fromjson` 自行处理）。变量类型系统与 Dify 的 selector value type 不完全一致。
 - 映射值只支持单个模板引用；不支持 Dify 的任意变量选择器/常量，也不支持环境变量模板引用。
 - 变量重命名只替换 Jinja 标签内的同名标识符，范围比 Dify 的 `{{ old }}` 精确替换更宽（可覆盖 `{% for x in vars %}` 等），但仍可能改名过滤器参数字符串等极端内容。
-- 文件/视觉（`vision`、文件变量）、Context/知识检索引用、记忆、`prompt_config` 其它字段未实现。
+- 文件/视觉（`vision`、文件变量）、记忆、`prompt_config` 其它字段未实现；Jinja2 消息不会自动替换 `{{#context#}}`（Block D 上下文需在输入变量中显式映射）。
 - 不提供 prompts 模板的导入/导出文件、不保存生成历史；Jinja2 模板源码按用户输入保存，无沙箱隔离声明。
 
 ## 7. 下一步
 
-- **Block D：上下文与引用**：LLM `context` 选择器、知识检索来源引用展示。
+- **Block D：上下文与引用** —— 已完成（见 [CONTEXT-CITATIONS.md](./CONTEXT-CITATIONS.md)）。
 - **Block F 剩余**：文件/视觉变量与附件输入、多模态消息内容。
 - 更远的 Dify 对齐：Question Classifier、Parameter Extractor、Tool、Iteration/Loop、Document Extractor、List Operator 等节点；Chatflow 专属记忆/对话变量。

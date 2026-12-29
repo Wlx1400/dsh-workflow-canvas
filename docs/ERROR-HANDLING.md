@@ -184,7 +184,7 @@ LLM / HTTP / Code / Agent 节点 Inspector 底部新增「异常处理」区：
 
 ## 7. 下一块
 
-- **Block D：上下文与引用**：LLM 的 `context` 变量选择器、知识检索来源与引用展示；
+- **Block D：上下文与引用** —— 已完成（见 [CONTEXT-CITATIONS.md](./CONTEXT-CITATIONS.md)）；
 - **Block E：跨节点共享模型配置** —— 已完成（见 [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)）；
 - **Block F**：Jinja2 —— 已完成（见 [JINJA2.md](./JINJA2.md)）；文件/视觉待做；
 - Block B 后续：AI 生成 JSON Schema —— 已完成（见 LLM-NODE.md §8）；嵌套字段可视化待做；

@@ -49,6 +49,26 @@ function templateContext(exec: NodeExecutionInput): TemplateContext {
   return { input: exec.input, variables: exec.variables, outputs: exec.outputs }
 }
 
+const CONTEXT_PLACEHOLDER = /\{\{\s*#\s*context\s*#\s*\}\}/
+const NODE_REFERENCE = /^\{\{\s*#\s*(?:nodes\.)?([A-Za-z0-9_-]+)\.[^{}]+#\s*\}\}$/
+
+/**
+ * Resolve a normal prompt template, substituting Dify's `{{#context#}}`
+ * placeholder with the already-resolved context text. Context content is
+ * inserted verbatim and never re-parsed as a template.
+ */
+function resolveTemplateWithContext(text: string, context: TemplateContext, contextText: string): string {
+  if (!CONTEXT_PLACEHOLDER.test(text)) return resolveTemplate(text, context)
+  return text.split(CONTEXT_PLACEHOLDER).map((part) => resolveTemplate(part, context)).join(contextText)
+}
+
+/** Best-effort citation source: the referenced upstream node's `sources` field. */
+function resolveContextSources(reference: string, outputs: TemplateContext['outputs']): string {
+  const match = reference.trim().match(NODE_REFERENCE)
+  if (!match) return ''
+  return outputs[match[1]]?.sources ?? ''
+}
+
 const executors: Record<StudioNodeKind, NodeExecutor> = {
   async start(exec) {
     return { text: exec.input, fields: { input: exec.input } }
@@ -97,6 +117,14 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
     const structuredSchema = data.structuredOutputEnabled === true
       ? parseStructuredOutputSchema(data.structuredOutputSchema)
       : undefined
+    const contextEnabled = data.context?.enabled === true
+    const contextVariable = contextEnabled ? (data.context?.variable ?? '').trim() : ''
+    let contextText = ''
+    let citations = ''
+    if (contextVariable !== '') {
+      contextText = resolveTemplate(contextVariable, context)
+      citations = resolveContextSources(contextVariable, context.outputs)
+    }
     const promptMessageList = Array.isArray(data.promptMessages) ? data.promptMessages : []
     const useMessages = promptMessageList.length > 0
     const hasJinja2 = useMessages && promptMessageList.some((message) => message.editionType === 'jinja2')
@@ -104,15 +132,15 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
     let promptMessages = useMessages
       ? promptMessageList.map((message) => message.editionType === 'jinja2'
         ? { role: message.role, text: renderJinja2Template(message.jinja2Text ?? '', jinja2Values) }
-        : { role: message.role, text: resolveTemplate(message.text, context) })
+        : { role: message.role, text: resolveTemplateWithContext(message.text, context, contextText) })
       : undefined
     let resolvedPrompt: string | undefined
     let systemPrompt: string | undefined
     if (!useMessages) {
       const promptSource = typeof data.prompt === 'string' && data.prompt.trim() !== '' ? data.prompt : '{{input}}'
-      resolvedPrompt = resolveTemplate(promptSource, context)
+      resolvedPrompt = resolveTemplateWithContext(promptSource, context, contextText)
       systemPrompt = typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== ''
-        ? resolveTemplate(data.systemPrompt, context)
+        ? resolveTemplateWithContext(data.systemPrompt, context, contextText)
         : undefined
     }
     if (structuredSchema) {
@@ -148,6 +176,7 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
     })
     let text = result.text
     const fields: Record<string, string> = { reasoning_content: result.reasoning ?? '' }
+    if (contextEnabled) fields.citations = citations
     if (structuredSchema) {
       const structured = parseStructuredOutput(result.text, structuredSchema)
       text = structured.canonical
@@ -300,6 +329,9 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       topK: String(result.topK),
       tookMs: String(result.tookMs),
       sources: result.hits.map((hit) => `${hit.title}#${hit.chunkIndex + 1}`).join(', '),
+      // Alias matching Dify's knowledge-retrieval `result` output. The plugin
+      // stores formatted context text rather than Dify's raw array of objects.
+      result: text,
     }
     return { text, fields }
   },

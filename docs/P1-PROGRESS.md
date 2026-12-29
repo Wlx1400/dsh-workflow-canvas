@@ -394,4 +394,14 @@
 - Dify DSL：`prompt_template` 的 `edition_type`/`jinja2_text` 与 `promptConfig.jinja2_variables` 双向映射；导入时非法/重复/缺失 selector 映射 warning 跳过；导出时非单引用映射 warning 忽略；源码不做引用转换；`dify-dsl-smoke` 增加往返断言。
 - 测试：新增 `tests/jinja2-smoke.mjs`（循环/条件/过滤器、JSON 数组与对象、普通/Jinja2 混用、严格未定义/隐式 input/语法错误、保存/加载、非法变量名不覆盖已保存内容）；`package.json` check 增至 19 个 smoke；全量 19 smoke + client smoke + tsc + 构建通过。构建时 `nunjucks` 与 `yaml` 一起保持 external；补充 `NOTICE`、`third_party/Nunjucks-LICENSE.txt`、`third_party/README.md`（BSD-2-Clause）。
 - 真实 DSH：默认工作流 user 消息切到 Jinja2，映射 `q={{input}}`（由默认 `var` 重命名，界面确认模板同步），模板使用 `{% if q %}` 与 `{{ q }}`；真实运行成功 803 ms，输出以 `JINJA2-OK` 开头并回答关系问题；未保存重载恢复默认（default SHA-256 `ECBC91B0…` 一致、`runs=1`）。截图 `docs/screenshot-jinja2.jpg`、`docs/screenshot-jinja2-run.jpg`。
-- 限制：Nunjucks 非 Python Jinja2，过滤器/测试/扩展不保证完全一致，`include`/`extends` 不可用；布尔/数字标量映射仍为字符串，仅 JSON 容器自动解析；仅支持单个模板引用；文件/视觉、Context/记忆未实现；重命名范围比 Dify 更宽但仅限 Jinja 标签内。
+- 限制：Nunjucks 非 Python Jinja2，过滤器/测试/扩展不保证完全一致，`include`/`extends` 不可用；布尔/数字标量映射仍为字符串，仅 JSON 容器自动解析；仅支持单个模板引用；文件/视觉、Context/记忆当时未实现（Context 见 §12）；重命名范围比 Dify 更宽但仅限 Jinja 标签内。
+
+## 12. LLM 上下文与引用来源（Block D，2026-12-30）
+
+- 数据/校验：LLM 节点新增 `context:{enabled, variable?}`；`variable` 为单个 Studio 模板引用。保存归一化保留对象，`variable` 去除首尾空白并截断至 4000 字符；知识检索节点新增 Dify 兼容 `result` 别名字段（值等于格式化检索文本）。
+- Host：LLM 执行读取 `context`，解析上下文变量；普通提示消息与旧 `systemPrompt`/`prompt` 中的 `{{#context#}}` 按字面注入；不递归解析上下文文本；缺失引用沿用 `VARIABLE_NOT_FOUND`(400)；未启用/空变量替换为空串。上下文变量引用节点字段时，使用该节点 `sources` 生成 LLM `citations` 字段（启用时始终输出，可为空）；仍只走 `ctx.llm.stream()`。
+- Client：LLM Inspector 新增「上下文」区（启用复选框、变量输入、插入 `{{#context#}}` 按钮、空变量/未引用/未启用告警）；变量辅助面板列出 `{{#context#}}`、知识检索 `result` 与 LLM `citations`；运行结果最终输出下方汇总「引用来源」，步骤详情单独显示并排除重复 fields；运行历史回放同步显示。
+- Dify DSL：`context:{enabled, variable_selector}` 双向映射；导入 `['knowledge','result']` → `{{#knowledge.result#}}`；导出知识检索 `text` 上下文归一为 `result`；启用但提示缺少占位符/无变量/选择器无法映射时 warning；`{{#context#}}` 原样往返。
+- 测试：新增 `tests/context-citations-smoke.mjs`（知识检索上下文与 citations、普通上游值、字面模板不递归、禁用上下文、旧字段路径、缺失引用、保存/加载）；`dify-dsl-smoke` 增加 context 与知识检索 result 往返；`knowledge-node-smoke` 增加 `result` 别名断言；`package.json` check 增至 20 个 smoke；全量 20 smoke + client smoke + tsc + 构建通过。
+- 真实 DSH：默认工作流启用上下文 `{{input}}` 并用按钮插入占位符，运行成功（LLM 992 ms）；另在真实 DSH 中临时创建知识库「上下文引用测试」并导入 Dify DSL 工作流「上下文引用验证」，重绑知识检索节点后运行成功 598 ms（LLM 594 ms），输出「资料的主题是：上下文变量如何将知识检索结果注入提示词并保留来源归属。」，LLM 步骤 `fields.citations=上下文说明#1`，运行面板显示「引用来源 上下文说明#1」；恢复备份后 default SHA-256 `ECBC91B0…` 一致、`runs=1`，临时知识库已清理。截图 `docs/screenshot-context.jpg`、`docs/screenshot-context-citations.jpg`。
+- 限制：DSH LLM 目前仅文本内容，未实现文件/图片/对象数组上下文；`citations` 为步骤字段而非 Dify `retriever_resources` 事件；仅显式节点字段引用自动关联来源；一个 LLM 节点一个上下文变量；Jinja2 消息不自动替换占位符；知识检索 dataset_ids 仍需重绑；vision/文件、记忆未实现。

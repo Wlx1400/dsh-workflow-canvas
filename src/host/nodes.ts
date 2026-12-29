@@ -5,6 +5,11 @@ import { executeHttp } from './http-node'
 import { executeAgentNode } from './agent-node'
 import { createKnowledgeStore } from './knowledge'
 import { compareValues, resolveTemplate, type TemplateContext } from './template'
+import {
+  parseStructuredOutput,
+  parseStructuredOutputSchema,
+  structuredOutputInstruction,
+} from './structured-output'
 import { resolveDataDir, type StudioHostConfig } from './storage'
 import type { StudioNode, StudioNodeKind } from '../shared/workflow'
 import type { StudioRunEvent } from '../shared/run-events'
@@ -62,9 +67,12 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
   async llm(exec) {
     const data = exec.node.data
     const context = templateContext(exec)
+    const structuredSchema = data.structuredOutputEnabled === true
+      ? parseStructuredOutputSchema(data.structuredOutputSchema)
+      : undefined
     const promptMessageList = Array.isArray(data.promptMessages) ? data.promptMessages : []
     const useMessages = promptMessageList.length > 0
-    const promptMessages = useMessages
+    let promptMessages = useMessages
       ? promptMessageList.map((message) => ({ role: message.role, text: resolveTemplate(message.text, context) }))
       : undefined
     let resolvedPrompt: string | undefined
@@ -75,6 +83,14 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       systemPrompt = typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== ''
         ? resolveTemplate(data.systemPrompt, context)
         : undefined
+    }
+    if (structuredSchema) {
+      const instruction = structuredOutputInstruction(structuredSchema)
+      if (promptMessages) {
+        promptMessages = [{ role: 'system', text: instruction }, ...promptMessages]
+      } else {
+        systemPrompt = systemPrompt !== undefined ? `${instruction}\n\n${systemPrompt}` : instruction
+      }
     }
     const result = await callModel(exec.ctx, exec.config, {
       ...(promptMessages ? { messages: promptMessages } : {
@@ -99,9 +115,16 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
         }
         : {}),
     })
+    let text = result.text
+    const fields: Record<string, string> = { reasoning_content: result.reasoning ?? '' }
+    if (structuredSchema) {
+      const structured = parseStructuredOutput(result.text, structuredSchema)
+      text = structured.canonical
+      Object.assign(fields, structured.fields)
+    }
     return {
-      text: result.text,
-      fields: { reasoning_content: result.reasoning ?? '' },
+      text,
+      fields,
       ...(result.usage ? { usage: result.usage } : {}),
       provider: result.provider,
       model: result.model,

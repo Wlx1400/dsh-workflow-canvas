@@ -108,6 +108,10 @@ export interface StudioNodeData {
   maxTokens?: number
   /** LLM node: split `<think>…</think>` tags out of the answer into reasoning_content. Native DSH reasoning is always kept separate. */
   separateReasoning?: boolean
+  /** LLM node: enforce a JSON Schema on the model answer (prompt fallback + validation). */
+  structuredOutputEnabled?: boolean
+  /** LLM node: JSON Schema text used when structured output is enabled. */
+  structuredOutputSchema?: string
   /** template-transform node: output template. */
   template?: string
   /** if-else node: combine conditions with and/or. */
@@ -227,6 +231,23 @@ export function effectiveLlmPromptMessages(
   const prompt = typeof data.prompt === 'string' && data.prompt.trim() !== '' ? data.prompt : '{{input}}'
   messages.push({ role: 'user', text: prompt })
   return messages
+}
+
+/**
+ * Best-effort top-level property names from a JSON Schema text. Used for the
+ * LLM variable helper; invalid schemas simply yield no names.
+ */
+export function structuredOutputPropertyNames(schemaText: unknown): string[] {
+  if (typeof schemaText !== 'string' || schemaText.trim() === '') return []
+  try {
+    const parsed: unknown = JSON.parse(schemaText)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return []
+    const properties = (parsed as Record<string, unknown>).properties
+    if (properties === null || typeof properties !== 'object' || Array.isArray(properties)) return []
+    return Object.keys(properties as Record<string, unknown>).slice(0, 50)
+  } catch {
+    return []
+  }
 }
 
 const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
@@ -447,6 +468,9 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
         const maxTokens = finiteNumber(data.maxTokens)
         if (maxTokens !== undefined && maxTokens >= 1 && maxTokens <= 1_000_000) nodeData.maxTokens = Math.floor(maxTokens)
         if (data.separateReasoning === true) nodeData.separateReasoning = true
+        if (data.structuredOutputEnabled === true) nodeData.structuredOutputEnabled = true
+        const structuredOutputSchema = boundedString(data.structuredOutputSchema, 100_000)
+        if (structuredOutputSchema !== undefined) nodeData.structuredOutputSchema = structuredOutputSchema
       }
     }
     if (nodeKind === 'template-transform') {

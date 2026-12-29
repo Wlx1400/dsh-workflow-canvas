@@ -800,6 +800,101 @@
   font-weight: 500;
 }
 
+.wfc-schema-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.wfc-btn.is-ghost.is-active {
+  border-color: var(--wfc-accent);
+  background: var(--wfc-surface-2);
+  color: var(--wfc-text);
+}
+
+.wfc-schema-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wfc-schema-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--wfc-border);
+  border-radius: 8px;
+  background: var(--wfc-surface-2);
+}
+
+.wfc-schema-row-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wfc-field .wfc-schema-row-main > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.wfc-field .wfc-schema-row-main > select {
+  width: 92px;
+  flex: none;
+  padding: 7px 4px;
+}
+
+.wfc-btn.wfc-schema-remove {
+  flex: none;
+}
+
+.wfc-schema-row-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wfc-schema-required {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  color: var(--wfc-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.wfc-field .wfc-schema-required input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+  padding: 0;
+}
+
+.wfc-field .wfc-schema-row-sub > input.wfc-schema-desc {
+  flex: 1;
+  min-width: 120px;
+}
+
+.wfc-field .wfc-schema-enum {
+  width: 100%;
+}
+
+.wfc-schema-error {
+  margin: 0;
+  color: var(--wfc-danger);
+  font-size: 10px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.wfc-schema-unsupported {
+  margin: 0;
+  color: var(--wfc-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
 .wfc-field input:focus,
 .wfc-field textarea:focus,
 .wfc-field select:focus {

@@ -26,6 +26,7 @@ import {
   STUDIO_NODE_KINDS,
   defaultWorkflow,
   effectiveLlmPromptMessages,
+  structuredOutputPropertyNames,
   type ComparisonOperator,
   type IfElseCondition,
   type LlmPromptMessage,
@@ -44,6 +45,14 @@ import type { KnowledgeBaseDetail, KnowledgeBaseSummary, KnowledgeQueryResult } 
 const NS = 'workflowCanvas'
 const PANEL_ID = 'workflow-canvas'
 const MIME_NODE = 'application/workflow-canvas-node'
+const DEFAULT_STRUCTURED_OUTPUT_SCHEMA = JSON.stringify({
+  type: 'object',
+  properties: {
+    result: { type: 'string', description: 'Model result' },
+  },
+  required: ['result'],
+  additionalProperties: false,
+}, null, 2)
 
 type RunMark = 'running' | 'done' | 'error'
 const RunMarksContext = createContext<Record<string, RunMark>>({})
@@ -303,6 +312,22 @@ const zh = {
   'inspector.separateReasoning': '启用 <think> 推理标签分离',
   'inspector.separateReasoningHint': '开启后，<think>…</think> 内容从 text 移入 reasoning_content；DSH 原生 reasoning 始终单独输出。',
   'inspector.llmParamsHint': 'DSH LLM 服务当前支持 temperature、max_tokens、reasoning_effort；top_p、频率惩罚、存在惩罚、stop 目前不可用。',
+  'inspector.structuredOutput': '启用结构化输出',
+  'inspector.structuredOutputHint': 'DSH 当前没有原生 response_format：启用后会把 JSON Schema 加入提示词，并对模型输出做 JSON 解析与 Schema 校验；不符合时节点失败。',
+  'inspector.schemaFields': '字段',
+  'inspector.schemaJson': 'JSON Schema',
+  'inspector.schemaAddField': '+ 添加字段',
+  'inspector.schemaRemoveField': '删除',
+  'inspector.schemaFieldName': '字段名',
+  'inspector.schemaFieldType': '类型',
+  'inspector.schemaFieldDescription': '描述（可选）',
+  'inspector.schemaFieldRequired': '必填',
+  'inspector.schemaFieldEnumValues': '枚举值（逗号分隔）',
+  'inspector.schemaEmpty': '尚未配置 Schema',
+  'inspector.schemaInvalidPrefix': 'Schema 不合法：',
+  'inspector.schemaMustObject': 'Schema 必须是一个 JSON 对象',
+  'inspector.schemaFieldsUnsupported': '当前 Schema 无法用字段编辑器展示（根需为 object 且 properties 为对象），请在 JSON Schema 中编辑。',
+  'inspector.structuredOutputResultHint': '运行成功后，校验后的 JSON 作为 text 与 structured_output 字段输出；顶层字段可用 {{#nodes.<id>.structured_output.<field>#}} 引用。',
   'inspector.vars': '可用变量',
   'inspector.varInput': '上游输出',
   'inspector.varPrefix': '变量',
@@ -585,6 +610,22 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.separateReasoning': 'Separate <think> reasoning tags',
   'inspector.separateReasoningHint': 'When enabled, <think>…</think> content moves from text into reasoning_content; native DSH reasoning is always streamed separately.',
   'inspector.llmParamsHint': 'The DSH LLM service currently accepts temperature, max_tokens and reasoning_effort; top_p, frequency penalty, presence penalty and stop are not available yet.',
+  'inspector.structuredOutput': 'Enable structured output',
+  'inspector.structuredOutputHint': 'DSH has no native response_format: when enabled, the JSON Schema is added to the prompt and the model output is parsed and validated. A non-conforming answer fails the node.',
+  'inspector.schemaFields': 'Fields',
+  'inspector.schemaJson': 'JSON Schema',
+  'inspector.schemaAddField': '+ Add field',
+  'inspector.schemaRemoveField': 'Remove',
+  'inspector.schemaFieldName': 'Field name',
+  'inspector.schemaFieldType': 'Type',
+  'inspector.schemaFieldDescription': 'Description (optional)',
+  'inspector.schemaFieldRequired': 'Required',
+  'inspector.schemaFieldEnumValues': 'Enum values (comma-separated)',
+  'inspector.schemaEmpty': 'Schema is empty',
+  'inspector.schemaInvalidPrefix': 'Invalid schema: ',
+  'inspector.schemaMustObject': 'Schema must be a JSON object',
+  'inspector.schemaFieldsUnsupported': 'This schema cannot be shown in the field editor (root must be object with object properties); edit it in JSON Schema.',
+  'inspector.structuredOutputResultHint': 'On success the validated JSON is output as text and structured_output; top-level fields are available as {{#nodes.<id>.structured_output.<field>#}}.',
   'inspector.vars': 'Available variables',
   'inspector.varInput': 'upstream output',
   'inspector.varPrefix': 'variable',
@@ -1006,6 +1047,342 @@ function nodePreview(data: StudioNodeData): string {
   return model ? `${model}\n${prompt}` : prompt
 }
 
+type StructuredFieldType = 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array' | 'enum'
+
+const STRUCTURED_FIELD_TYPES: readonly StructuredFieldType[] = [
+  'string', 'number', 'integer', 'boolean', 'object', 'array', 'enum',
+]
+
+interface StructuredSchemaField {
+  name: string
+  type: StructuredFieldType
+  description: string
+  required: boolean
+  enumText: string
+  raw: Record<string, unknown>
+}
+
+function isSchemaObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function structuredFieldTypeOf(raw: Record<string, unknown>): StructuredFieldType {
+  if (Array.isArray(raw.enum)) return 'enum'
+  const type = raw.type
+  if (type === 'number' || type === 'integer' || type === 'boolean' || type === 'object' || type === 'array') return type
+  if (type === 'enum') return 'enum'
+  return 'string'
+}
+
+function enumTextFor(values: unknown[]): string {
+  return values.map((value) => typeof value === 'string' ? value : JSON.stringify(value)).join(', ')
+}
+
+function parseEnumText(text: string): unknown[] {
+  return text.split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '')
+    .map((part) => {
+      try {
+        return JSON.parse(part)
+      } catch {
+        return part
+      }
+    })
+}
+
+function readSchemaFields(schemaText: string): {
+  root?: Record<string, unknown>
+  fields?: StructuredSchemaField[]
+  error?: 'empty' | 'invalid'
+} {
+  if (schemaText.trim() === '') return { error: 'empty' }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(schemaText)
+  } catch {
+    return { error: 'invalid' }
+  }
+  if (!isSchemaObject(parsed) || parsed.type !== 'object') return { error: 'invalid' }
+  const properties = parsed.properties === undefined ? {} : parsed.properties
+  if (!isSchemaObject(properties)) return { error: 'invalid' }
+  const requiredSet = new Set(
+    Array.isArray(parsed.required)
+      ? parsed.required.filter((item): item is string => typeof item === 'string')
+      : [],
+  )
+  const fields: StructuredSchemaField[] = []
+  for (const [name, raw] of Object.entries(properties)) {
+    if (!isSchemaObject(raw)) return { error: 'invalid' }
+    const type = structuredFieldTypeOf(raw)
+    fields.push({
+      name,
+      type,
+      description: typeof raw.description === 'string' ? raw.description : '',
+      required: requiredSet.has(name),
+      enumText: type === 'enum' && Array.isArray(raw.enum) ? enumTextFor(raw.enum) : '',
+      raw,
+    })
+  }
+  return { root: parsed, fields }
+}
+
+function writeSchemaFields(root: Record<string, unknown>, fields: StructuredSchemaField[]): string {
+  const properties: Record<string, unknown> = {}
+  const required: string[] = []
+  for (const field of fields) {
+    if (field.name === '') continue
+    properties[field.name] = field.raw
+    if (field.required) required.push(field.name)
+  }
+  const next = { ...root, type: 'object', properties, required }
+  return JSON.stringify(next, null, 2)
+}
+
+function schemaRawForType(raw: Record<string, unknown>, type: StructuredFieldType): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...raw }
+  if (type === 'enum') {
+    delete next.type
+    delete next.properties
+    delete next.items
+    next.enum = Array.isArray(next.enum) && next.enum.length > 0 ? next.enum : ['value']
+    return next
+  }
+  delete next.enum
+  next.type = type
+  if (type === 'object') {
+    if (!isSchemaObject(next.properties)) next.properties = {}
+    delete next.items
+  } else if (type === 'array') {
+    if (!isSchemaObject(next.items)) next.items = { type: 'string' }
+    delete next.properties
+  } else {
+    delete next.properties
+    delete next.items
+  }
+  return next
+}
+
+interface SchemaFieldRowProps {
+  field: StructuredSchemaField
+  allNames: string[]
+  index: number
+  onRename: (index: number, name: string) => void
+  onTypeChange: (index: number, type: StructuredFieldType) => void
+  onRequiredChange: (index: number, required: boolean) => void
+  onDescriptionChange: (index: number, description: string) => void
+  onEnumChange: (index: number, values: unknown[]) => void
+  onRemove: (index: number) => void
+  t: (key: any) => string
+}
+
+function SchemaFieldRow({
+  field,
+  allNames,
+  index,
+  onRename,
+  onTypeChange,
+  onRequiredChange,
+  onDescriptionChange,
+  onEnumChange,
+  onRemove,
+  t,
+}: SchemaFieldRowProps) {
+  const [nameDraft, setNameDraft] = useState(field.name)
+  const [descriptionDraft, setDescriptionDraft] = useState(field.description)
+  const [enumDraft, setEnumDraft] = useState(field.enumText)
+
+  useEffect(() => { setNameDraft(field.name) }, [field.name])
+  useEffect(() => { setDescriptionDraft(field.description) }, [field.description])
+  useEffect(() => { setEnumDraft(field.enumText) }, [field.enumText])
+
+  const commitName = (): void => {
+    const next = nameDraft.trim()
+    if (next === field.name) {
+      setNameDraft(field.name)
+      return
+    }
+    if (next === '' || allNames.some((name) => name === next)) {
+      setNameDraft(field.name)
+      return
+    }
+    onRename(index, next)
+  }
+  const commitDescription = (): void => {
+    const next = descriptionDraft.trim()
+    if (next === field.description) return
+    onDescriptionChange(index, next)
+  }
+  const commitEnum = (): void => {
+    const values = parseEnumText(enumDraft)
+    if (values.length === 0) {
+      setEnumDraft(field.enumText)
+      return
+    }
+    if (enumTextFor(values) === field.enumText) return
+    onEnumChange(index, values)
+  }
+  const commitOnEnter = (commit: () => void) => (event: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      commit()
+    }
+  }
+
+  return (
+    <div className="wfc-schema-row">
+      <div className="wfc-schema-row-main">
+        <input
+          value={nameDraft}
+          onChange={(event) => setNameDraft(event.target.value)}
+          onBlur={commitName}
+          onKeyDown={commitOnEnter(commitName)}
+          placeholder={t('inspector.schemaFieldName')}
+          aria-label={t('inspector.schemaFieldName')}
+          spellCheck={false}
+        />
+        <select
+          value={field.type}
+          onChange={(event) => onTypeChange(index, event.target.value as StructuredFieldType)}
+          aria-label={t('inspector.schemaFieldType')}
+        >
+          {STRUCTURED_FIELD_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+        </select>
+        <button
+          type="button"
+          className="wfc-btn is-ghost wfc-schema-remove"
+          onClick={() => onRemove(index)}
+          title={t('inspector.schemaRemoveField')}
+        >
+          {t('inspector.schemaRemoveField')}
+        </button>
+      </div>
+      <div className="wfc-schema-row-sub">
+        <label className="wfc-schema-required">
+          <input
+            type="checkbox"
+            checked={field.required}
+            onChange={(event) => onRequiredChange(index, event.target.checked)}
+          />
+          <span>{t('inspector.schemaFieldRequired')}</span>
+        </label>
+        <input
+          className="wfc-schema-desc"
+          value={descriptionDraft}
+          onChange={(event) => setDescriptionDraft(event.target.value)}
+          onBlur={commitDescription}
+          onKeyDown={commitOnEnter(commitDescription)}
+          placeholder={t('inspector.schemaFieldDescription')}
+          aria-label={t('inspector.schemaFieldDescription')}
+          spellCheck={false}
+        />
+      </div>
+      {field.type === 'enum' && (
+        <input
+          className="wfc-schema-enum"
+          value={enumDraft}
+          onChange={(event) => setEnumDraft(event.target.value)}
+          onBlur={commitEnum}
+          onKeyDown={commitOnEnter(commitEnum)}
+          placeholder={t('inspector.schemaFieldEnumValues')}
+          aria-label={t('inspector.schemaFieldEnumValues')}
+          spellCheck={false}
+        />
+      )}
+    </div>
+  )
+}
+
+function SchemaFieldsEditor({
+  schemaText,
+  onChange,
+  t,
+}: {
+  schemaText: string
+  onChange: (next: string) => void
+  t: (key: any) => string
+}) {
+  const parsed = useMemo(() => readSchemaFields(schemaText), [schemaText])
+  if (parsed.error === 'empty') return <p className="wfc-schema-unsupported">{t('inspector.schemaEmpty')}</p>
+  if (parsed.error !== undefined || !parsed.root || !parsed.fields) {
+    return <p className="wfc-schema-unsupported">{t('inspector.schemaFieldsUnsupported')}</p>
+  }
+  const root = parsed.root
+  const fields = parsed.fields
+  const allNames = fields.map((field) => field.name)
+  const apply = (next: StructuredSchemaField[]): void => { onChange(writeSchemaFields(root, next)) }
+
+  const addField = (): void => {
+    let index = fields.length + 1
+    let name = `field${index}`
+    while (allNames.includes(name)) {
+      index += 1
+      name = `field${index}`
+    }
+    apply([...fields, { name, type: 'string', description: '', required: false, enumText: '', raw: { type: 'string' } }])
+  }
+  const renameField = (index: number, name: string): void => {
+    apply(fields.map((field, current) => current === index ? { ...field, name } : field))
+  }
+  const changeType = (index: number, type: StructuredFieldType): void => {
+    apply(fields.map((field, current) => {
+      if (current !== index) return field
+      const raw = schemaRawForType(field.raw, type)
+      return {
+        ...field,
+        type,
+        raw,
+        enumText: type === 'enum' ? enumTextFor(Array.isArray(raw.enum) ? raw.enum : []) : '',
+      }
+    }))
+  }
+  const changeRequired = (index: number, required: boolean): void => {
+    apply(fields.map((field, current) => current === index ? { ...field, required } : field))
+  }
+  const changeDescription = (index: number, description: string): void => {
+    apply(fields.map((field, current) => {
+      if (current !== index) return field
+      const raw = { ...field.raw }
+      if (description === '') delete raw.description
+      else raw.description = description
+      return { ...field, description, raw }
+    }))
+  }
+  const changeEnum = (index: number, values: unknown[]): void => {
+    apply(fields.map((field, current) => {
+      if (current !== index) return field
+      const raw = { ...field.raw, enum: values }
+      return { ...field, raw, enumText: enumTextFor(values) }
+    }))
+  }
+  const removeField = (index: number): void => {
+    apply(fields.filter((_, current) => current !== index))
+  }
+
+  return (
+    <div className="wfc-schema-editor">
+      {fields.map((field, index) => (
+        <SchemaFieldRow
+          key={field.name}
+          field={field}
+          allNames={allNames}
+          index={index}
+          onRename={renameField}
+          onTypeChange={changeType}
+          onRequiredChange={changeRequired}
+          onDescriptionChange={changeDescription}
+          onEnumChange={changeEnum}
+          onRemove={removeField}
+          t={t}
+        />
+      ))}
+      <div className="wfc-msg-add">
+        <button type="button" className="wfc-btn is-ghost" onClick={addField}>{t('inspector.schemaAddField')}</button>
+      </div>
+    </div>
+  )
+}
+
 /** Branch edges get semantic colors; ordinary 'out' edges keep the stylesheet color. */
 function edgeStyleFor(sourceHandle?: string | null): React.CSSProperties | undefined {
   if (sourceHandle === 'true') return { stroke: 'var(--dsw-alias-state-success-primary, #3aa675)' }
@@ -1137,6 +1514,7 @@ function StudioPage({ locale }: StudioPageProps) {
   const [savedAt, setSavedAt] = useState<string | null>(null)
   const [model, setModel] = useState<ModelSelection | null>(null)
   const [modelOptions, setModelOptions] = useState<ModelOption[]>([])
+  const [llmSchemaTab, setLlmSchemaTab] = useState<'fields' | 'json'>('fields')
   const [warning, setWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [runResult, setRunResult] = useState<StudioRunResult | null>(null)
@@ -1366,6 +1744,12 @@ function StudioPage({ locale }: StudioPageProps) {
       if (data.kind === 'if-else') refs.push({ ref: `{{#nodes.${item.id}.result#}}`, label: `${title} · result` })
       if (data.kind === 'http') refs.push({ ref: `{{#nodes.${item.id}.status#}}`, label: `${title} · status` })
       if (data.kind === 'llm') refs.push({ ref: `{{#nodes.${item.id}.reasoning_content#}}`, label: `${title} · reasoning_content` })
+      if (data.kind === 'llm' && data.structuredOutputEnabled === true) {
+        refs.push({ ref: `{{#nodes.${item.id}.structured_output#}}`, label: `${title} · structured_output` })
+        for (const key of structuredOutputPropertyNames(data.structuredOutputSchema)) {
+          refs.push({ ref: `{{#nodes.${item.id}.structured_output.${key}#}}`, label: `${title} · structured_output.${key}` })
+        }
+      }
       if (data.kind === 'knowledge-retrieval') {
         refs.push({ ref: `{{#nodes.${item.id}.count#}}`, label: `${title} · count` })
         refs.push({ ref: `{{#nodes.${item.id}.sources#}}`, label: `${title} · sources` })
@@ -1534,6 +1918,89 @@ function StudioPage({ locale }: StudioPageProps) {
         </div>
         <small>{t('inspector.promptMessagesHint')}</small>
       </div>
+    )
+  }
+
+  const renderStructuredOutputEditor = () => {
+    if (!selectedData || selectedData.kind !== 'llm') return null
+    const enabled = selectedData.structuredOutputEnabled === true
+    const schemaText = selectedData.structuredOutputSchema ?? ''
+    let schemaError: string | null = null
+    if (schemaText.trim() === '') {
+      schemaError = t('inspector.schemaEmpty')
+    } else {
+      try {
+        const parsed: unknown = JSON.parse(schemaText)
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          schemaError = t('inspector.schemaMustObject')
+        }
+      } catch (error) {
+        schemaError = `${t('inspector.schemaInvalidPrefix')}${error instanceof Error ? error.message : String(error)}`
+      }
+    }
+    return (
+      <>
+        <label className="wfc-field wfc-check">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => {
+              const checked = event.target.checked
+              updateSelectedData({
+                structuredOutputEnabled: checked ? true : undefined,
+                ...(checked && schemaText.trim() === '' ? { structuredOutputSchema: DEFAULT_STRUCTURED_OUTPUT_SCHEMA } : {}),
+              })
+              if (checked) setLlmSchemaTab('fields')
+            }}
+          />
+          <span>{t('inspector.structuredOutput')}</span>
+        </label>
+        <p className="wfc-inspector-hint">{t('inspector.structuredOutputHint')}</p>
+        {enabled && (
+          <div className="wfc-field">
+            <div className="wfc-schema-tabs" role="tablist" aria-label={t('inspector.structuredOutput')}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={llmSchemaTab === 'fields'}
+                className={`wfc-btn is-ghost ${llmSchemaTab === 'fields' ? 'is-active' : ''}`}
+                onClick={() => setLlmSchemaTab('fields')}
+              >
+                {t('inspector.schemaFields')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={llmSchemaTab === 'json'}
+                className={`wfc-btn is-ghost ${llmSchemaTab === 'json' ? 'is-active' : ''}`}
+                onClick={() => setLlmSchemaTab('json')}
+              >
+                {t('inspector.schemaJson')}
+              </button>
+            </div>
+            {llmSchemaTab === 'fields' ? (
+              <SchemaFieldsEditor
+                schemaText={schemaText}
+                onChange={(next) => updateSelectedData({ structuredOutputSchema: next })}
+                t={t}
+              />
+            ) : (
+              <>
+                <textarea
+                  className="wfc-code-input"
+                  value={schemaText}
+                  onChange={(event) => updateSelectedData({ structuredOutputSchema: event.target.value })}
+                  rows={12}
+                  spellCheck={false}
+                  placeholder={DEFAULT_STRUCTURED_OUTPUT_SCHEMA}
+                />
+                {schemaError !== null && <p className="wfc-schema-error">{schemaError}</p>}
+              </>
+            )}
+            <p className="wfc-inspector-hint">{t('inspector.structuredOutputResultHint')}</p>
+          </div>
+        )}
+      </>
     )
   }
 
@@ -2690,6 +3157,7 @@ function StudioPage({ locale }: StudioPageProps) {
                   </label>
                   <p className="wfc-inspector-hint">{t('inspector.separateReasoningHint')}</p>
                   <p className="wfc-inspector-hint">{t('inspector.llmParamsHint')}</p>
+                  {renderStructuredOutputEditor()}
                   <div className="wfc-model-note">
                     <span>{t('inspector.model')}</span>
                     <strong>

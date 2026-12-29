@@ -701,6 +701,18 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
             warnings.push(`LLM 节点 reasoning_format="${nodeFormat}" 不支持，已忽略`)
           }
         }
+        if (entry.data.structured_output_enabled === true) {
+          const structured = isRecord(entry.data.structured_output) ? entry.data.structured_output : undefined
+          const schema = structured && isRecord(structured.schema) ? structured.schema : undefined
+          if (schema) {
+            nodeData.structuredOutputEnabled = true
+            nodeData.structuredOutputSchema = JSON.stringify(schema, null, 2)
+          } else {
+            warnings.push('LLM 节点已启用 structured_output 但缺少 schema，已忽略')
+          }
+        } else if (entry.data.structured_output !== undefined) {
+          warnings.push('LLM 节点的 structured_output 存在但 structured_output_enabled 不为 true，已忽略')
+        }
         if (isRecord(entry.data.context) && entry.data.context.enabled === true) {
           warnings.push('LLM 节点的 context（知识库上下文）不支持，已忽略')
         }
@@ -1055,6 +1067,24 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         if (typeof data.reasoningEffort === 'string' && data.reasoningEffort !== '') {
           completionParams.reasoning_effort = data.reasoningEffort
         }
+        const structuredData: Record<string, unknown> = {}
+        if (data.structuredOutputEnabled === true) {
+          if (typeof data.structuredOutputSchema === 'string' && data.structuredOutputSchema.trim() !== '') {
+            try {
+              const schema = JSON.parse(data.structuredOutputSchema) as unknown
+              if (isRecord(schema)) {
+                structuredData.structured_output_enabled = true
+                structuredData.structured_output = { schema }
+              } else {
+                warnings.push(`LLM 节点「${data.title || node.id}」的 structured_output Schema 不是 JSON 对象，已忽略`)
+              }
+            } catch {
+              warnings.push(`LLM 节点「${data.title || node.id}」的 structured_output Schema 不是合法 JSON，已忽略`)
+            }
+          } else {
+            warnings.push(`LLM 节点「${data.title || node.id}」已启用结构化输出但缺少 Schema，已忽略`)
+          }
+        }
         nodes.push({
           id: node.id,
           type: 'custom',
@@ -1070,6 +1100,7 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
             },
             context: { enabled: false, variable_selector: [] },
             vision: { enabled: false },
+            ...structuredData,
           },
         })
         warnings.push(`LLM 节点「${data.title || node.id}」的模型为占位（dsh-default/dsh-default）：DSH 使用默认模型路由，导出的 provider/model 不代表真实模型`)

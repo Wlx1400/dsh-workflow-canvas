@@ -344,6 +344,15 @@ const llmExtra = importDifyDsl({
                 reasoning_format: 'separated',
               },
             },
+            structured_output_enabled: true,
+            structured_output: {
+              schema: {
+                type: 'object',
+                properties: { answer: { type: 'string' } },
+                required: ['answer'],
+                additionalProperties: false,
+              },
+            },
           },
         },
         { id: 'e', type: 'custom', data: { type: 'end' } },
@@ -366,6 +375,13 @@ assert.equal(extra.temperature, 0.7)
 assert.equal(extra.maxTokens, 256)
 assert.equal(extra.reasoningEffort, 'high')
 assert.equal(extra.separateReasoning, true)
+assert.equal(extra.structuredOutputEnabled, true)
+assert.deepEqual(JSON.parse(extra.structuredOutputSchema), {
+  type: 'object',
+  properties: { answer: { type: 'string' } },
+  required: ['answer'],
+  additionalProperties: false,
+})
 assert.ok(warningIncluded(llmExtra.warnings, /Jinja2/))
 assert.ok(warningIncluded(llmExtra.warnings, /role="tool"/))
 assert.ok(warningIncluded(llmExtra.warnings, /top_p/))
@@ -380,6 +396,13 @@ assert.deepEqual(llmExtraNode.data.prompt_template.map((m) => m.role), ['system'
 assert.equal(llmExtraNode.data.model.completion_params.max_tokens, 256)
 assert.equal(llmExtraNode.data.model.completion_params.reasoning_effort, 'high')
 assert.equal(llmExtraNode.data.model.completion_params.stop, undefined)
+assert.equal(llmExtraNode.data.structured_output_enabled, true)
+assert.deepEqual(llmExtraNode.data.structured_output.schema, {
+  type: 'object',
+  properties: { answer: { type: 'string' } },
+  required: ['answer'],
+  additionalProperties: false,
+})
 
 // ---------------------------------------------------------------------------
 // 2. Multi-case if-else: only the first case is kept, warning + edge dropped.

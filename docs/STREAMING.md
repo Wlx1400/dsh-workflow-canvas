@@ -58,6 +58,7 @@ run-end
 - `src/client/index.tsx`：新增 `callStudioStream(endpoint, args, onEvent, timeoutMs)`，用 `fetch` + `ReadableStream` + `TextDecoder` 按 `\n` 分帧解析 NDJSON；非 2xx/非 `ndjson` 响应按现有 JSON 错误信封解析；收到 `run-error` 转为 `StudioApiError(message, code)`。
 - `handleRun` 改为调用 `/run-stream`；维护 `liveRun = { startedAt, nodes[{nodeId,nodeType,title,index,status}], tokens }`：`node-start` 追加执行中节点，`node-token` 按 nodeId 累加，`node-end` 标记完成，`run-end` 设置最终结果并退出实时态；`run-error`/断流/超时清空实时态并显示错误。
 - LLM 节点推理（2026-12-29 追加）：`liveRun` 增加 `reasoning: Record<nodeId, string>`；`node-reasoning` 按 nodeId 累加，运行面板在「实时输出」上方显示「推理过程」区。完成后的 `reasoning_content` 在步骤 `fields` 中展示（空值不显示），并可通过 `{{#nodes.<id>.reasoning_content#}}` 供下游使用。
+- 结构化输出（2026-12-29 追加）：事件类型不变；`node-token` 仍推送模型的原始生成文本（可能含代码围栏），LLM 节点校验成功后 `node-end`/`run-end` 的 `step.output` 与 `fields.structured_output` 为规范化 JSON；若 JSON 解析或 Schema 校验失败，会在已推送部分 token 后以 `run-error` 结束（`LLM_STRUCTURED_OUTPUT_INVALID` / `MISMATCH`），无 `node-end`。
 - 运行面板新增实时分支：显示「正在运行…」、`实时输出 · <当前节点>`、流式文本 + 光标、「等待模型输出…」占位，以及节点进度列表（执行中/完成）；完成后无缝切换到现有最终输出 + 步骤明细。
 - 仅当流正常结束时才进入完成态；若流在 `run-end` 前结束，客户端报 `STREAM_INCOMPLETE`。
 - 未实现 `/run` 降级：Client 与服务端同版本发布；若旧 Host 不支持 `/run-stream`，会显示错误而非回退。

@@ -340,4 +340,14 @@
 - Client：LLM Inspector 改为提示消息列表（角色选择、增删、上移/下移、变量提示）；新增最大输出 Token 输入、推理标签分离开关；运行面板新增「推理过程」区；可用变量增加 `reasoning_content`；LLM 节点副标题显示最后一条 user 消息；新增 i18n 与样式。
 - 测试：新增 `tests/llm-node-smoke.mjs`（4 角色消息顺序/模板/durable source、参数透传、空提示错误、原生 reasoning + 跨 chunk `<think>` 分离、关闭标签分离、`reasoning_content` 下游模板、保存归一化）；更新 `dify-dsl-smoke` 与 `package.json` 的 check（共 15 个 smoke）；`tsc`、构建、15 个 smoke + client smoke 全部通过。
 - 真实 DSH：临时工作流 `开始(blue) → LLM(4 消息: system/user/assistant/user, temperature=0, maxTokens=64, separateReasoning=true) → 结束` 运行成功，输出 `Blue`（507 ms，`qwen-token-plan-cn/deepseek-v4.1-flash`）；`reasoning_content` 76 字符（原生 reasoning），fields 为 `['reasoning_content']`，usage total 88；截图 `docs/screenshot-llm-node.jpg`。验证后恢复默认工作流/index/runs（default SHA-256 `ECBC91B0…` 一致）。
-- 未完成：结构化输出、错误处理重试/回退、上下文/引用、跨节点模型配置（环境变量 LLM）、Jinja2、文件/视觉、记忆（Chatflow）；DSH 未暴露 top_p/频率/存在惩罚、默认 pi-ai 不支持 stop、presets 未实现。下一块建议先做结构化输出（Block B）。
+- 未完成（Block A 时点）：结构化输出（已在下方 Block B 完成）、错误处理重试/回退、上下文/引用、跨节点模型配置（环境变量 LLM）、Jinja2、文件/视觉、记忆（Chatflow）；DSH 未暴露 top_p/频率/存在惩罚、默认 pi-ai 不支持 stop、presets 未实现。
+
+## 7. LLM 节点结构化输出（Block B，2026-12-29）
+
+- 数据/共享：LLM 节点新增 `structuredOutputEnabled` 与 `structuredOutputSchema`（JSON Schema 文本，≤100,000 字符，归一化保留）；`structuredOutputPropertyNames` 辅助函数供变量面板列出顶层字段。Dify DSL 双向映射 `structured_output_enabled`、`structured_output.schema`（对象）；启用缺 Schema / 有 Schema 未启用时 warning 忽略；AI 生成 Schema、模型能力标记不迁移。
+- Host：新增 `src/host/structured-output.ts`（Schema 解析/定义校验、提示词指令、容错候选解析、JSON Schema 子集校验、字段展开）。执行时把指令作为 system 插到用户消息前（旧 `systemPrompt` 路径拼接到 system），调用模型后解析并校验；成功将 `text` 替换为规范化 JSON，字段写入 `structured_output` 与顶层 `structured_output.<key>`；错误码 `LLM_STRUCTURED_OUTPUT_SCHEMA_INVALID`(400, 不调用模型)、`LLM_STRUCTURED_OUTPUT_INVALID`(502)、`LLM_STRUCTURED_OUTPUT_MISMATCH`(502, 带 JSON 路径)。
+- Client：LLM Inspector 新增「启用结构化输出」；「字段」页可增删顶层字段、编辑名称/类型（string/number/integer/boolean/object/array/enum）/必填/描述/枚举值；「JSON Schema」页直接编辑文本并显示解析错误；启用且为空时自动填入默认 object Schema；变量面板新增 `structured_output` 与 Schema 顶层字段引用。
+- 测试：新增 `tests/llm-structured-output-smoke.mjs`；`dify-dsl-smoke` 增加 structured_output 往返；`package.json` check 增至 16 个 smoke；`tsc`、构建、16 个 smoke + client smoke 全部通过。
+- 真实 DSH：临时工作流 `开始("I love this product...") → LLM → 结束`，Schema 含 `sentiment (enum)/confidence (0-1)/summary`，`structuredOutputEnabled=true`、`separateReasoning=true`、`maxTokens=300`；运行成功 **777 ms**，`qwen-token-plan-cn/deepseek-v4.1-flash`，最终输出 `{"sentiment":"positive","confidence":0.98,"summary":"User loves the product, praising its speed and reliability."}`；运行历史 fields 含 `reasoning_content`（87 字符）、`structured_output` 与 `structured_output.sentiment/confidence/summary`；usage total 313。真实 GUI：字段页显示 3 个字段，可切 JSON Schema 页；点击「+ 添加字段」新增 `field4` 并标脏，重载丢弃未保存修改。
+- 验证后恢复默认工作流/index/runs（default SHA-256 `ECBC91B0…` 一致），移除测试应用/临时脚本/备份。截图 `docs/screenshot-structured-output.jpg`。
+- 限制：DSH 无原生 response_format，采用提示词回退（模型可能不遵守 Schema）；可视化字段页仅支持根 object 的顶层字段（嵌套/数组内部用 JSON Schema 页）；AI 生成 Schema 未实现；JSON Schema 仅支持子集关键字（$ref 等未支持）；校验失败不自动重试（留给 Block C）；流式 token 仍是原始文本，节点成功后的最终 text 才规范化为校验后的 JSON。

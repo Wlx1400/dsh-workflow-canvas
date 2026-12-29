@@ -1,9 +1,14 @@
-# LLM 节点（对齐 Dify 文档，Block A）
+# LLM 节点（对齐 Dify 文档，Block A/B）
 
 日期：2026-12-29
 依据：Dify 文档《[大语言模型](https://docs.dify.ai/zh/self-host/use-dify/nodes/llm.md)》（用户提供 2026-12-29 版本）。
 
-本文件记录 **LLM 节点逐块复刻的第一块**：多角色提示词、DSH 支持的模型参数、推理内容分离与流式输出、Dify DSL 映射与兼容策略。结构化输出、错误重试/回退、上下文与引用、跨节点模型配置、Jinja2、文件/视觉、记忆等列在「尚未完成」。
+本文件记录 LLM 节点逐块复刻的进度：
+
+- **Block A（2026-12-29）**：多角色提示词、DSH 支持的模型参数、推理内容分离与流式输出、Dify DSL 映射与兼容策略；
+- **Block B（2026-12-29）**：结构化输出（JSON Schema / 可视化字段编辑、提示词回退、JSON 解析与 Schema 校验、`structured_output` 输出与顶层字段变量、Dify DSL 映射）。
+
+错误重试/回退、上下文与引用、跨节点模型配置、Jinja2、文件/视觉、记忆等仍列在后续 Block。
 
 ## 1. 已实现（Block A）
 
@@ -55,7 +60,7 @@
 
 ### 2.1 自动化
 
-- 新增 `tests/llm-node-smoke.mjs`；`package.json` 的 `check` 增加该套件。全部 15 个 smoke + client smoke + `tsc` + 构建通过。
+- 新增 `tests/llm-node-smoke.mjs` 与 `tests/llm-structured-output-smoke.mjs`；`package.json` 的 `check` 增加两个套件。全部 16 个 smoke + client smoke + `tsc` + 构建通过。
 - 覆盖：
   - 4 条不同角色消息的顺序、角色、模板替换、durable message id/source 与 `promptMessages` 优先于旧字段；
   - `temperature`、`maxTokens`、`reasoningEffort` 透传；
@@ -65,6 +70,7 @@
   - `reasoning_content` 下游模板变量；
   - 保存/加载后的消息与数值归一化（未知角色丢弃、maxTokens 取整）。
 - 更新 `tests/dify-dsl-smoke.mjs` 的 prompt 角色/参数/Jinja2/不支持参数断言。
+- 结构化输出覆盖（见 §6）：提示词注入、围栏/散文中的 JSON 解析、嵌套对象/数组/枚举/边界/附加字段校验、`structured_output` 与顶层字段、下游变量引用、`MISMATCH`/`INVALID`/`SCHEMA_INVALID` 错误、旧 systemPrompt/prompt 路径、保存/加载归一化；Dify DSL 的 `structured_output_enabled`/`structured_output.schema` 往返断言。
 
 ### 2.2 真实 DSH（0.4.0-rc.1 Desktop）
 
@@ -88,7 +94,7 @@
 | 系统/用户/助手多角色 | 已实现 | 可增删、排序、混合多条；变量替换 |
 | 简单完成模型文本续写 | 不支持 | 当前按 chat messages 运行；DSH 路由均为对话模型 |
 | 上下文变量（RAG 引用） | 未实现 | 现可手动引用知识检索节点的 `text`/`sources`；专门 context + citations 待做（Block D） |
-| 结构化输出（可视化/JSON Schema/AI 生成） | 未实现 | Block B：DSH 无原生 response_format，可做提示词回退 + 校验 |
+| 结构化输出（可视化/JSON Schema/AI 生成） | **部分实现** | **Block B**：JSON Schema 文本 + 基础可视化字段编辑、提示词回退、容错 JSON 解析与 Schema 校验、`structured_output`/顶层字段输出已实现；"AI 生成 Schema" 与模型原生 response_format（DSH 未提供）未做 |
 | 记忆（Chatflow 多轮） | 不适用/未实现 | 本插件是 workflow 模式；Dify 文档也将其限定为 Chatflow |
 | 文件/视觉（多模态、图片细节） | 未实现 | 需要文件变量/附件输入（Block F） |
 | Jinja2 模板 | 未实现 | 导入时 warning 跳过；后续可引入模板引擎（Block F） |
@@ -100,11 +106,11 @@
 
 按对 LLM 节点实用性的影响排序：
 
-1. **Block B：结构化输出** —— JSON Schema 文本编辑 + 可视化字段编辑（基础版）、Schema 注入提示词、容错 JSON 解析与 Schema 校验、`structured_output` 输出字段、失败错误码；DSH 无原生 response_format 时采用 Dify 的「模型不支持」回退方式。
-2. **Block C：错误处理** —— retry（次数/间隔/退避）、备用模型回退、默认值回退；错误路由需要引擎增加错误边支持。
-3. **Block D：上下文与引用** —— context 选择器、把知识检索 sources 与 LLM 输出关联、引用/来源展示。
-4. **Block E：跨节点共享模型配置** —— 工作流环境变量（含 LLM 类型）+ 节点模型字段的变量模式。
-5. **Block F：Jinja2、文件/视觉** —— 需评估模板引擎与附件输入；记忆（Chatflow）在本插件 workflow 模式下暂不适用。
+1. **Block C：错误处理** —— retry（次数/间隔/退避）、备用模型回退、默认值回退；错误路由需要引擎增加错误边支持。
+2. **Block D：上下文与引用** —— context 选择器、把知识检索 sources 与 LLM 输出关联、引用/来源展示。
+3. **Block E：跨节点共享模型配置** —— 工作流环境变量（含 LLM 类型）+ 节点模型字段的变量模式。
+4. **Block F：Jinja2、文件/视觉** —— 需评估模板引擎与附件输入；记忆（Chatflow）在本插件 workflow 模式下暂不适用。
+5. **Block B 后续**：AI 生成 Schema、可视化嵌套对象/数组编辑、原生结构化输出（需 DSH 适配器提供 response_format）。
 
 ## 5. 给后续开发的约束
 
@@ -112,3 +118,39 @@
 - 模型消息通过 `ctx.llm.stream()` 发送；不要绕过 DSH LLM 服务直接调用提供商。
 - 每次运行只读当前 `ctx.llm` 能力；不要假设 `GenerateOptions` 的字段都被当前适配器接受（`stop` 即反例）。
 - 现有旧字段 `systemPrompt`/`prompt`、`/run` 兼容性与历史数据必须保持。
+
+## 6. Block B：结构化输出（2026-12-29）
+
+### 6.1 配置与界面
+
+- 数据字段（`src/shared/workflow.ts`）：`structuredOutputEnabled?: boolean`、`structuredOutputSchema?: string`（JSON Schema 文本，≤100,000 字符；归一化保留）。
+- LLM Inspector 新增「启用结构化输出」：
+  - **字段**页：基础可视化编辑器，编辑根对象的顶层字段（字段名、类型 string/number/integer/boolean/object/array/enum、必填、描述、枚举值）；支持添加/删除字段，保留根上的其它 JSON Schema 关键字。
+  - **JSON Schema** 页：直接编辑 JSON Schema 文本（等价的 Schema 源），实时显示 JSON 解析错误。
+  - 启用且 Schema 为空时自动填入一个 `{"type":"object", ...}` 的默认 Schema；关闭后保留 Schema 文本供再次启用。
+  - 根为 object 且 `properties` 为对象时字段页可用；否则提示切到 JSON Schema 页。嵌套对象/数组的内部结构请在 JSON Schema 页编辑。
+  - 这是 Dify 文档「可视化编辑器 / JSON Schema」两页的基础版；**AI 生成 Schema 尚未实现**。
+- Prompt 回退：DSH 无原生 `response_format`，启用后运行时会自动在消息最前面插入一条 system 指令（要求只返回符合给定 JSON Schema 的 JSON），或在旧 `systemPrompt` 前拼接同样指令。Schema 本身不会导出到 Dify DSL。
+
+### 6.2 运行与错误处理
+
+- 新增 `src/host/structured-output.ts`：
+  - `parseStructuredOutputSchema`：解析并检查 Schema 对象（类型、properties、required、items、additionalProperties、enum、组合关键字等），失败 → `LLM_STRUCTURED_OUTPUT_SCHEMA_INVALID`（400，不调用模型）；
+  - `parseStructuredOutput`：从模型输出中接受纯 JSON、json 代码围栏、或散文中的一个 JSON 值（平衡括号扫描），逐个候选解析并校验；
+  - 校验支持 `type`、`properties`、`required`、`additionalProperties`（false 或子 Schema）、`items`/`additionalItems`、`enum`/`const`、`minItems`/`maxItems`/`uniqueItems`、`minLength`/`maxLength`/`pattern`、`minimum`/`maximum`/`exclusive*`/`multipleOf`、`minProperties`/`maxProperties`、`allOf`/`anyOf`/`oneOf`/`not`；其它 JSON Schema 关键字（如 `$ref`）未实现，请使用上述子集。
+  - 不合法 JSON → `LLM_STRUCTURED_OUTPUT_INVALID`（502）；不符合 Schema → `LLM_STRUCTURED_OUTPUT_MISMATCH`（502），错误信息带 JSON 路径（如 `$.sentiment`）和缺失必填/额外字段等细节。
+- 成功后：`text` 输出替换为**规范化 JSON**（无围栏/散文）；`fields.structured_output` = 同一 JSON 字符串；顶层字段额外展开为 `structured_output.<key>`（字符串直接输出，其它类型为 JSON 文本），供 `{{#nodes.<id>.structured_output.<key>#}}` 引用；嵌套结构请使用 `structured_output` JSON 或 Code 节点解析。
+- `reasoning_content` 仍独立捕获；`text` 为校验后的 JSON，不含推理内容。流式阶段仍逐 token 推送原始模型输出（可能含围栏），节点完成后以校验结果为准。
+- 若模型输出不合格，节点失败，不写 `node-end`，运行历史记录失败；**不自动重试**（重试/回退留给 Block C）。
+
+### 6.3 Dify DSL
+
+- 导入：`structured_output_enabled: true` 且 `structured_output.schema` 为对象 → `structuredOutputEnabled: true` + `structuredOutputSchema`（pretty JSON 文本）；启用但缺 schema、或 schema 存在但未启用时 warning 忽略。
+- 导出：启用且 Schema 合法对象 → `structured_output_enabled: true` + `structured_output: { schema }`；Schema 为空/非法 JSON/非对象时 warning 忽略。其它 Schema 关键字原样保留。
+- 明确保留但未实现的 Dify structured output 能力：AI 生成 Schema、原生 `response_format`（DSH 无）、模型「不支持」标记（DSH 模型目录无该能力元数据）。
+
+### 6.4 验证
+
+- 自动化：`tests/llm-structured-output-smoke.mjs`（提示词注入顺序与 system 合并、带围栏/散文 JSON 解析、嵌套对象/数组/枚举/边界/附加字段校验、`structured_output` 与顶层字段输出、下游模板变量、`MISMATCH`/`INVALID`/`SCHEMA_INVALID` 错误、无效 Schema 不调用模型、旧字段路径、保存/加载归一化）；`dify-dsl-smoke` 增加 `structured_output_enabled`/`structured_output.schema` 往返；共 16 个 smoke 通过。
+- 真实 DSH 0.4.0-rc.1：临时工作流 `LLM 结构化输出验证`（`开始 → LLM → 结束`；消息要求对产品反馈返回 sentiment/confidence/summary，`structuredOutputEnabled=true`、`separateReasoning=true`、`maxTokens=300`）运行成功：777 ms，`qwen-token-plan-cn/deepseek-v4.1-flash`；最终输出规范化 JSON `{"sentiment":"positive","confidence":0.98,"summary":"User loves the product, praising its speed and reliability."}`；运行历史 `fields` 含 `reasoning_content`（87 字符）、`structured_output` 及 `structured_output.sentiment/confidence/summary`；`usage.totalTokens=313`。界面验证：字段页显示 3 个字段并可切换到 JSON Schema 页；点击「+ 添加字段」新增 `field4` 并标脏；随后重载丢弃未保存修改。
+- 验证后恢复默认工作流/索引/历史（default SHA-256 `ECBC91B0…` 一致），移除测试应用与临时脚本。截图：[screenshot-structured-output.jpg](./screenshot-structured-output.jpg)。

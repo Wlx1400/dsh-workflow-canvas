@@ -4,6 +4,15 @@ import { registerWorkflowTool } from './tool'
 
 export const name = 'dify-studio'
 
+/**
+ * Cordis service dependencies. Declaring them makes the loader run `apply`
+ * only after both services are ready, and re-run it when either service is
+ * recomposed (for example after a profile/plugin reload). Without this the
+ * Host half can activate before the HTTP carrier or tool registry exists and
+ * silently lose its `/dify-studio` routes and the `dify_studio_run` tool.
+ */
+export const inject = ['webServer', 'tools']
+
 export type Config = StudioHostConfig
 
 /**
@@ -16,8 +25,10 @@ export type Config = StudioHostConfig
  *  - the DSH tool `dify_studio_run` (P2 publish), letting agents run a saved
  *    workflow through the DSH tool pipeline instead of any external HTTP API.
  *
- * Tool registration is optional: a missing/failing `tools` service only warns
- * and never blocks the plugin or its local API.
+ * Tool registration failure is non-fatal: a throwing `registerWorkflowTool`
+ * only warns and never blocks the plugin or its local API. The `tools`
+ * service itself is a declared dependency so registration happens once the
+ * registry is available.
  *
  * The plugin is independent from dsh-visual-workflow: it shares no services,
  * data directories, slots, or code with that plugin.

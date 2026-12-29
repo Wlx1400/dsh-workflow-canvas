@@ -260,6 +260,14 @@
 - 文档：KNOWLEDGE.md 分词与限制、DETAIL 知识库限制同步更新；真实 GUI 无需界面改动（检索节点/检索测试沿用 API）。
 - 限制：回退为字符级词频匹配（无分词/语义），仅在 BM25 零命中时生效；不改变多字 bigram 排序。
 
+### 1.23 修复：LLM 模型下拉为空 / HTTP 405（Host 服务依赖，2026-12-29 追加）
+
+- 现象：DSH 进程重启（进程启动于 08:21）且 profile 状态变化后，Dify Studio 仍可打开并显示默认画布，但运行结果出现 `HTTP 405`、模型卡片显示「未检测到可用模型」，LLM Inspector 的模型下拉只有「DSH 默认模型（跟随设置）」；直接探测 `POST /dify-studio/bootstrap` 返回 405（GET 返回 404），`Tool.listTools` 中也看不到 `dify_studio_run`。插件在 `plugin_manager` 中仍显示 `enabled:true, fiberPhase:"active"`。
+- 排查：405/404 来自 DSH Web 的 SPA fallback（非插件 JSON 错误），说明 `/dify-studio` 路由未注册；工具注册同样缺失。对插件执行一次「停用 → 启用」后，未认证探测变为 401（路由存在），页面重新 bootstrap 成功，LLM 模型下拉列出「DSH 默认模型」+ 22 个模型（DeepSeek/GLM/Kimi/Qwen 分组），用键盘选择 `DeepSeek-V4.1-Flash` 后下拉值与节点均更新为 `deepseek-account / deepseek-flash` 覆盖、状态「未保存」。
+- 根因与修复：Host 入口此前只通过 `ctx.get('webServer')`/`ctx.get('tools')` 懒解析服务，未声明 Cordis 依赖。若插件在 `webServer`/`tools` 就绪前激活，或这些服务被重建/重载，`apply` 不会重新执行，导致路由与工具丢失且无报错。`src/host/index.ts` 现导出 `inject = ['webServer', 'tools']`；`ctx.effect` 中的路由与工具注册随插件在服务就绪/重建时自动重跑。`tests/host-smoke.mjs` 增加对 `inject` 导出的断言。
+- 验证：`tsc`、构建、`host-smoke`、`tool-smoke`、client smoke 通过；HMR 重载后未认证探测仍为 401（路由已注册）；构建期间插件的未保存模型选择被重载丢弃，默认工作流文件 SHA-256 仍为 `B147…CB0FF`，无 `runs/` 残留。
+- 经验：排查此类「插件已启用但 API 404/405 且工具消失」时，先看 DSH Web 是否命中 fallback，再检查 Host 入口是否声明了注册型服务依赖；客户端可继续保留 bootstrap 失败时的默认画布降级，但错误会在运行结果区显示。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。

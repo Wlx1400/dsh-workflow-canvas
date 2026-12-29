@@ -8,7 +8,11 @@ import { Readable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const pluginPath = fileURLToPath(new URL('../lib/index.js', import.meta.url))
-const { apply, isPrivateAddress, assertPublicUrl, createStore } = await import(pathToFileURL(pluginPath).href)
+const { apply, inject, isPrivateAddress, assertPublicUrl, createStore } = await import(pathToFileURL(pluginPath).href)
+
+// The Host half must wait for both services and re-apply when they are
+// recomposed; otherwise routes/tool registrations are silently lost.
+assert.deepEqual([...inject].sort(), ['tools', 'webServer'], 'declares webServer and tools as inject dependencies')
 
 const dataDir = await mkdtemp(join(tmpdir(), 'dify-studio-smoke-'))
 let route = null

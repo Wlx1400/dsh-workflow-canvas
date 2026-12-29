@@ -113,6 +113,13 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 
 ## 9. 提交与文档索引
 
-- 共 24 个提交（含本报告提交；自 P0 `a60a3f5` 起累计 80 文件、约 +21.4k 行；最近代码提交 `908ea1e`）。
+- 共 25 个提交（截至 2026-12-29 的 Host 依赖修复；自 P0 `a60a3f5` 起累计 81 文件、约 +21.6k 行）。
 - 专题文档：`P0-VERIFICATION.md`、`P1.0-DESIGN.md`、`P1-PLAN.md`、`P1-PROGRESS.md`、`DETAIL.md`、`DIFY-DSL.md`、`NODE-DEBUG.md`、`SINGLE-NODE.md`、`STREAMING.md`、`CANCEL.md`、`RUN-HISTORY.md`、`MONITOR.md`、`KNOWLEDGE.md`、`KNOWLEDGE-NODE.md`、`AGENT-NODE.md`、`PUBLISH.md`、`FINAL-REPORT.md`（本文件）。
 - 截图：`docs/screenshot-*.jpg`（P0、P1 分支、Code、HTTP、导入、Agent、Agent 模型、撤销、流式、历史、运行态、运行到此节点、取消、Agent 取消/超时、Answer、监控、知识库、知识库文件、知识检索、发布工具、单节点、复制）。
+
+## 10. 交付后修复（2026-12-29）
+
+- **问题**：DSH 重启/重载后，Dify Studio 页面可打开，但 LLM 模型下拉只有「DSH 默认模型」，模型卡片显示「未检测到可用模型」，运行报 `HTTP 405`。
+- **定位**：`POST /dify-studio/bootstrap` 返回 405、GET 返回 404，说明 `/dify-studio` 未注册、请求落到 DSH Web 的 SPA fallback；`dify_studio_run` 工具也缺失，而插件仍显示 active。根因是 Host 入口未声明 Cordis 服务依赖：`webServer`/`tools` 晚就绪或被重建时，`apply` 不会重跑，路由与工具注册静默丢失。
+- **修复**：`src/host/index.ts` 导出 `inject = ['webServer', 'tools']`，由 Cordis 在服务就绪后执行 `apply`、在服务重建时自动重载插件；`tests/host-smoke.mjs` 增加 `inject` 断言。
+- **验证**：重载后未认证探测返回 401（路由存在）；页面 bootstrap 成功，LLM 节点下拉显示「DSH 默认模型」+ 22 个模型（DeepSeek / GLM / Kimi / Qwen），选择 `DeepSeek-V4.1-Flash` 后下拉值与节点更新为 `deepseek-account / deepseek-flash` 覆盖、标记「未保存」；未保存修改在 HMR 重载后被丢弃，默认工作流 SHA-256 未变，无运行残留。`tsc`、构建、`host-smoke`、`tool-smoke`、client smoke 通过。

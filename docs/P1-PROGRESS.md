@@ -268,6 +268,13 @@
 - 验证：`tsc`、构建、`host-smoke`、`tool-smoke`、client smoke 通过；HMR 重载后未认证探测仍为 401（路由已注册）；构建期间插件的未保存模型选择被重载丢弃，默认工作流文件 SHA-256 仍为 `B147…CB0FF`，无 `runs/` 残留。
 - 经验：排查此类「插件已启用但 API 404/405 且工具消失」时，先看 DSH Web 是否命中 fallback，再检查 Host 入口是否声明了注册型服务依赖；客户端可继续保留 bootstrap 失败时的默认画布降级，但错误会在运行结果区显示。
 
+### 1.24 更名与迁移：DSH Workflow Canvas（2026-12-29 追加）
+
+- 产品名统一为 **DSH Workflow Canvas**，包名 `dsh-workflow-canvas`，插件行/面板 key `workflow-canvas`，locale 命名空间 `workflowCanvas`，CSS 前缀 `wfc-`；数据目录 `~/.dsh/workflow-canvas`，HTTP API `/workflow-canvas/*`，工具 `workflow_canvas_run`。详见 [FINAL-REPORT.md](./FINAL-REPORT.md) §11。
+- 迁移：移除旧 bundle → 数据目录整体迁移（default 工作流、1 条运行历史、导出文件均保留，default SHA-256 `ECBC91B0…` 一致）→ 目录更换为 `dsh-workflow-canvas` → 重建 pnpm 依赖链接 → 安装并启用新 bundle、清理 profile 残留旧 junction。
+- 验证：更名后 `tsc`、构建、14 个 smoke + client smoke 全部通过；真实 GUI 侧栏仅显示新名称，加载到已保存工作流，模型下拉 22 个模型；`workflow_canvas_run` 在 `cordis_inspect` 工具列表中存在；新路由未认证探测 401、旧路由 405。
+- 保留：Dify DSL 兼容命名（`dify-dsl.ts`、`DIFY-DSL.md`、`sample.dify.yml` 等）与商标说明；历史验证截图保留，另新增 `docs/screenshot-workflow-canvas.jpg` 展示当前界面。
+
 ## 2. 验证中发现并修复
 
 - Windows PowerShell `Set-Content -Encoding UTF8` 写出的 BOM 导致 JSON.parse 失败，插件已隔离坏文件并回退默认模板；随后在 `storage.ts` 增加 BOM 剥离并清理测试产生的隔离文件。此问题由真实运行时测试暴露，已加入 Host 冒烟测试。

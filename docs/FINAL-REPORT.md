@@ -113,7 +113,7 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 
 ## 9. 提交与文档索引
 
-- 共 25 个提交（截至 2026-12-29 的 Host 依赖修复；自 P0 `a60a3f5` 起累计 81 文件、约 +21.6k 行）。
+- 共 27 个提交（截至 2026-12-29 更名与迁移；自 P0 `a60a3f5` 起累计 90 文件、约 +22.2k 行 / -1.2k 行）。
 - 专题文档：`P0-VERIFICATION.md`、`P1.0-DESIGN.md`、`P1-PLAN.md`、`P1-PROGRESS.md`、`DETAIL.md`、`DIFY-DSL.md`、`NODE-DEBUG.md`、`SINGLE-NODE.md`、`STREAMING.md`、`CANCEL.md`、`RUN-HISTORY.md`、`MONITOR.md`、`KNOWLEDGE.md`、`KNOWLEDGE-NODE.md`、`AGENT-NODE.md`、`PUBLISH.md`、`FINAL-REPORT.md`（本文件）。
 - 截图：`docs/screenshot-*.jpg`（P0、P1 分支、Code、HTTP、导入、Agent、Agent 模型、撤销、流式、历史、运行态、运行到此节点、取消、Agent 取消/超时、Answer、监控、知识库、知识库文件、知识检索、发布工具、单节点、复制）。
 
@@ -123,3 +123,14 @@ src/client/    index.tsx（React Flow 画布、Inspector、运行面板、监控
 - **定位**：`POST /workflow-canvas/bootstrap` 返回 405、GET 返回 404，说明 `/workflow-canvas` 未注册、请求落到 DSH Web 的 SPA fallback；`workflow_canvas_run` 工具也缺失，而插件仍显示 active。根因是 Host 入口未声明 Cordis 服务依赖：`webServer`/`tools` 晚就绪或被重建时，`apply` 不会重跑，路由与工具注册静默丢失。
 - **修复**：`src/host/index.ts` 导出 `inject = ['webServer', 'tools']`，由 Cordis 在服务就绪后执行 `apply`、在服务重建时自动重载插件；`tests/host-smoke.mjs` 增加 `inject` 断言。
 - **验证**：重载后未认证探测返回 401（路由存在）；页面 bootstrap 成功，LLM 节点下拉显示「DSH 默认模型」+ 22 个模型（DeepSeek / GLM / Kimi / Qwen），选择 `DeepSeek-V4.1-Flash` 后下拉值与节点更新为 `deepseek-account / deepseek-flash` 覆盖、标记「未保存」；未保存修改在 HMR 重载后被丢弃，默认工作流 SHA-256 未变，无运行残留。`tsc`、构建、`host-smoke`、`tool-smoke`、client smoke 通过。
+
+## 11. 更名与迁移：DSH Workflow Canvas（2026-12-29）
+
+- **更名范围**：产品名统一为 **DSH Workflow Canvas**；包名 `dsh-workflow-canvas`；插件行/面板 key `workflow-canvas`；Client locale 命名空间 `workflowCanvas`；CSS 类与变量前缀 `wfc-`；MIME 类型 `application/workflow-canvas-node`。
+- **数据与接口**：数据目录 `~/.dsh/workflow-canvas`；HTTP API 前缀 `/workflow-canvas/*`；DSH 工具 `workflow_canvas_run`；Code 节点环境变量 `WORKFLOW_CANVAS_PYTHON` / `WORKFLOW_CANVAS_NODE`；子进程标记 `__WORKFLOW_CANVAS_RESULT__` / `__workflow_canvas_main__`；Agent 取消/超时 hook 文本改为 `workflow-canvas …`。
+- **保留的兼容性命名**：`src/shared/dify-dsl.ts`、`tests/dify-dsl-smoke.mjs`、`docs/DIFY-DSL.md` 与「Dify DSL 子集」表述保留，用于说明 DSL 兼容性；README 已加入商标说明（Dify 为其权利人商标，本项目与 Dify 官方无关）。
+- **迁移与验证**：移除旧插件 bundle（数据未动）→ 原数据目录整体迁移到 `~/.dsh/workflow-canvas`（保留 default 工作流、1 条运行历史、导出文件；default SHA-256 `ECBC91B0…` 一致）→ 目录更名为 `dsh-workflow-canvas` → 重建 pnpm `node_modules`（目录移动后 junction 仍指向旧路径，导致 `yaml` 无法解析）→ 安装并启用 `dsh-workflow-canvas`、清除 profile 中残留的旧 junction。
+  - 真实 GUI：侧栏仅有「DSH Workflow Canvas」；打开后加载用户已保存工作流（`已保存 08:43:41`、历史 (1)、LLM `qwen-token-plan-cn / deepseek-v4.1-flash`），模型下拉列出「DSH 默认模型」+ 22 个模型；新接口探测返回 401（路由已注册），旧接口 405（已移除）。
+  - 工具：`cordis_inspect` 确认 `workflow_canvas_run` 已注册（旧工具未再出现）。
+  - `tsc`、构建、14 个 smoke 套件、client smoke 在更名后的新目录全部通过。
+- **Git**：私有仓库 `Wlx1400/dsh-workflow-canvas`；更名前版本已先推送（当时远端 HEAD `b0d0ccf`），更名作为后续提交推送。历史截图保留为更名前验证记录；`docs/screenshot-workflow-canvas.jpg` 为当前界面。

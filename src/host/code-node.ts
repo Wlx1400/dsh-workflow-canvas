@@ -106,7 +106,7 @@ async function runtimeCandidates(): Promise<{ python: string[]; node: string[] }
   return { python, node }
 }
 
-async function resolveRuntime(
+export async function resolveRuntime(
   ctx: { get(name: string): unknown },
   kind: 'python' | 'javascript',
   config: StudioHostConfig,

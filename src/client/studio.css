@@ -1141,6 +1141,16 @@
   line-height: 1.3;
 }
 
+.wfc-document-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wfc-document-editor > .wfc-inspector-hint {
+  margin: 0;
+}
+
 .wfc-classifier-classes > small,
 .wfc-extractor-params > small {
   color: var(--wfc-muted);

@@ -10,7 +10,7 @@
  *   variable-assigner (and the legacy alias `assigner`), knowledge-retrieval
  *   (lossy: local knowledge bases cannot be derived from Dify dataset_ids),
  *   question-classifier (classes map to branch handles), parameter-extractor
- *   and variable-aggregator.
+ *   variable-aggregator and document-extractor (local paths instead of files).
  *
  * Every other Dify node type (tool, agent-v2, iteration, loop, human-input,
  * trigger-*, ...) is skipped: the node is dropped, edges touching it are
@@ -335,6 +335,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   'question-classifier': 'question-classifier',
   'parameter-extractor': 'parameter-extractor',
   'variable-aggregator': 'variable-aggregator',
+  'document-extractor': 'document-extractor',
   assigner: 'variable-assigner', // legacy alias
   'knowledge-retrieval': 'knowledge-retrieval',
 }
@@ -354,6 +355,7 @@ const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   'question-classifier': 'question-classifier',
   'parameter-extractor': 'parameter-extractor',
   'variable-aggregator': 'variable-aggregator',
+  'document-extractor': 'document-extractor',
   'knowledge-retrieval': 'knowledge-retrieval',
 }
 
@@ -1371,6 +1373,29 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         }
         break
       }
+      case 'document-extractor': {
+        const rawSelector = Array.isArray(entry.data.variable_selector)
+          ? entry.data.variable_selector.filter((part): part is string => typeof part === 'string')
+          : []
+        let source = ''
+        if (rawSelector.length === 0) {
+          warnings.push('文档提取器缺少 variable_selector，已置空（运行时会返回空文本）')
+        } else if (rawSelector[0] === 'sys' && rawSelector[1] === 'files') {
+          warnings.push('文档提取器的 sys.files 文件变量不可迁移；请在 Studio 中把输入改为本地文件路径或 JSON 路径数组')
+        } else {
+          source = selectorToRef(rawSelector, ctx)
+          if (source === '') {
+            warnings.push(`文档提取器的文件变量选择器 ${JSON.stringify(rawSelector)} 无法映射，已置空`)
+          } else {
+            warnings.push(`文档提取器的文件变量选择器 ${JSON.stringify(rawSelector)} 已映射为本地路径来源 ${source}；Studio 不迁移文件变量，请确认该引用输出本地路径或 JSON 路径数组`)
+          }
+        }
+        nodeData.documentSource = source
+        if (entry.data.is_array_file === true) {
+          warnings.push('文档提取器的 is_array_file 仅用于 UI 提示，已忽略；Studio 按输入实际形态决定输出字符串或 JSON 数组')
+        }
+        break
+      }
       case 'agent': {
         const { system, user } = convertLlmPromptTemplate(entry.data.prompt_template, warnings)
         if (system.length > 0) nodeData.systemPrompt = convertImportText(system.join('\n\n'), ctx)
@@ -2277,6 +2302,27 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         })
         break
       }
+      case 'document-extractor': {
+        const source = data.documentSource ?? ''
+        const selector = refToSelector(source)
+        if (!selector) {
+          warnings.push(`文档提取器「${data.title || node.id}」的输入不是单一引用（当前为本地路径来源），Dify 侧需重新选择文件变量`)
+        } else {
+          warnings.push(`文档提取器「${data.title || node.id}」已导出 variable_selector ${JSON.stringify(selector)}；Dify 需要 File/Array[File] 变量，若该引用不是文件类型请在 Dify 侧重新选择`)
+        }
+        warnings.push('文档提取器只迁移本地路径来源：Dify 的文件变量模型与 DOC/DOCX/XLSX/PPTX/PDF 等格式支持不能完全互通')
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            variable_selector: selector ?? [],
+            is_array_file: false,
+          },
+        })
+        break
+      }
       case 'knowledge-retrieval': {
         const topK = typeof data.topK === 'number' ? data.topK : 3
         const scoreThreshold = typeof data.scoreThreshold === 'number' ? data.scoreThreshold : 0
@@ -2325,6 +2371,6 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       graph: { nodes, edges },
     },
   }
-  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier、parameter-extractor 与 variable-aggregator 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
+  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier、parameter-extractor、variable-aggregator 与 document-extractor 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
   return { dsl, warnings }
 }

@@ -5,6 +5,7 @@ import { basename, extname } from 'node:path'
 import { executeCode } from './code-node'
 import { executeHttp } from './http-node'
 import { executeAgentNode } from './agent-node'
+import { executeDocumentExtractor } from './document-extractor'
 import { createKnowledgeStore } from './knowledge'
 import { compareValues, resolveTemplate, type TemplateContext } from './template'
 import { buildJinja2Values, renderJinja2Template } from './jinja2'
@@ -802,6 +803,21 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
     const value = pick(data.variables ?? [])
     if (value === undefined) return { text: '' }
     return { text: value, fields: { output: value } }
+  },
+
+  async 'document-extractor'(exec) {
+    const sourceTemplate = typeof exec.node.data.documentSource === 'string'
+      ? exec.node.data.documentSource
+      : '{{input}}'
+    const source = sourceTemplate.trim() === ''
+      ? ''
+      : resolveTemplate(sourceTemplate, templateContext(exec))
+    return executeDocumentExtractor({
+      ctx: exec.ctx,
+      config: exec.config,
+      source,
+      ...(exec.signal ? { signal: exec.signal } : {}),
+    })
   },
 
   async 'knowledge-retrieval'(exec) {

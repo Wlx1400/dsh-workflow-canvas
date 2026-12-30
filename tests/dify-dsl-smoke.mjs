@@ -1177,5 +1177,69 @@ assert.deepEqual(
 )
 assert.deepEqual(byId(reimportedAggregator.workflow, 'agg').data.variables, aggregatorNode.variables)
 
+// ---------------------------------------------------------------------------
+// Document extractor: a Dify File selector becomes a local-path template.
+// ---------------------------------------------------------------------------
+const documentDifyDsl = {
+  version: '0.6.0',
+  kind: 'app',
+  app: { name: 'document' },
+  workflow: {
+    graph: {
+      nodes: [
+        { id: 's', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'start', title: '开始', variables: [{ variable: 'query', type: 'text-input', default: '/tmp/example.txt' }] } },
+        { id: 'tpl_p', type: 'custom', position: { x: 200, y: 0 }, data: { type: 'template-transform', title: '路径', template: '{{#sys.query#}}', variables: [] } },
+        {
+          id: 'd', type: 'custom', position: { x: 400, y: 0 },
+          data: {
+            type: 'document-extractor', title: '文档提取',
+            variable_selector: ['tpl_p', 'text'],
+            is_array_file: true,
+          },
+        },
+        { id: 'e', type: 'custom', position: { x: 600, y: 0 }, data: { type: 'end', title: '输出', outputs: [] } },
+      ],
+      edges: [
+        { id: 's-t', source: 's', target: 'tpl_p' },
+        { id: 't-d', source: 'tpl_p', target: 'd' },
+        { id: 'd-e', source: 'd', target: 'e' },
+      ],
+    },
+  },
+}
+const importedDocument = importDifyDsl(documentDifyDsl)
+assert.equal(byId(importedDocument.workflow, 'd').data.documentSource, '{{#tpl_p.text#}}')
+assert.ok(warningIncluded(importedDocument.warnings, /已映射为本地路径来源/))
+assert.ok(warningIncluded(importedDocument.warnings, /is_array_file/))
+const exportedDocument = exportDifyDsl(importedDocument.workflow)
+const exportedDocumentData = exportedDocument.dsl.workflow.graph.nodes.find((n) => n.id === 'd').data
+assert.equal(exportedDocumentData.type, 'document-extractor')
+assert.deepEqual(exportedDocumentData.variable_selector, ['tpl_p', 'text'])
+assert.equal(exportedDocumentData.is_array_file, false)
+assert.ok(warningIncluded(exportedDocument.warnings, /Dify 需要 File\/Array\[File\] 变量/))
+const reimportedDocument = importDifyDsl(exportedDocument.dsl)
+assert.equal(byId(reimportedDocument.workflow, 'd').data.documentSource, '{{#tpl_p.text#}}')
+
+const sysFilesDoc = importDifyDsl({
+  version: '0.6.0',
+  kind: 'app',
+  app: { name: 'document-files' },
+  workflow: {
+    graph: {
+      nodes: [
+        { id: 's', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'start', title: '开始', variables: [{ variable: 'query', type: 'text-input', default: 'go' }] } },
+        { id: 'd', type: 'custom', position: { x: 200, y: 0 }, data: { type: 'document-extractor', title: '文档提取', variable_selector: ['sys', 'files'] } },
+        { id: 'e', type: 'custom', position: { x: 400, y: 0 }, data: { type: 'end', title: '输出', outputs: [] } },
+      ],
+      edges: [
+        { id: 's-d', source: 's', target: 'd' },
+        { id: 'd-e', source: 'd', target: 'e' },
+      ],
+    },
+  },
+})
+assert.equal(byId(sysFilesDoc.workflow, 'd').data.documentSource, '')
+assert.ok(warningIncluded(sysFilesDoc.warnings, /sys\.files/))
+
 await rm(tmpDir, { recursive: true, force: true })
 console.log('[dify-dsl-smoke] OK: import (all supported node types + tool skip), export structure, roundtrip, multi-case/legacy/error paths verified')

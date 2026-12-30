@@ -22,6 +22,7 @@ export type StudioNodeKind =
   | 'question-classifier'
   | 'parameter-extractor'
   | 'variable-aggregator'
+  | 'document-extractor'
   | 'knowledge-retrieval'
 
 export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
@@ -38,6 +39,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'question-classifier',
   'parameter-extractor',
   'variable-aggregator',
+  'document-extractor',
   'knowledge-retrieval',
 ]
 
@@ -320,6 +322,8 @@ export interface StudioNodeData {
   variables?: string[]
   /** Variable aggregator: optional grouped outputs. */
   advancedSettings?: StudioVariableAggregatorAdvancedSettings
+  /** Document extractor: template resolving to one local path or a JSON array of paths. */
+  documentSource?: string
   /** LLM node: optional explicit route override; otherwise the DSH default model is used. */
   provider?: string
   model?: string
@@ -508,6 +512,7 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   'question-classifier': '问题分类器',
   'parameter-extractor': '参数提取器',
   'variable-aggregator': '变量聚合器',
+  'document-extractor': '文档提取器',
   'knowledge-retrieval': '知识检索',
 }
 
@@ -1302,6 +1307,10 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       if (rawAdvanced !== undefined || groupEnabled || groups.length > 0) {
         nodeData.advancedSettings = { groupEnabled, groups }
       }
+    }
+    if (nodeKind === 'document-extractor') {
+      const source = boundedString(data.documentSource, 32_000)
+      nodeData.documentSource = source !== undefined ? source : '{{input}}'
     }
     if ((ERROR_HANDLING_NODE_KINDS as readonly string[]).includes(nodeKind)) {
       const retryConfig = normalizeRetryConfig(data.retryConfig ?? data.retry_config)

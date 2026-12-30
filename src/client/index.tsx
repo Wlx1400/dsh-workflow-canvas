@@ -207,6 +207,7 @@ const zh = {
   'palette.questionClassifier': '问题分类器',
   'palette.parameterExtractor': '参数提取器',
   'palette.aggregator': '变量聚合器',
+  'palette.documentExtractor': '文档提取器',
   'palette.end': '输出',
   'palette.answer': '回答',
   'palette.startDesc': '工作流入口与用户输入',
@@ -214,6 +215,7 @@ const zh = {
   'palette.questionClassifierDesc': '用 LLM 将输入分到预设类别',
   'palette.parameterExtractorDesc': '从输入中提取结构化参数',
   'palette.aggregatorDesc': '按顺序选择第一个可用变量，合并分支结果',
+  'palette.documentExtractorDesc': '从本地文本/PDF/Office 文档提取文本',
   'palette.endDesc': '将工作流结果返回给调用者',
   'palette.answerDesc': '终端输出回答文本（Chatflow 风格）',
   'palette.hint': '点击或拖拽节点到画布，拖拽圆点连线。选中节点后在右侧编辑。',
@@ -341,6 +343,10 @@ const zh = {
   'inspector.aggregatorGroupName': '分组名',
   'inspector.aggregatorGroupRemove': '删除分组',
   'inspector.aggregatorGroupHint': '分组名需以字母/下划线开头，最长 30 字符且唯一；修改分组名不会自动更新下游引用。',
+  'inspector.documentHint': '读取本地文件并提取文本。输入可解析为单个路径或 JSON 字符串数组；PDF/DOCX/XLSX/PPTX 由 DSH 本地 Python 辅助提取，文本类格式在 Node 内处理。单文件上限 20 MB；输入为空时节点成功返回空文本。',
+  'inspector.documentSource': '输入变量（本地路径或 JSON 数组）',
+  'inspector.documentSourceHint': '支持模板，如 {{input}} 或 {{#nodes.start.input#}}。结果可为单个本地路径，或 JSON 字符串数组（例如 ["C:/docs/a.pdf","C:/docs/b.docx"]）；相对路径按 Host 进程工作目录解析。',
+  'inspector.documentFormatsHint': '支持 txt/md/html/xml/log/ini/toml/代码文本，以及 json、yaml/yml、csv/tsv；另有 pdf（pypdf）、docx（python-docx）、xlsx（openpyxl）、pptx（python-pptx）。不支持 doc/xls/ppt/图片/音视频。',
   'inspector.answer': '回答内容',
   'inspector.answerHint': '支持变量（如 {{input}}、{{#nodes.<id>.text#}}）；「回答」是终端节点，没有出线；可同时存在多个回答分支。',
   'inspector.delete': '删除节点',
@@ -680,6 +686,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.questionClassifier': 'Question Classifier',
   'palette.parameterExtractor': 'Parameter Extractor',
   'palette.aggregator': 'Variable Aggregator',
+  'palette.documentExtractor': 'Document Extractor',
   'palette.end': 'Output',
   'palette.answer': 'Answer',
   'palette.startDesc': 'Workflow entry and user input',
@@ -687,6 +694,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.questionClassifierDesc': 'Classify input into preset categories with an LLM',
   'palette.parameterExtractorDesc': 'Extract structured parameters from input',
   'palette.aggregatorDesc': 'Pick the first available variable to merge branches',
+  'palette.documentExtractorDesc': 'Extract text from local text/PDF/Office documents',
   'palette.endDesc': 'Return workflow results to the caller',
   'palette.answerDesc': 'Terminal answer output (Chatflow style)',
   'palette.hint': 'Click or drag a node onto the canvas, then connect handles. Select a node to edit it on the right.',
@@ -814,6 +822,10 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.aggregatorGroupName': 'Group name',
   'inspector.aggregatorGroupRemove': 'Remove group',
   'inspector.aggregatorGroupHint': 'Group names start with a letter or underscore, are unique and at most 30 characters; renaming a group does not update downstream references.',
+  'inspector.documentHint': 'Reads local files and extracts text. The input may resolve to one path or a JSON array of paths. PDF/DOCX/XLSX/PPTX use the DSH-bundled Python helper; text-like formats are handled in Node. Each file is capped at 20 MB; an empty input succeeds with empty text.',
+  'inspector.documentSource': 'Input (local path or JSON array)',
+  'inspector.documentSourceHint': 'Supports templates such as {{input}} or {{#nodes.start.input#}}. The value may be one local path or a JSON string array (for example ["C:/docs/a.pdf","C:/docs/b.docx"]). Relative paths resolve from the Host process working directory.',
+  'inspector.documentFormatsHint': 'Supports txt/md/html/xml/log/ini/toml/code text, json, yaml/yml and csv/tsv; plus pdf (pypdf), docx (python-docx), xlsx (openpyxl) and pptx (python-pptx). doc/xls/ppt, images and audio/video are not supported.',
   'inspector.answer': 'Answer',
   'inspector.answerHint': 'Supports variables (for example {{input}}, {{#nodes.<id>.text#}}); Answer is a terminal node with no outgoing edge. Multiple answer branches are allowed.',
   'inspector.delete': 'Delete node',
@@ -1379,6 +1391,7 @@ interface NodeLabels {
   classifier: string
   extractor: string
   aggregator: string
+  documentExtractor: string
   classLabel: string
   knowledge: string
   input: string
@@ -1398,6 +1411,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   'question-classifier': 'var(--dsw-alias-state-success-primary, #3aa675)',
   'parameter-extractor': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   'variable-aggregator': 'var(--dsw-alias-state-success-primary, #3aa675)',
+  'document-extractor': 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
   'knowledge-retrieval': 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
 }
 
@@ -1415,6 +1429,7 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   'question-classifier': 'QC',
   'parameter-extractor': 'PE',
   'variable-aggregator': 'AGG',
+  'document-extractor': 'DOC',
   'knowledge-retrieval': 'KB',
 }
 
@@ -1496,6 +1511,12 @@ function makeNode(
       outputType: 'any',
       variables: [],
     }
+  } else if (kind === 'document-extractor') {
+    data = {
+      kind,
+      title: labels.documentExtractor,
+      documentSource: '{{input}}',
+    }
   } else if (kind === 'answer') {
     data = { kind, title: labels.answer, answer: '{{input}}' }
   } else if (kind === 'knowledge-retrieval') {
@@ -1540,6 +1561,7 @@ function nodePreview(data: StudioNodeData): string {
     }
     return (data.variables ?? []).join(' | ') || '—'
   }
+  if (data.kind === 'document-extractor') return data.documentSource?.trim() || '{{input}}'
   if (data.kind === 'template-transform') return data.template?.trim() || '{{input}}'
   if (data.kind === 'if-else') {
     const conditions = data.conditions ?? []
@@ -2041,6 +2063,7 @@ const nodeTypes = {
   'question-classifier': StudioNodeView,
   'parameter-extractor': StudioNodeView,
   'variable-aggregator': StudioNodeView,
+  'document-extractor': StudioNodeView,
   'knowledge-retrieval': StudioNodeView,
 }
 
@@ -2273,6 +2296,7 @@ function StudioPage({ locale }: StudioPageProps) {
       classifier: t('palette.questionClassifier'),
       extractor: t('palette.parameterExtractor'),
       aggregator: t('palette.aggregator'),
+      documentExtractor: t('palette.documentExtractor'),
       classLabel: t('inspector.classifierDefaultLabel'),
       knowledge: t('palette.knowledge'),
       input: t('run.defaultInput'),
@@ -2328,7 +2352,7 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'answer', 'end', 'knowledge-retrieval']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'document-extractor', 'answer', 'end', 'knowledge-retrieval']
     if (!templateKinds.includes(selectedData.kind)) return []
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
     if (selectedData.kind === 'llm' && selectedData.context?.enabled) {
@@ -2362,6 +2386,11 @@ function StudioPage({ locale }: StudioPageProps) {
           }
         } else {
           refs.push({ ref: `{{#nodes.${item.id}.output#}}`, label: `${title} · output` })
+        }
+      }
+      if (data.kind === 'document-extractor') {
+        for (const field of ['count', 'filenames', 'extractor']) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
         }
       }
       if (data.kind === 'http') refs.push({ ref: `{{#nodes.${item.id}.status#}}`, label: `${title} · status` })
@@ -3541,6 +3570,27 @@ function StudioPage({ locale }: StudioPageProps) {
             <option key={item.ref} value={item.ref}>{item.label}</option>
           ))}
         </datalist>
+      </div>
+    )
+  }
+
+  const renderDocumentExtractorEditor = () => {
+    if (!selectedData || selectedData.kind !== 'document-extractor') return null
+    return (
+      <div className="wfc-document-editor">
+        <p className="wfc-inspector-hint">{t('inspector.documentHint')}</p>
+        <label className="wfc-field">
+          <span>{t('inspector.documentSource')}</span>
+          <textarea
+            value={selectedData.documentSource ?? '{{input}}'}
+            onChange={(event) => updateSelectedData({ documentSource: event.target.value })}
+            rows={4}
+            placeholder="{{input}}"
+            spellCheck={false}
+          />
+          <small>{t('inspector.documentSourceHint')}</small>
+        </label>
+        <p className="wfc-inspector-hint">{t('inspector.documentFormatsHint')}</p>
       </div>
     )
   }
@@ -5185,6 +5235,7 @@ function StudioPage({ locale }: StudioPageProps) {
         { kind: 'if-else' as const, label: t('palette.ifElse'), desc: t('palette.ifElseDesc'), glyph: 'IF' },
         { kind: 'variable-assigner' as const, label: t('palette.assigner'), desc: t('palette.assignerDesc'), glyph: 'VAR' },
         { kind: 'variable-aggregator' as const, label: t('palette.aggregator'), desc: t('palette.aggregatorDesc'), glyph: 'AGG' },
+        { kind: 'document-extractor' as const, label: t('palette.documentExtractor'), desc: t('palette.documentExtractorDesc'), glyph: 'DOC' },
         { kind: 'parameter-extractor' as const, label: t('palette.parameterExtractor'), desc: t('palette.parameterExtractorDesc'), glyph: 'PE' },
       ],
     },
@@ -5515,6 +5566,7 @@ function StudioPage({ locale }: StudioPageProps) {
               {selectedData.kind === 'question-classifier' && renderClassifierEditor()}
               {selectedData.kind === 'parameter-extractor' && renderExtractorEditor()}
               {selectedData.kind === 'variable-aggregator' && renderAggregatorEditor()}
+              {selectedData.kind === 'document-extractor' && renderDocumentExtractorEditor()}
               {selectedData.kind === 'template-transform' && (
                 <label className="wfc-field">
                   <span>{t('inspector.template')}</span>

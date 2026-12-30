@@ -23,6 +23,7 @@ export type StudioNodeKind =
   | 'parameter-extractor'
   | 'variable-aggregator'
   | 'document-extractor'
+  | 'list-operator'
   | 'knowledge-retrieval'
 
 export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
@@ -40,6 +41,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'parameter-extractor',
   'variable-aggregator',
   'document-extractor',
+  'list-operator',
   'knowledge-retrieval',
 ]
 
@@ -150,6 +152,54 @@ export interface StudioParameterExtractorParameter {
 }
 
 export const STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS = 30
+
+export const STUDIO_LIST_ITEM_TYPES = ['string', 'number', 'boolean', 'file'] as const
+export type StudioListItemType = (typeof STUDIO_LIST_ITEM_TYPES)[number]
+
+export const STUDIO_LIST_STRING_OPERATORS = [
+  'contains', 'not contains', 'start with', 'end with', 'is', 'is not',
+  'empty', 'not empty', 'in', 'not in',
+] as const
+export const STUDIO_LIST_NUMBER_OPERATORS = ['=', '≠', '<', '>', '≥', '≤'] as const
+export const STUDIO_LIST_OPERATORS = [
+  ...STUDIO_LIST_STRING_OPERATORS,
+  ...STUDIO_LIST_NUMBER_OPERATORS,
+] as const
+export type StudioListOperator = (typeof STUDIO_LIST_OPERATORS)[number]
+export const STUDIO_LIST_FILE_KEYS = [
+  'name', 'type', 'extension', 'mime_type', 'url', 'related_id', 'transfer_method', 'size',
+] as const
+export const STUDIO_LIST_FILE_STRING_KEYS = [
+  'name', 'extension', 'mime_type', 'url', 'related_id',
+] as const
+export const STUDIO_LIST_FILE_ENUM_KEYS = ['type', 'transfer_method'] as const
+
+export interface StudioListFilterCondition {
+  key: string
+  operator: StudioListOperator
+  value: string
+}
+
+export interface StudioListFilter {
+  enabled: boolean
+  conditions: StudioListFilterCondition[]
+}
+
+export interface StudioListExtract {
+  enabled: boolean
+  serial: string
+}
+
+export interface StudioListOrder {
+  enabled: boolean
+  key: string
+  direction: 'asc' | 'desc'
+}
+
+export interface StudioListLimit {
+  enabled: boolean
+  size: number
+}
 
 export const STUDIO_AGGREGATOR_VALUE_TYPES = [
   'any',
@@ -324,6 +374,13 @@ export interface StudioNodeData {
   advancedSettings?: StudioVariableAggregatorAdvancedSettings
   /** Document extractor: template resolving to one local path or a JSON array of paths. */
   documentSource?: string
+  /** List operator: source template resolving to JSON array text and per-operation settings. */
+  listSource?: string
+  listItemType?: StudioListItemType
+  listFilter?: StudioListFilter
+  listExtract?: StudioListExtract
+  listOrder?: StudioListOrder
+  listLimit?: StudioListLimit
   /** LLM node: optional explicit route override; otherwise the DSH default model is used. */
   provider?: string
   model?: string
@@ -513,6 +570,7 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   'parameter-extractor': '参数提取器',
   'variable-aggregator': '变量聚合器',
   'document-extractor': '文档提取器',
+  'list-operator': '列表操作符',
   'knowledge-retrieval': '知识检索',
 }
 
@@ -989,6 +1047,40 @@ function normalizeAggregatorGroups(
   return out
 }
 
+function normalizeListConditionValue(value: unknown): string {
+  if (typeof value === 'string') return value.slice(0, 4000)
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value).slice(0, 4000)
+  if (Array.isArray(value)) {
+    return JSON.stringify(value.slice(0, 100).map((item) => (
+      typeof item === 'string' ? item : String(item)
+    ))).slice(0, 4000)
+  }
+  return ''
+}
+
+function normalizeListFilter(value: unknown): StudioListFilter {
+  if (!isRecord(value)) return { enabled: false, conditions: [] }
+  const conditions: StudioListFilterCondition[] = []
+  if (Array.isArray(value.conditions)) {
+    if (value.conditions.length > 20) {
+      throw new StudioValidationError('列表操作符过滤条件过多（上限 20）')
+    }
+    for (const raw of value.conditions) {
+      if (!isRecord(raw)) throw new StudioValidationError('列表操作符过滤条件必须是对象')
+      const operatorRaw = (boundedString(raw.operator ?? raw.comparison_operator, 40) ?? 'contains').trim()
+      if (!(STUDIO_LIST_OPERATORS as readonly string[]).includes(operatorRaw)) {
+        throw new StudioValidationError(`列表操作符不支持的比较运算符：${operatorRaw || '（空）'}`)
+      }
+      conditions.push({
+        key: (boundedString(raw.key, 100) ?? '').trim(),
+        operator: operatorRaw as StudioListOperator,
+        value: normalizeListConditionValue(raw.value),
+      })
+    }
+  }
+  return { enabled: value.enabled === true, conditions }
+}
+
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
 function normalizeHeaders(value: unknown): VariableAssignment[] {
@@ -1311,6 +1403,42 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
     if (nodeKind === 'document-extractor') {
       const source = boundedString(data.documentSource, 32_000)
       nodeData.documentSource = source !== undefined ? source : '{{input}}'
+    }
+    if (nodeKind === 'list-operator') {
+      const source = boundedString(data.listSource, 32_000)
+      nodeData.listSource = source !== undefined && source.trim() !== '' ? source : '{{input}}'
+      const typeRaw = boundedString(data.listItemType, 20) ?? 'string'
+      nodeData.listItemType = (STUDIO_LIST_ITEM_TYPES as readonly string[]).includes(typeRaw)
+        ? typeRaw as StudioListItemType
+        : 'string'
+      nodeData.listFilter = normalizeListFilter(data.listFilter)
+      const extractRaw = isRecord(data.listExtract) ? data.listExtract : {}
+      const serialRaw = extractRaw.serial
+      let serial = '1'
+      if (typeof serialRaw === 'string') {
+        if (serialRaw.trim() !== '') serial = serialRaw.slice(0, 200)
+      } else if (typeof serialRaw === 'number' && Number.isFinite(serialRaw)) {
+        serial = String(serialRaw)
+      }
+      nodeData.listExtract = { enabled: extractRaw.enabled === true, serial }
+      const orderRaw = isRecord(data.listOrder) ? data.listOrder : {}
+      let orderKey = ''
+      if (Array.isArray(orderRaw.key)) {
+        orderKey = orderRaw.key.filter((part): part is string => typeof part === 'string').slice(-1)[0] ?? ''
+      } else {
+        orderKey = (boundedString(orderRaw.key, 100) ?? '').trim()
+      }
+      nodeData.listOrder = {
+        enabled: orderRaw.enabled === true,
+        key: orderKey,
+        direction: orderRaw.direction === 'desc' ? 'desc' : 'asc',
+      }
+      const limitRaw = isRecord(data.listLimit) ? data.listLimit : {}
+      let size = 10
+      const rawSize = finiteNumber(limitRaw.size)
+      if (rawSize !== undefined) size = Math.floor(rawSize)
+      size = Math.min(100_000, Math.max(-1, size))
+      nodeData.listLimit = { enabled: limitRaw.enabled === true, size }
     }
     if ((ERROR_HANDLING_NODE_KINDS as readonly string[]).includes(nodeKind)) {
       const retryConfig = normalizeRetryConfig(data.retryConfig ?? data.retry_config)

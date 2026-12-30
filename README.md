@@ -5,7 +5,7 @@
 > 名称与商标说明：本插件已统一更名为 **DSH Workflow Canvas**；文中出现的「Dify」仅用于说明工作流 DSL 格式兼容性（Dify 为其权利人的商标），本项目与 Dify 官方无关联，也未复用其源码。
 
 
-> 当前状态（2026-12-30 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（15 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。26 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A/B/C、AI 生成 Schema 与模型变量（Block E），2026-12-30 完成 Jinja2 提示模板、上下文/引用（Block D）与视觉图片输入（Block F 部分）（见 [LLM 节点](docs/LLM-NODE.md)）；同日新增带命名输出变量的输出节点（见 [输出节点](docs/OUTPUT-NODE.md)）、问题分类器（见 [问题分类器](docs/QUESTION-CLASSIFIER.md)）、参数提取器（见 [参数提取器](docs/PARAMETER-EXTRACTOR.md)）、变量聚合器（见 [变量聚合器](docs/VARIABLE-AGGREGATOR.md)）与文档提取器（见 [文档提取器](docs/DOCUMENT-EXTRACTOR.md)）。
+> 当前状态（2026-12-30 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（16 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。27 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A/B/C、AI 生成 Schema 与模型变量（Block E），2026-12-30 完成 Jinja2 提示模板、上下文/引用（Block D）与视觉图片输入（Block F 部分）（见 [LLM 节点](docs/LLM-NODE.md)）；同日新增带命名输出变量的输出节点（见 [输出节点](docs/OUTPUT-NODE.md)）、问题分类器（见 [问题分类器](docs/QUESTION-CLASSIFIER.md)）、参数提取器（见 [参数提取器](docs/PARAMETER-EXTRACTOR.md)）、变量聚合器（见 [变量聚合器](docs/VARIABLE-AGGREGATOR.md)）、文档提取器（见 [文档提取器](docs/DOCUMENT-EXTRACTOR.md)）与列表操作符（见 [列表操作符](docs/LIST-OPERATOR.md)）。
 
 ## P1 首批进展（2026-12-28）
 
@@ -16,10 +16,11 @@
 - **参数提取器**：调用 LLM 按 JSON Schema 从文本中提取多个类型化参数；支持字符串/数字/布尔/各类数组、必填与枚举选项、输入/指令模板、共享模型变量、模型参数与本地图片视觉；输出各参数字段及 `__is_success`/`__reason`/`__usage`。详见 [docs/PARAMETER-EXTRACTOR.md](docs/PARAMETER-EXTRACTOR.md)。
 - **变量聚合器**：按候选引用顺序选择第一个已执行分支的输出，支持纯文本与 grouped 两种模式、条件分支汇合、空输出/全未命中语义与 DSL 分组往返。详见 [docs/VARIABLE-AGGREGATOR.md](docs/VARIABLE-AGGREGATOR.md)。
 - **文档提取器**：从本地路径或路径数组读取文档并提取文本；支持文本/代码/JSON/YAML/CSV/TSV（Node 内处理）以及 PDF/DOCX/XLSX/PPTX（DSH Python 辅助，依赖 pypdf/python-docx/openpyxl/python-pptx）；支持多文件数组、空输入、大小限制与明确错误码。详见 [docs/DOCUMENT-EXTRACTOR.md](docs/DOCUMENT-EXTRACTOR.md)。
+- **列表操作符**：对 JSON 数组文本按 filter → extract → order → limit 固定顺序处理；支持字符串/数字/布尔/文件元素、多条件过滤、文件字段过滤/排序、模板值与明确错误码。详见 [docs/LIST-OPERATOR.md](docs/LIST-OPERATOR.md)。
 - 新增 **Code**（Python / JavaScript，`main(inputs)`；DSH 只读沙箱 + 子进程，fail closed）与 **HTTP**（SSRF 防护、禁止私网/回环、不跟随重定向）节点。
 - **LLM 模型覆盖与变量辅助**：Inspector 可选 provider/model、温度、推理强度；LLM/模板/条件/变量赋值/HTTP 节点提供「可用变量」面板，点击复制引用。
 - **多工作流**：应用下拉切换、新建、**复制**、删除、可编辑名称；复制会生成「X 副本」并自动切换到副本（不含运行历史），原应用不变；数据存 `index.json` + `workflows/<id>.json`，旧 `workflow.json` 自动迁移；`exports/` 保存导出的 Dify DSL。
-- **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 15 类节点映射（含 Answer、问题分类器、参数提取器、变量聚合器、文档提取器、知识检索；Agent 为占位导出/简化导入，知识检索为占位导出/需重绑数据集；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/workflow-canvas/exports/*.dify.yml`。
+- **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 16 类节点映射（含 Answer、问题分类器、参数提取器、变量聚合器、文档提取器、列表操作符、知识检索；Agent 为占位导出/简化导入，知识检索为占位导出/需重绑数据集；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/workflow-canvas/exports/*.dify.yml`。
 - **Agent 节点**：通过 DSH 官方 `agents.create` + `followup` 运行真实 Agent（带工具循环、权限/审批/沙箱），可使用 preset、工作目录（cwd）、超时与步数软上限；会话按 DSH 正常会话持久化。详见 [docs/AGENT-NODE.md](docs/AGENT-NODE.md)。
 - **撤销/重做**：工具栏 ↶ / ↷ 或 `Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl/Cmd+Y`；覆盖节点/连线增删、移动、属性编辑与重命名（350 ms 防抖、最多 50 步，输入框聚焦时保留原生文本撤销）；窄面板下工具栏自动分组换行。
 - **流式运行**：`POST /workflow-canvas/run-stream`（NDJSON）逐步推送 `node-start / node-token / node-reasoning / node-end / run-end`；运行面板实时显示当前节点、节点进度与 LLM 逐 token 文本/推理过程，完成后切换到最终输出与步骤明细；`/run` 一次性接口保持兼容。详见 [docs/STREAMING.md](docs/STREAMING.md)。

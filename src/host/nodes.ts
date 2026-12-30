@@ -6,6 +6,7 @@ import { executeCode } from './code-node'
 import { executeHttp } from './http-node'
 import { executeAgentNode } from './agent-node'
 import { executeDocumentExtractor } from './document-extractor'
+import { executeListOperator } from './list-operator'
 import { createKnowledgeStore } from './knowledge'
 import { compareValues, resolveTemplate, type TemplateContext } from './template'
 import { buildJinja2Values, renderJinja2Template } from './jinja2'
@@ -817,6 +818,21 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       config: exec.config,
       source,
       ...(exec.signal ? { signal: exec.signal } : {}),
+    })
+  },
+
+  async 'list-operator'(exec) {
+    const data = exec.node.data
+    const context = templateContext(exec)
+    const source = resolveTemplate(data.listSource ?? '{{input}}', context)
+    return executeListOperator({
+      source,
+      itemType: data.listItemType ?? 'string',
+      filter: data.listFilter ?? { enabled: false, conditions: [] },
+      extract: data.listExtract ?? { enabled: false, serial: '1' },
+      order: data.listOrder ?? { enabled: false, key: '', direction: 'asc' },
+      limit: data.listLimit ?? { enabled: false, size: 10 },
+      context,
     })
   },
 

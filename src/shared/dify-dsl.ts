@@ -10,7 +10,8 @@
  *   variable-assigner (and the legacy alias `assigner`), knowledge-retrieval
  *   (lossy: local knowledge bases cannot be derived from Dify dataset_ids),
  *   question-classifier (classes map to branch handles), parameter-extractor
- *   variable-aggregator and document-extractor (local paths instead of files).
+ *   variable-aggregator, document-extractor (local paths instead of files) and
+ *   list-operator (JSON array text instead of typed arrays).
  *
  * Every other Dify node type (tool, agent-v2, iteration, loop, human-input,
  * trigger-*, ...) is skipped: the node is dropped, edges touching it are
@@ -28,6 +29,8 @@
 import {
   ERROR_HANDLING_NODE_KINDS,
   HTTP_METHODS,
+  STUDIO_LIST_ITEM_TYPES,
+  STUDIO_LIST_OPERATORS,
   STUDIO_AGGREGATOR_VALUE_TYPES,
   STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS,
   STUDIO_PARAMETER_EXTRACTOR_TYPES,
@@ -53,6 +56,9 @@ import type {
   StudioEnvironmentVariable,
   StudioAggregatorGroup,
   StudioAggregatorValueType,
+  StudioListFilterCondition,
+  StudioListItemType,
+  StudioListOperator,
   StudioNode,
   StudioNodeData,
   StudioNodeKind,
@@ -336,6 +342,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   'parameter-extractor': 'parameter-extractor',
   'variable-aggregator': 'variable-aggregator',
   'document-extractor': 'document-extractor',
+  'list-operator': 'list-operator',
   assigner: 'variable-assigner', // legacy alias
   'knowledge-retrieval': 'knowledge-retrieval',
 }
@@ -356,6 +363,7 @@ const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   'parameter-extractor': 'parameter-extractor',
   'variable-aggregator': 'variable-aggregator',
   'document-extractor': 'document-extractor',
+  'list-operator': 'list-operator',
   'knowledge-retrieval': 'knowledge-retrieval',
 }
 
@@ -1396,6 +1404,99 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         }
         break
       }
+      case 'list-operator': {
+        const rawSelector = Array.isArray(entry.data.variable)
+          ? entry.data.variable.filter((part): part is string => typeof part === 'string')
+          : []
+        let source = rawSelector.length > 0 ? selectorToRef(rawSelector, ctx) : ''
+        if (source === '') {
+          warnings.push('列表操作符缺少可映射的输入变量选择器，已回退为 {{input}}')
+          source = '{{input}}'
+        }
+        nodeData.listSource = source
+        warnings.push('列表操作符在 Studio 中要求输入解析为 JSON 数组文本；Dify 数组变量需改为 JSON 文本来源')
+        const typeAlias = (value: unknown): StudioListItemType | undefined => {
+          const text = (asString(value) ?? '').trim().toLowerCase()
+          if ((STUDIO_LIST_ITEM_TYPES as readonly string[]).includes(text)) return text as StudioListItemType
+          const match = text.match(/^array\[(string|number|boolean|file)\]$/)
+          return match ? match[1] as StudioListItemType : undefined
+        }
+        const itemType = typeAlias(entry.data.item_var_type) ?? typeAlias(entry.data.var_type)
+        nodeData.listItemType = itemType ?? 'string'
+        if (!itemType) {
+          warnings.push('列表操作符的元素类型缓存未迁移或不受支持（array[object] 也不支持），已默认按 string 处理；请在 Studio 选择元素类型')
+        }
+        const filterRaw = isRecord(entry.data.filter_by) ? entry.data.filter_by : undefined
+        const rawConditions = Array.isArray(filterRaw?.conditions) ? filterRaw.conditions : []
+        if (rawConditions.length > 20) {
+          warnings.push(`列表操作符有 ${rawConditions.length} 个过滤条件，超过上限 20，多余的已忽略`)
+        }
+        const conditions: StudioListFilterCondition[] = []
+        for (const rawCondition of rawConditions.slice(0, 20)) {
+          if (!isRecord(rawCondition)) {
+            warnings.push('列表操作符过滤条件不是对象，已跳过')
+            continue
+          }
+          const rawOperator = (asString(rawCondition.comparison_operator) ?? asString(rawCondition.operator) ?? 'contains').trim()
+          const operator: StudioListOperator = (STUDIO_LIST_OPERATORS as readonly string[]).includes(rawOperator)
+            ? rawOperator as StudioListOperator
+            : 'contains'
+          if (rawOperator !== operator) {
+            warnings.push(`列表操作符的比较运算符「${rawOperator || '(空)'}」不支持，已按 contains 导入`)
+          }
+          const rawValue = rawCondition.value
+          let value = ''
+          if (typeof rawValue === 'string') {
+            value = convertImportText(rawValue, ctx)
+          } else if (typeof rawValue === 'number' || typeof rawValue === 'boolean') {
+            value = String(rawValue)
+          } else if (Array.isArray(rawValue)) {
+            value = JSON.stringify(rawValue.slice(0, 100).map((item) => (
+              typeof item === 'string' ? convertImportText(item, ctx) : String(item)
+            )))
+          }
+          conditions.push({
+            key: (asString(rawCondition.key) ?? '').trim(),
+            operator,
+            value,
+          })
+        }
+        nodeData.listFilter = { enabled: filterRaw?.enabled === true, conditions }
+        const extractRaw = isRecord(entry.data.extract_by) ? entry.data.extract_by : undefined
+        let serial = '1'
+        if (typeof extractRaw?.serial === 'string' && extractRaw.serial.trim() !== '') {
+          serial = convertImportText(extractRaw.serial, ctx)
+        } else if (typeof extractRaw?.serial === 'number') {
+          serial = String(extractRaw.serial)
+        }
+        nodeData.listExtract = { enabled: extractRaw?.enabled === true, serial }
+        const orderRaw = isRecord(entry.data.order_by) ? entry.data.order_by : undefined
+        let orderKey = ''
+        if (Array.isArray(orderRaw?.key)) {
+          orderKey = orderRaw.key.filter((part): part is string => typeof part === 'string').slice(-1)[0] ?? ''
+        } else {
+          orderKey = (asString(orderRaw?.key) ?? '').trim()
+        }
+        const directionRaw = (asString(orderRaw?.value) ?? asString(orderRaw?.direction) ?? 'asc').trim().toLowerCase()
+        nodeData.listOrder = {
+          enabled: orderRaw?.enabled === true,
+          key: orderKey.slice(0, 100),
+          direction: directionRaw === 'desc' ? 'desc' : 'asc',
+        }
+        const limitRaw = isRecord(entry.data.limit) ? entry.data.limit : undefined
+        let size = 10
+        const rawSize = asFiniteNumber(limitRaw?.size)
+        if (rawSize !== undefined) size = Math.floor(rawSize)
+        else if (limitRaw?.enabled === true) {
+          size = -1
+          warnings.push('列表操作符 limit 已启用但缺少 size，按不限制（-1）导入')
+        }
+        nodeData.listLimit = {
+          enabled: limitRaw?.enabled === true,
+          size: Math.min(100_000, Math.max(-1, size)),
+        }
+        break
+      }
       case 'agent': {
         const { system, user } = convertLlmPromptTemplate(entry.data.prompt_template, warnings)
         if (system.length > 0) nodeData.systemPrompt = convertImportText(system.join('\n\n'), ctx)
@@ -2323,6 +2424,87 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         })
         break
       }
+      case 'list-operator': {
+        const label = `列表操作符「${data.title || node.id}」`
+        const selector = refToSelector(data.listSource ?? '{{input}}')
+        if (!selector) {
+          warnings.push(`${label}的输入来源不是单一引用（当前为 JSON 数组文本），导出为空 variable_selector，Dify 侧需重新选择数组变量`)
+        }
+        const itemType = data.listItemType ?? 'string'
+        const conditions = (data.listFilter?.conditions ?? []).map((condition) => {
+          let value: unknown
+          if (itemType === 'boolean') {
+            const lowered = condition.value.trim().toLowerCase()
+            if (lowered === 'true') value = true
+            else if (lowered === 'false') value = false
+            else {
+              value = convertExportText(condition.value)
+              warnings.push(`${label}的布尔过滤值「${condition.value}」不是 true/false，已按字符串导出`)
+            }
+          } else if (
+            itemType === 'file'
+            && (condition.key === 'type' || condition.key === 'transfer_method')
+            && (condition.operator === 'in' || condition.operator === 'not in')
+          ) {
+            const trimmed = condition.value.trim()
+            let list: string[] | undefined
+            if (trimmed.startsWith('[')) {
+              try {
+                const parsed: unknown = JSON.parse(trimmed)
+                if (Array.isArray(parsed) && parsed.every((entry) => typeof entry === 'string')) {
+                  list = parsed as string[]
+                }
+              } catch {
+                // Fall through to comma-separated parsing below.
+              }
+            }
+            if (!list) {
+              list = trimmed === '' ? [] : trimmed.split(',').map((entry) => entry.trim()).filter((entry) => entry !== '')
+            }
+            value = list.map((entry) => convertExportText(entry))
+          } else {
+            value = convertExportText(condition.value)
+          }
+          return {
+            key: condition.key,
+            comparison_operator: condition.operator,
+            value,
+          }
+        })
+        if (conditions.length > 1) {
+          warnings.push(`${label}有 ${conditions.length} 个过滤条件：Dify 运行时会全部应用，但编辑器可能只显示第一条`)
+        }
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            variable: selector ?? [],
+            var_type: `array[${itemType}]`,
+            item_var_type: itemType,
+            filter_by: {
+              enabled: data.listFilter?.enabled === true,
+              conditions,
+            },
+            extract_by: {
+              enabled: data.listExtract?.enabled === true,
+              serial: convertExportText(data.listExtract?.serial ?? '1'),
+            },
+            order_by: {
+              enabled: data.listOrder?.enabled === true,
+              key: data.listOrder?.key ?? '',
+              value: data.listOrder?.direction === 'desc' ? 'desc' : 'asc',
+            },
+            limit: {
+              enabled: data.listLimit?.enabled === true,
+              size: data.listLimit?.size ?? 10,
+            },
+          },
+        })
+        warnings.push(`${label}的数组在 Studio 中以 JSON 文本传递；导出后请在 Dify 侧重新选择数组变量并核对元素类型`)
+        break
+      }
       case 'knowledge-retrieval': {
         const topK = typeof data.topK === 'number' ? data.topK : 3
         const scoreThreshold = typeof data.scoreThreshold === 'number' ? data.scoreThreshold : 0
@@ -2371,6 +2553,6 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       graph: { nodes, edges },
     },
   }
-  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier、parameter-extractor、variable-aggregator 与 document-extractor 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
+  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier、parameter-extractor、variable-aggregator、document-extractor 与 list-operator 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
   return { dsl, warnings }
 }

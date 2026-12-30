@@ -29,6 +29,12 @@ import {
   STUDIO_AGGREGATOR_MAX_VARIABLES,
   STUDIO_AGGREGATOR_VALUE_TYPES,
   STUDIO_DEFAULT_VALUE_TYPES,
+  STUDIO_LIST_FILE_ENUM_KEYS,
+  STUDIO_LIST_FILE_KEYS,
+  STUDIO_LIST_FILE_STRING_KEYS,
+  STUDIO_LIST_ITEM_TYPES,
+  STUDIO_LIST_NUMBER_OPERATORS,
+  STUDIO_LIST_STRING_OPERATORS,
   STUDIO_NODE_KINDS,
   STUDIO_OUTPUT_VALUE_TYPES,
   STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS,
@@ -49,6 +55,9 @@ import {
   type StudioAggregatorValueType,
   type StudioEnvironmentVariable,
   type StudioErrorStrategy,
+  type StudioListFilterCondition,
+  type StudioListItemType,
+  type StudioListOperator,
   type StudioModelVariableParams,
   type StudioModelVariableValue,
   type StudioNodeData,
@@ -153,6 +162,27 @@ function ParameterOptionsInput({
   )
 }
 
+function listOperatorOptions(itemType: StudioListItemType, key = ''): readonly StudioListOperator[] {
+  if (itemType === 'string') return STUDIO_LIST_STRING_OPERATORS
+  if (itemType === 'number') return STUDIO_LIST_NUMBER_OPERATORS
+  if (itemType === 'boolean') return ['is', 'is not']
+  if ((STUDIO_LIST_FILE_ENUM_KEYS as readonly string[]).includes(key)) return ['in', 'not in']
+  if (key === 'size') return STUDIO_LIST_NUMBER_OPERATORS
+  if ((STUDIO_LIST_FILE_STRING_KEYS as readonly string[]).includes(key) || key === '') {
+    return STUDIO_LIST_STRING_OPERATORS
+  }
+  return STUDIO_LIST_STRING_OPERATORS
+}
+
+function defaultListCondition(itemType: StudioListItemType): StudioListFilterCondition {
+  const key = itemType === 'file' ? 'name' : ''
+  return {
+    key,
+    operator: listOperatorOptions(itemType, key)[0] as StudioListOperator,
+    value: itemType === 'boolean' ? 'false' : '',
+  }
+}
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -208,6 +238,7 @@ const zh = {
   'palette.parameterExtractor': '参数提取器',
   'palette.aggregator': '变量聚合器',
   'palette.documentExtractor': '文档提取器',
+  'palette.listOperator': '列表操作符',
   'palette.end': '输出',
   'palette.answer': '回答',
   'palette.startDesc': '工作流入口与用户输入',
@@ -216,6 +247,7 @@ const zh = {
   'palette.parameterExtractorDesc': '从输入中提取结构化参数',
   'palette.aggregatorDesc': '按顺序选择第一个可用变量，合并分支结果',
   'palette.documentExtractorDesc': '从本地文本/PDF/Office 文档提取文本',
+  'palette.listOperatorDesc': '过滤、提取、排序或截取数组',
   'palette.endDesc': '将工作流结果返回给调用者',
   'palette.answerDesc': '终端输出回答文本（Chatflow 风格）',
   'palette.hint': '点击或拖拽节点到画布，拖拽圆点连线。选中节点后在右侧编辑。',
@@ -347,6 +379,37 @@ const zh = {
   'inspector.documentSource': '输入变量（本地路径或 JSON 数组）',
   'inspector.documentSourceHint': '支持模板，如 {{input}} 或 {{#nodes.start.input#}}。结果可为单个本地路径，或 JSON 字符串数组（例如 ["C:/docs/a.pdf","C:/docs/b.docx"]）；相对路径按 Host 进程工作目录解析。',
   'inspector.documentFormatsHint': '支持 txt/md/html/xml/log/ini/toml/代码文本，以及 json、yaml/yml、csv/tsv；另有 pdf（pypdf）、docx（python-docx）、xlsx（openpyxl）、pptx（python-pptx）。不支持 doc/xls/ppt/图片/音视频。',
+  'inspector.listHint': '输入需解析为 JSON 数组文本。按 过滤 → 取第 N 项 → 排序 → 取前 N 项 的顺序处理；空数组会跳过全部操作。元素类型决定严格校验与可用运算符。',
+  'inspector.listSource': '输入变量（JSON 数组）',
+  'inspector.listSourceHint': '支持模板，如 {{input}} 或 {{#nodes.<id>.result#}}；解析结果必须是 JSON 数组文本。',
+  'inspector.listItemType': '元素类型',
+  'inspector.listItemTypeHint': '运行时按该类型严格校验数组元素，不匹配返回 LIST_SOURCE_TYPE_MISMATCH。',
+  'inspector.listFilter': '过滤条件',
+  'inspector.listFilterEnabled': '启用过滤',
+  'inspector.listFilterAdd': '+ 添加条件',
+  'inspector.listFilterRemove': '删除',
+  'inspector.listFilterKey': '文件字段',
+  'inspector.listFilterOperator': '运算符',
+  'inspector.listFilterValue': '比较值',
+  'inspector.listFilterEmpty': '启用过滤但未配置条件时，结果为空数组（与参考实现一致）。',
+  'inspector.listConditionValuePlaceholder': '比较值（支持变量）',
+  'inspector.listFileListPlaceholder': '列表值，如 ["image"] 或 image,document',
+  'inspector.listExtract': '取第 N 项',
+  'inspector.listExtractEnabled': '启用取第 N 项',
+  'inspector.listExtractSerial': '序号（1 起，支持模板）',
+  'inspector.listExtractHint': '在过滤之后、排序/截取之前取单项；越界或非法序号返回 LIST_INVALID_INDEX。',
+  'inspector.listOrder': '排序',
+  'inspector.listOrderEnabled': '启用排序',
+  'inspector.listOrderDirection': '方向',
+  'inspector.listOrderAsc': '升序',
+  'inspector.listOrderDesc': '降序',
+  'inspector.listOrderKey': '文件字段',
+  'inspector.listOrderHint': '字符串按 Unicode 码点，数字/布尔按值；文件数组按选定字段。',
+  'inspector.listLimit': '取前 N 项',
+  'inspector.listLimitEnabled': '启用取前 N 项',
+  'inspector.listLimitSize': '数量',
+  'inspector.listLimitHint': '0 返回空数组；负值不限制。',
+  'inspector.listOutputHint': '输出：result（JSON 数组文本，等于主输出）、first_record、last_record、count。空数组的 first_record/last_record 为空字符串。',
   'inspector.answer': '回答内容',
   'inspector.answerHint': '支持变量（如 {{input}}、{{#nodes.<id>.text#}}）；「回答」是终端节点，没有出线；可同时存在多个回答分支。',
   'inspector.delete': '删除节点',
@@ -687,6 +750,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.parameterExtractor': 'Parameter Extractor',
   'palette.aggregator': 'Variable Aggregator',
   'palette.documentExtractor': 'Document Extractor',
+  'palette.listOperator': 'List Operator',
   'palette.end': 'Output',
   'palette.answer': 'Answer',
   'palette.startDesc': 'Workflow entry and user input',
@@ -695,6 +759,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.parameterExtractorDesc': 'Extract structured parameters from input',
   'palette.aggregatorDesc': 'Pick the first available variable to merge branches',
   'palette.documentExtractorDesc': 'Extract text from local text/PDF/Office documents',
+  'palette.listOperatorDesc': 'Filter, extract, sort or limit arrays',
   'palette.endDesc': 'Return workflow results to the caller',
   'palette.answerDesc': 'Terminal answer output (Chatflow style)',
   'palette.hint': 'Click or drag a node onto the canvas, then connect handles. Select a node to edit it on the right.',
@@ -826,6 +891,37 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.documentSource': 'Input (local path or JSON array)',
   'inspector.documentSourceHint': 'Supports templates such as {{input}} or {{#nodes.start.input#}}. The value may be one local path or a JSON string array (for example ["C:/docs/a.pdf","C:/docs/b.docx"]). Relative paths resolve from the Host process working directory.',
   'inspector.documentFormatsHint': 'Supports txt/md/html/xml/log/ini/toml/code text, json, yaml/yml and csv/tsv; plus pdf (pypdf), docx (python-docx), xlsx (openpyxl) and pptx (python-pptx). doc/xls/ppt, images and audio/video are not supported.',
+  'inspector.listHint': 'The input must resolve to JSON array text. Operations run in the order filter → extract Nth → sort → take first N; an empty array skips all operations. The item type controls strict validation and which operators are available.',
+  'inspector.listSource': 'Input (JSON array)',
+  'inspector.listSourceHint': 'Supports templates such as {{input}} or {{#nodes.<id>.result#}}; the resolved value must be JSON array text.',
+  'inspector.listItemType': 'Item type',
+  'inspector.listItemTypeHint': 'Elements are strictly validated against this type at run time; mismatches return LIST_SOURCE_TYPE_MISMATCH.',
+  'inspector.listFilter': 'Filter conditions',
+  'inspector.listFilterEnabled': 'Enable filter',
+  'inspector.listFilterAdd': '+ Add condition',
+  'inspector.listFilterRemove': 'Remove',
+  'inspector.listFilterKey': 'File field',
+  'inspector.listFilterOperator': 'Operator',
+  'inspector.listFilterValue': 'Value',
+  'inspector.listFilterEmpty': 'With filtering enabled and no conditions, the result is empty (same as the reference implementation).',
+  'inspector.listConditionValuePlaceholder': 'Value (variables supported)',
+  'inspector.listFileListPlaceholder': 'List value, e.g. ["image"] or image,document',
+  'inspector.listExtract': 'Extract item',
+  'inspector.listExtractEnabled': 'Enable extract Nth',
+  'inspector.listExtractSerial': 'Index (1-based, variables supported)',
+  'inspector.listExtractHint': 'Runs after filtering and before sorting/limiting; out-of-range or invalid indexes return LIST_INVALID_INDEX.',
+  'inspector.listOrder': 'Sort',
+  'inspector.listOrderEnabled': 'Enable sort',
+  'inspector.listOrderDirection': 'Direction',
+  'inspector.listOrderAsc': 'Ascending',
+  'inspector.listOrderDesc': 'Descending',
+  'inspector.listOrderKey': 'File field',
+  'inspector.listOrderHint': 'Strings sort by Unicode code point; numbers and booleans by value; file arrays by the selected field.',
+  'inspector.listLimit': 'Take first N',
+  'inspector.listLimitEnabled': 'Enable top N',
+  'inspector.listLimitSize': 'Count',
+  'inspector.listLimitHint': '0 returns an empty array; a negative value disables the limit.',
+  'inspector.listOutputHint': 'Outputs: result (JSON array text, same as primary output), first_record, last_record, count. For an empty array first_record/last_record are empty strings.',
   'inspector.answer': 'Answer',
   'inspector.answerHint': 'Supports variables (for example {{input}}, {{#nodes.<id>.text#}}); Answer is a terminal node with no outgoing edge. Multiple answer branches are allowed.',
   'inspector.delete': 'Delete node',
@@ -1392,6 +1488,7 @@ interface NodeLabels {
   extractor: string
   aggregator: string
   documentExtractor: string
+  listOperator: string
   classLabel: string
   knowledge: string
   input: string
@@ -1412,6 +1509,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   'parameter-extractor': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   'variable-aggregator': 'var(--dsw-alias-state-success-primary, #3aa675)',
   'document-extractor': 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
+  'list-operator': 'var(--dsw-alias-button-info-fill, #4d7cff)',
   'knowledge-retrieval': 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
 }
 
@@ -1430,6 +1528,7 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   'parameter-extractor': 'PE',
   'variable-aggregator': 'AGG',
   'document-extractor': 'DOC',
+  'list-operator': 'LIST',
   'knowledge-retrieval': 'KB',
 }
 
@@ -1517,6 +1616,17 @@ function makeNode(
       title: labels.documentExtractor,
       documentSource: '{{input}}',
     }
+  } else if (kind === 'list-operator') {
+    data = {
+      kind,
+      title: labels.listOperator,
+      listSource: '{{input}}',
+      listItemType: 'string',
+      listFilter: { enabled: false, conditions: [] },
+      listExtract: { enabled: false, serial: '1' },
+      listOrder: { enabled: false, key: '', direction: 'asc' },
+      listLimit: { enabled: false, size: 10 },
+    }
   } else if (kind === 'answer') {
     data = { kind, title: labels.answer, answer: '{{input}}' }
   } else if (kind === 'knowledge-retrieval') {
@@ -1562,6 +1672,14 @@ function nodePreview(data: StudioNodeData): string {
     return (data.variables ?? []).join(' | ') || '—'
   }
   if (data.kind === 'document-extractor') return data.documentSource?.trim() || '{{input}}'
+  if (data.kind === 'list-operator') {
+    const parts = [data.listSource?.trim() || '{{input}}']
+    if (data.listFilter?.enabled) parts.push(`filter ${data.listFilter.conditions.length}`)
+    if (data.listExtract?.enabled) parts.push(`#${data.listExtract.serial}`)
+    if (data.listOrder?.enabled) parts.push(data.listOrder.direction === 'desc' ? 'sort ↓' : 'sort ↑')
+    if (data.listLimit?.enabled) parts.push(`top ${data.listLimit.size}`)
+    return parts.join(' · ')
+  }
   if (data.kind === 'template-transform') return data.template?.trim() || '{{input}}'
   if (data.kind === 'if-else') {
     const conditions = data.conditions ?? []
@@ -2064,6 +2182,7 @@ const nodeTypes = {
   'parameter-extractor': StudioNodeView,
   'variable-aggregator': StudioNodeView,
   'document-extractor': StudioNodeView,
+  'list-operator': StudioNodeView,
   'knowledge-retrieval': StudioNodeView,
 }
 
@@ -2297,6 +2416,7 @@ function StudioPage({ locale }: StudioPageProps) {
       extractor: t('palette.parameterExtractor'),
       aggregator: t('palette.aggregator'),
       documentExtractor: t('palette.documentExtractor'),
+      listOperator: t('palette.listOperator'),
       classLabel: t('inspector.classifierDefaultLabel'),
       knowledge: t('palette.knowledge'),
       input: t('run.defaultInput'),
@@ -2352,7 +2472,7 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'document-extractor', 'answer', 'end', 'knowledge-retrieval']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'document-extractor', 'list-operator', 'answer', 'end', 'knowledge-retrieval']
     if (!templateKinds.includes(selectedData.kind)) return []
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
     if (selectedData.kind === 'llm' && selectedData.context?.enabled) {
@@ -2390,6 +2510,11 @@ function StudioPage({ locale }: StudioPageProps) {
       }
       if (data.kind === 'document-extractor') {
         for (const field of ['count', 'filenames', 'extractor']) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
+        }
+      }
+      if (data.kind === 'list-operator') {
+        for (const field of ['result', 'first_record', 'last_record', 'count']) {
           refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
         }
       }
@@ -3591,6 +3716,278 @@ function StudioPage({ locale }: StudioPageProps) {
           <small>{t('inspector.documentSourceHint')}</small>
         </label>
         <p className="wfc-inspector-hint">{t('inspector.documentFormatsHint')}</p>
+      </div>
+    )
+  }
+
+  const renderListOperatorEditor = () => {
+    if (!selectedData || selectedData.kind !== 'list-operator') return null
+    const itemType = selectedData.listItemType ?? 'string'
+    const filter = selectedData.listFilter ?? { enabled: false, conditions: [] }
+    const extract = selectedData.listExtract ?? { enabled: false, serial: '1' }
+    const order = selectedData.listOrder ?? { enabled: false, key: '', direction: 'asc' as const }
+    const limit = selectedData.listLimit ?? { enabled: false, size: 10 }
+    const conditions = filter.conditions ?? []
+    const setFilter = (next: typeof filter): void => updateSelectedData({ listFilter: next })
+    const setOrder = (next: typeof order): void => updateSelectedData({ listOrder: next })
+    const changeCondition = (index: number, patch: Partial<StudioListFilterCondition>): void => {
+      setFilter({
+        ...filter,
+        conditions: conditions.map((condition, current) => (
+          current === index ? { ...condition, ...patch } : condition
+        )),
+      })
+    }
+    const changeFileKey = (index: number, key: string): void => {
+      const current = conditions[index]
+      if (!current) return
+      const allowed = listOperatorOptions('file', key)
+      changeCondition(index, {
+        key,
+        ...(allowed.includes(current.operator) ? {} : { operator: allowed[0] as StudioListOperator }),
+      })
+    }
+    const changeItemType = (nextType: StudioListItemType): void => {
+      const nextKey = nextType === 'file'
+        ? ((STUDIO_LIST_FILE_KEYS as readonly string[]).includes(order.key) ? order.key : 'name')
+        : ''
+      updateSelectedData({
+        listItemType: nextType,
+        listFilter: { enabled: filter.enabled, conditions: [defaultListCondition(nextType)] },
+        listOrder: { ...order, key: nextKey },
+      })
+    }
+    const toggleFilter = (enabled: boolean): void => {
+      setFilter({
+        enabled,
+        conditions: enabled && conditions.length === 0 ? [defaultListCondition(itemType)] : conditions,
+      })
+    }
+    const addCondition = (): void => {
+      setFilter({ ...filter, conditions: [...conditions, defaultListCondition(itemType)] })
+    }
+    const removeCondition = (index: number): void => {
+      setFilter({ ...filter, conditions: conditions.filter((_, current) => current !== index) })
+    }
+    const conditionValuePlaceholder = (condition: StudioListFilterCondition): string => {
+      if (itemType === 'file' && (STUDIO_LIST_FILE_ENUM_KEYS as readonly string[]).includes(condition.key)) {
+        return t('inspector.listFileListPlaceholder')
+      }
+      if ((itemType === 'number' || (itemType === 'file' && condition.key === 'size'))) return '3'
+      return t('inspector.listConditionValuePlaceholder')
+    }
+    return (
+      <div className="wfc-list-editor">
+        <p className="wfc-inspector-hint">{t('inspector.listHint')}</p>
+        <label className="wfc-field">
+          <span>{t('inspector.listSource')}</span>
+          <input
+            value={selectedData.listSource ?? '{{input}}'}
+            onChange={(event) => updateSelectedData({ listSource: event.target.value })}
+            placeholder="{{input}}"
+            spellCheck={false}
+          />
+          <small>{t('inspector.listSourceHint')}</small>
+        </label>
+        <label className="wfc-field">
+          <span>{t('inspector.listItemType')}</span>
+          <select
+            value={itemType}
+            onChange={(event) => changeItemType(event.target.value as StudioListItemType)}
+          >
+            {STUDIO_LIST_ITEM_TYPES.map((type) => (
+              <option key={type} value={type}>{type}</option>
+            ))}
+          </select>
+          <small>{t('inspector.listItemTypeHint')}</small>
+        </label>
+        <div className="wfc-list-section">
+          <label className="wfc-field wfc-check">
+            <input
+              type="checkbox"
+              checked={filter.enabled === true}
+              onChange={(event) => toggleFilter(event.target.checked)}
+            />
+            <span>{t('inspector.listFilterEnabled')}</span>
+          </label>
+          {filter.enabled && (
+            <>
+              {conditions.length === 0 && (
+                <p className="wfc-output-empty">{t('inspector.listFilterEmpty')}</p>
+              )}
+              <div className="wfc-list-conditions">
+                {conditions.map((condition, index) => {
+                  const operators = listOperatorOptions(itemType, condition.key)
+                  return (
+                    <div className="wfc-list-condition" key={index}>
+                      {itemType === 'file' && (
+                        <label className="wfc-field wfc-list-cond-field">
+                          <span>{t('inspector.listFilterKey')}</span>
+                          <select
+                            value={condition.key || 'name'}
+                            onChange={(event) => changeFileKey(index, event.target.value)}
+                          >
+                            {STUDIO_LIST_FILE_KEYS.map((key) => (
+                              <option key={key} value={key}>{key}</option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      <label className="wfc-field wfc-list-cond-field">
+                        <span>{t('inspector.listFilterOperator')}</span>
+                        <select
+                          value={condition.operator}
+                          onChange={(event) => changeCondition(index, { operator: event.target.value as StudioListOperator })}
+                        >
+                          {operators.map((operator) => (
+                            <option key={operator} value={operator}>{operator}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="wfc-field wfc-list-cond-field">
+                        <span>{t('inspector.listFilterValue')}</span>
+                        {itemType === 'boolean' ? (
+                          <select
+                            value={condition.value}
+                            onChange={(event) => changeCondition(index, { value: event.target.value })}
+                          >
+                            <option value="true">true</option>
+                            <option value="false">false</option>
+                            {condition.value !== 'true' && condition.value !== 'false' && (
+                              <option value={condition.value}>{condition.value || '（空）'}</option>
+                            )}
+                          </select>
+                        ) : (
+                          <input
+                            value={condition.value}
+                            onChange={(event) => changeCondition(index, { value: event.target.value })}
+                            placeholder={conditionValuePlaceholder(condition)}
+                            spellCheck={false}
+                          />
+                        )}
+                      </label>
+                      <button
+                        type="button"
+                        className="wfc-btn is-ghost wfc-msg-action wfc-list-cond-remove"
+                        onClick={() => removeCondition(index)}
+                        title={t('inspector.listFilterRemove')}
+                      >
+                        {t('inspector.listFilterRemove')}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="wfc-msg-add">
+                <button type="button" className="wfc-btn is-ghost" onClick={addCondition}>
+                  {t('inspector.listFilterAdd')}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+        <div className="wfc-list-section">
+          <label className="wfc-field wfc-check">
+            <input
+              type="checkbox"
+              checked={extract.enabled === true}
+              onChange={(event) => updateSelectedData({
+                listExtract: { ...extract, enabled: event.target.checked },
+              })}
+            />
+            <span>{t('inspector.listExtractEnabled')}</span>
+          </label>
+          {extract.enabled && (
+            <label className="wfc-field">
+              <span>{t('inspector.listExtractSerial')}</span>
+              <input
+                value={extract.serial}
+                onChange={(event) => updateSelectedData({
+                  listExtract: { ...extract, serial: event.target.value },
+                })}
+                placeholder="1"
+                spellCheck={false}
+              />
+              <small>{t('inspector.listExtractHint')}</small>
+            </label>
+          )}
+        </div>
+        <div className="wfc-list-section">
+          <label className="wfc-field wfc-check">
+            <input
+              type="checkbox"
+              checked={order.enabled === true}
+              onChange={(event) => setOrder({ ...order, enabled: event.target.checked })}
+            />
+            <span>{t('inspector.listOrderEnabled')}</span>
+          </label>
+          {order.enabled && (
+            <>
+              <div className="wfc-list-order-fields">
+                {itemType === 'file' && (
+                  <label className="wfc-field">
+                    <span>{t('inspector.listOrderKey')}</span>
+                    <select
+                      value={order.key || 'name'}
+                      onChange={(event) => setOrder({ ...order, key: event.target.value })}
+                    >
+                      {STUDIO_LIST_FILE_KEYS.map((key) => (
+                        <option key={key} value={key}>{key}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label className="wfc-field">
+                  <span>{t('inspector.listOrderDirection')}</span>
+                  <select
+                    value={order.direction}
+                    onChange={(event) => setOrder({
+                      ...order,
+                      direction: event.target.value === 'desc' ? 'desc' : 'asc',
+                    })}
+                  >
+                    <option value="asc">{t('inspector.listOrderAsc')}</option>
+                    <option value="desc">{t('inspector.listOrderDesc')}</option>
+                  </select>
+                </label>
+              </div>
+              <small className="wfc-list-hint">{t('inspector.listOrderHint')}</small>
+            </>
+          )}
+        </div>
+        <div className="wfc-list-section">
+          <label className="wfc-field wfc-check">
+            <input
+              type="checkbox"
+              checked={limit.enabled === true}
+              onChange={(event) => updateSelectedData({
+                listLimit: { ...limit, enabled: event.target.checked },
+              })}
+            />
+            <span>{t('inspector.listLimitEnabled')}</span>
+          </label>
+          {limit.enabled && (
+            <label className="wfc-field">
+              <span>{t('inspector.listLimitSize')}</span>
+              <input
+                type="number"
+                min={-1}
+                max={100000}
+                step={1}
+                value={limit.size}
+                onChange={(event) => {
+                  const raw = event.target.value
+                  const value = raw === '' ? 10 : Number(raw)
+                  updateSelectedData({
+                    listLimit: { ...limit, size: Number.isFinite(value) ? Math.floor(value) : 10 },
+                  })
+                }}
+              />
+              <small>{t('inspector.listLimitHint')}</small>
+            </label>
+          )}
+        </div>
+        <p className="wfc-inspector-hint">{t('inspector.listOutputHint')}</p>
       </div>
     )
   }
@@ -5236,6 +5633,7 @@ function StudioPage({ locale }: StudioPageProps) {
         { kind: 'variable-assigner' as const, label: t('palette.assigner'), desc: t('palette.assignerDesc'), glyph: 'VAR' },
         { kind: 'variable-aggregator' as const, label: t('palette.aggregator'), desc: t('palette.aggregatorDesc'), glyph: 'AGG' },
         { kind: 'document-extractor' as const, label: t('palette.documentExtractor'), desc: t('palette.documentExtractorDesc'), glyph: 'DOC' },
+        { kind: 'list-operator' as const, label: t('palette.listOperator'), desc: t('palette.listOperatorDesc'), glyph: 'LIST' },
         { kind: 'parameter-extractor' as const, label: t('palette.parameterExtractor'), desc: t('palette.parameterExtractorDesc'), glyph: 'PE' },
       ],
     },
@@ -5567,6 +5965,7 @@ function StudioPage({ locale }: StudioPageProps) {
               {selectedData.kind === 'parameter-extractor' && renderExtractorEditor()}
               {selectedData.kind === 'variable-aggregator' && renderAggregatorEditor()}
               {selectedData.kind === 'document-extractor' && renderDocumentExtractorEditor()}
+              {selectedData.kind === 'list-operator' && renderListOperatorEditor()}
               {selectedData.kind === 'template-transform' && (
                 <label className="wfc-field">
                   <span>{t('inspector.template')}</span>

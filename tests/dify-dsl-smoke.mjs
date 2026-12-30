@@ -1241,5 +1241,162 @@ const sysFilesDoc = importDifyDsl({
 assert.equal(byId(sysFilesDoc.workflow, 'd').data.documentSource, '')
 assert.ok(warningIncluded(sysFilesDoc.warnings, /sys\.files/))
 
+// ---------------------------------------------------------------------------
+// List operator: selectors, multi-condition filters, operation configs and
+// number/boolean/file value conversions.
+// ---------------------------------------------------------------------------
+const listDifyDsl = {
+  version: '0.6.0',
+  kind: 'app',
+  app: { name: 'list' },
+  workflow: {
+    graph: {
+      nodes: [
+        { id: 's', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'start', title: '开始', variables: [{ variable: 'query', type: 'text-input', default: '["b","a"]' }] } },
+        {
+          id: 'op', type: 'custom', position: { x: 200, y: 0 },
+          data: {
+            type: 'list-operator', title: '列表操作',
+            variable: ['sys', 'query'],
+            var_type: 'array[string]', item_var_type: 'string',
+            filter_by: {
+              enabled: true,
+              conditions: [
+                { key: '', comparison_operator: 'contains', value: 'a' },
+                { key: '', comparison_operator: 'not contains', value: 'z' },
+              ],
+            },
+            extract_by: { enabled: true, serial: '1' },
+            order_by: { enabled: true, key: '', value: 'desc' },
+            limit: { enabled: true, size: 5 },
+          },
+        },
+        { id: 'e', type: 'custom', position: { x: 400, y: 0 }, data: { type: 'end', title: '输出', outputs: [] } },
+      ],
+      edges: [
+        { id: 's-op', source: 's', target: 'op' },
+        { id: 'op-e', source: 'op', target: 'e' },
+      ],
+    },
+  },
+}
+const importedList = importDifyDsl(listDifyDsl)
+assert.ok(warningIncluded(importedList.warnings, /JSON 数组文本/))
+const listNode = byId(importedList.workflow, 'op').data
+assert.equal(listNode.listSource, '{{input}}')
+assert.equal(listNode.listItemType, 'string')
+assert.deepEqual(listNode.listFilter, {
+  enabled: true,
+  conditions: [
+    { key: '', operator: 'contains', value: 'a' },
+    { key: '', operator: 'not contains', value: 'z' },
+  ],
+})
+assert.deepEqual(listNode.listExtract, { enabled: true, serial: '1' })
+assert.deepEqual(listNode.listOrder, { enabled: true, key: '', direction: 'desc' })
+assert.deepEqual(listNode.listLimit, { enabled: true, size: 5 })
+
+const exportedList = exportDifyDsl(importedList.workflow)
+const exportedListNode = exportedList.dsl.workflow.graph.nodes.find((n) => n.id === 'op').data
+assert.equal(exportedListNode.type, 'list-operator')
+assert.deepEqual(exportedListNode.variable, ['sys', 'query'])
+assert.equal(exportedListNode.var_type, 'array[string]')
+assert.equal(exportedListNode.item_var_type, 'string')
+assert.deepEqual(exportedListNode.filter_by, {
+  enabled: true,
+  conditions: [
+    { key: '', comparison_operator: 'contains', value: 'a' },
+    { key: '', comparison_operator: 'not contains', value: 'z' },
+  ],
+})
+assert.deepEqual(exportedListNode.extract_by, { enabled: true, serial: '1' })
+assert.deepEqual(exportedListNode.order_by, { enabled: true, key: '', value: 'desc' })
+assert.deepEqual(exportedListNode.limit, { enabled: true, size: 5 })
+assert.ok(warningIncluded(exportedList.warnings, /JSON 文本传递/))
+const reimportedList = importDifyDsl(exportedList.dsl)
+assert.deepEqual(byId(reimportedList.workflow, 'op').data.listFilter, listNode.listFilter)
+assert.deepEqual(byId(reimportedList.workflow, 'op').data.listOrder, listNode.listOrder)
+
+const typedListDsl = {
+  version: '0.6.0',
+  kind: 'app',
+  app: { name: 'list-types' },
+  workflow: {
+    graph: {
+      nodes: [
+        { id: 's', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'start', title: '开始', variables: [{ variable: 'query', type: 'text-input', default: '[]' }] } },
+        {
+          id: 'num', type: 'custom', position: { x: 200, y: 0 },
+          data: {
+            type: 'list-operator', title: '数字列表',
+            variable: ['sys', 'query'], var_type: 'array[number]',
+            filter_by: { enabled: true, conditions: [{ key: '', comparison_operator: '>', value: 5 }] },
+            extract_by: { enabled: false, serial: '1' },
+            order_by: { enabled: false, key: '', value: 'asc' },
+            limit: { enabled: false, size: 10 },
+          },
+        },
+        {
+          id: 'bool', type: 'custom', position: { x: 400, y: 0 },
+          data: {
+            type: 'list-operator', title: '布尔列表',
+            variable: ['sys', 'query'], var_type: 'array[boolean]', item_var_type: 'boolean',
+            filter_by: { enabled: true, conditions: [{ key: '', comparison_operator: 'is', value: false }] },
+            extract_by: { enabled: false, serial: '1' },
+            order_by: { enabled: false, key: '', value: 'asc' },
+            limit: { enabled: false, size: 10 },
+          },
+        },
+        {
+          id: 'file', type: 'custom', position: { x: 600, y: 0 },
+          data: {
+            type: 'list-operator', title: '文件列表',
+            variable: ['sys', 'query'], var_type: 'array[file]', item_var_type: 'file',
+            filter_by: { enabled: true, conditions: [{ key: 'type', comparison_operator: 'in', value: ['image'] }] },
+            extract_by: { enabled: false, serial: '1' },
+            order_by: { enabled: true, key: 'name', value: 'asc' },
+            limit: { enabled: false, size: 10 },
+          },
+        },
+        { id: 'e', type: 'custom', position: { x: 800, y: 0 }, data: { type: 'end', title: '输出', outputs: [] } },
+      ],
+      edges: [
+        { id: 's-num', source: 's', target: 'num' },
+        { id: 'num-bool', source: 'num', target: 'bool' },
+        { id: 'bool-file', source: 'bool', target: 'file' },
+        { id: 'file-e', source: 'file', target: 'e' },
+      ],
+    },
+  },
+}
+const importedTypedList = importDifyDsl(typedListDsl)
+assert.equal(byId(importedTypedList.workflow, 'num').data.listItemType, 'number')
+assert.deepEqual(byId(importedTypedList.workflow, 'num').data.listFilter.conditions[0], {
+  key: '', operator: '>', value: '5',
+})
+assert.equal(byId(importedTypedList.workflow, 'bool').data.listItemType, 'boolean')
+assert.deepEqual(byId(importedTypedList.workflow, 'bool').data.listFilter.conditions[0], {
+  key: '', operator: 'is', value: 'false',
+})
+assert.equal(byId(importedTypedList.workflow, 'file').data.listItemType, 'file')
+assert.deepEqual(byId(importedTypedList.workflow, 'file').data.listFilter.conditions[0], {
+  key: 'type', operator: 'in', value: '["image"]',
+})
+const exportedTypedList = exportDifyDsl(importedTypedList.workflow)
+const typedNum = exportedTypedList.dsl.workflow.graph.nodes.find((n) => n.id === 'num').data
+const typedBool = exportedTypedList.dsl.workflow.graph.nodes.find((n) => n.id === 'bool').data
+const typedFile = exportedTypedList.dsl.workflow.graph.nodes.find((n) => n.id === 'file').data
+assert.deepEqual(typedNum.filter_by.conditions[0], { key: '', comparison_operator: '>', value: '5' })
+assert.equal(typedNum.var_type, 'array[number]')
+assert.equal(typedNum.item_var_type, 'number')
+assert.equal(typedBool.filter_by.conditions[0].value, false)
+assert.equal(typedBool.var_type, 'array[boolean]')
+assert.deepEqual(typedFile.filter_by.conditions[0], {
+  key: 'type', comparison_operator: 'in', value: ['image'],
+})
+assert.equal(typedFile.order_by.key, 'name')
+assert.equal(typedFile.var_type, 'array[file]')
+assert.equal(typedFile.item_var_type, 'file')
+
 await rm(tmpDir, { recursive: true, force: true })
 console.log('[dify-dsl-smoke] OK: import (all supported node types + tool skip), export structure, roundtrip, multi-case/legacy/error paths verified')

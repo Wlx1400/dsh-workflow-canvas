@@ -106,7 +106,6 @@ LLM Inspector 的每条提示消息在角色下拉旁新增 **Jinja2** 切换：
   ```
 
   输出以 `JINJA2-OK` 开头证明条件分支和映射变量实际参与渲染；未保存修改。
-- 截图：[screenshot-jinja2.jpg](./screenshot-jinja2.jpg)（Jinja2 模式 + 映射）、[screenshot-jinja2-run.jpg](./screenshot-jinja2-run.jpg)（真实运行结果）。
 - 运行历史从 1 条变为 2 条；随后恢复备份、刷新历史并重新加载 UI：`default.json` SHA-256 `ECBC91B0…` 不变、`runs=1`、界面回到默认工作流且无未保存修改。
 - 真实 DSH 只验证了单变量、条件与映射；循环、过滤器、错误路径、DSL 往返由自动化测试覆盖。
 

@@ -91,7 +91,7 @@ P2 发布：把已保存的工作流注册为一个 DSH Agent 工具，让 Agent
 - **工具可见性**：安装并重载插件后，`cordis_inspect` 的 `Tool.listTools` 返回当前 Agent 可调用工具，其中包含 `workflow_canvas_run`（description/parameters 与设计一致）。
 - **Agent → 工具 → 工作流 端到端**（真实 DSH Agent 运行时 + 真实工具调用）：
   - 准备两个应用：`default` = `开始 → Agent → 回答`（Agent 任务要求调用 `workflow_canvas_run`，`workflow: 'wf-toolquick'`、`input: 'agent-tool-ok'`，并把工具 output 原样作为最终回答）；`wf-toolquick` = `开始 → 回答`（`答复：{{input}}`）；activeId 保持 `default`。
-  - 在 Studio 点击运行 default：`运行完成`；Agent 步骤 **2344 ms**（模型 `qwen-token-plan-cn/deepseek-v4.1-flash`）；最终输出 **`答复：agent-tool-ok`**——Agent 成功调用工具并取回内层工作流输出；三个节点绿色 ✓，「历史 (1)」出现；截图 `docs/screenshot-publish-tool.jpg`。
+  - 在 Studio 点击运行 default：`运行完成`；Agent 步骤 **2344 ms**（模型 `qwen-token-plan-cn/deepseek-v4.1-flash`）；最终输出 **`答复：agent-tool-ok`**——Agent 成功调用工具并取回内层工作流输出；三个节点绿色 ✓，「历史 (1)」出现。
   - 运行历史文件：`runs/default.json` 记录 `status=success, source=stream, input="请调用工具", output="答复：agent-tool-ok", ms=2346`；`runs/wf-toolquick.json` 记录 `status=success, source=run, input="agent-tool-ok", output="答复：agent-tool-ok", ms=1`——证明工具真实执行了目标工作流并写入历史/监控；`index.json` 的 `activeId` 仍为 `default`，验证只读解析不切换当前应用。
   - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致），移除测试应用文件、`runs/` 与临时脚本；界面重新加载并刷新历史为空。
 - 未在真实环境验证：工具取消（Agent 取消时 signal 透传）在真实 Agent 中的表现；工具按**精确名称**解析在真实 Agent 中的调用（`tool-smoke` 覆盖）；多 Agent/preset 工具根可见性差异（本轮 current Agent 可见，标准 Agent 节点也可调用）。

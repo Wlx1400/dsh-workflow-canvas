@@ -71,7 +71,6 @@ LLM Inspector 提示消息与上下文区下方新增「视觉（图片输入）
 
 - 生成 900×360 测试图片，白底黑字 **`VISION-42`** 和蓝色圆形；备份数据后在默认工作流 LLM 节点启用视觉，填入 `F:\分区1\vision-test.png`，用户消息改为「请只输出图片中的大写字母和数字，不要解释。」。
 - 使用默认模型 `qwen-token-plan-cn/deepseek-v4.1-flash` 真实运行成功：**852 ms**（LLM 849 ms），输出 `VISION-42`；实际证明图片被发送并被模型识别，而不是文本占位。
-- 截图：[screenshot-vision.jpg](./screenshot-vision.jpg)（视觉配置）、[screenshot-vision-run.jpg](./screenshot-vision-run.jpg)（真实输出 `VISION-42`）。
 - 未保存修改；恢复备份并重新加载 UI：`default.json` SHA-256 `ECBC91B0…` 一致、`runs=1`、`activeId=default`；临时测试图片已删除。
 
 ## 6. 限制与差异

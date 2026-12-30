@@ -119,8 +119,8 @@ POST /workflow-canvas/knowledge-query  {"args":{"kbId":"kb-...","query":"向量�
 - 修复后完整 GUI 流程：
   - 工具栏「知识库」→ 空态；填写名称「产品手册」、描述「DSH Workflow Canvas 测试知识库」→ 新建成功（知识库 (1)，0 docs · 0 块）；
   - 添加文档「工作流引擎说明」（约 450 字中文，覆盖工作流、运行历史/取消、知识库、Dify DSL/Answer/Agent）→ `450 chars · 1 块`，知识库摘要 `1 docs · 1 块`；
-  - 检索测试输入「取消运行时如何标记？运行历史会记录什么？」Top K=3 → 结果 `1 总块数 · Top 3 · 1 ms`；命中 `#1 工作流引擎说明 chunk 1 · 得分 3.811`，展示完整块文本；截图 `docs/screenshot-knowledge.jpg`；
+  - 检索测试输入「取消运行时如何标记？运行历史会记录什么？」Top K=3 → 结果 `1 总块数 · Top 3 · 1 ms`；命中 `#1 工作流引擎说明 chunk 1 · 得分 3.811`，展示完整块文本。
   - 「删除知识库」→ 原生确认「确定删除该知识库及其全部文档？此操作不可撤销。」→ 确认后回到空态；`Esc` 关闭。
 - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致），移除 `knowledge/` 测试目录；数据目录恢复干净。
 - 未在真实 GUI 验证：文档删除按钮、多知识库切换、错误/加载状态、空查询校验、窄窗口布局（Host 测试覆盖文档删除/多库/错误；Client 复用既有错误/空态样式）。
-- 文件读取补充验证（2026-12-29）：创建知识库「文件导入验证」→ 点击「读取文本文件」→ 原生打开对话框选择 `F:\分区1\dify-dsh-eval\kb-sample.md`（342 字符）→ 确定后标题自动为 `kb-sample`、textarea 填入文件内容 → 点击「添加文档」→ 知识库 `1 docs · 1 块`，文档 `kb-sample` 显示 `342 chars · 1 块`；截图 `docs/screenshot-knowledge-file.jpg`。验证后恢复默认工作流/index，移除 `knowledge/` 与临时文件。
+- 文件读取补充验证（2026-12-29）：创建知识库「文件导入验证」→ 点击「读取文本文件」→ 原生打开对话框选择 `F:\分区1\dify-dsh-eval\kb-sample.md`（342 字符）→ 确定后标题自动为 `kb-sample`、textarea 填入文件内容 → 点击「添加文档」→ 知识库 `1 docs · 1 块`，文档 `kb-sample` 显示 `342 chars · 1 块`；验证后恢复默认工作流/index，移除 `knowledge/` 与临时文件。

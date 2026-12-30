@@ -166,7 +166,6 @@ LLM / HTTP / Code / Agent 节点 Inspector 底部新增「异常处理」区：
 - 真实运行 **成功**（223 ms，`source=stream`）：两个 LLM 各执行 1 次重试后失败，按预期分别回退/转异常分支；步骤 `retries` 均为 1，`fallback` 分别为 `default-value`、`fail-branch`，`error_type=NO_ADAPTER`；
 - 最终输出：`default=REAL-FALLBACK; error=NO_ADAPTER; message=LLM 调用失败：no adapter registered for provider "invalid-provider-blockc"`；
 - 真实界面：重试开关/次数/间隔、默认值编辑器显示 `text → REAL-FALLBACK`、异常策略下拉、节点底部橙色 `error` 出口及异常边连线均可见；画布上主 LLM 绿色 ✓、备用 LLM 红色 !、异常分支节点与异常结束绿色 ✓、正常结束未执行；运行面板显示 `默认值 重试 1`、`异常分支 重试 1` 的步骤标记。
-- 截图：[screenshot-error-handling.jpg](./screenshot-error-handling.jpg)（默认值编辑器与运行结果）、[screenshot-error-handling-steps.jpg](./screenshot-error-handling-steps.jpg)（全部步骤）、[screenshot-fail-branch.jpg](./screenshot-fail-branch.jpg)（异常分支策略与橙色出口）。
 - 验证后恢复数据：默认工作流 SHA-256 `ECBC91B0…` 一致，`runs=1`，仅 `default` 应用；临时备份与脚本已清理。
 
 ## 6. 与 Dify 0.10.0 的差异 / 已知限制

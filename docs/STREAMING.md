@@ -83,10 +83,10 @@ run-end
 - ✅ `tests/stream-smoke.mjs` 通过（fake LLM，覆盖：正常事件顺序与 token 拼接、`node-end.step` 与 `result.steps` 一致、流中 `run-error`、无效图 `run-error`、前置 JSON 错误、`STREAM_UNAVAILABLE`、`/run` 兼容）。
 - ✅ 真实 DSH 0.4.0-rc.1 GUI 验证（2026-12-29 00:54，临时工作流 `开始 → LLM → 结束`，prompt 约 1500 字文章，DSH 默认模型 `qwen-token-plan-cn/deepseek-v4.1-flash`）：
   - 点击运行后约 1.8–2.1 s：按钮变为「运行中…」，运行面板显示「正在运行…」「实时输出 · LLM」「等待模型输出…」，节点列表显示「开始 完成 / LLM 执行中…」；
-  - 运行中截图（`docs/screenshot-streaming.jpg`）显示实时面板已渲染部分输出文本，同时按钮仍为「运行中…」，证明不是等待最终 JSON 后一次性渲染；
+  - 运行中界面显示实时面板已渲染部分输出文本，同时按钮仍为「运行中…」，证明不是等待最终 JSON 后一次性渲染；
   - 完成后状态「运行完成」，显示「最终输出」与完整步骤；LLM 步骤耗时 **25915 ms**（模型 `qwen-token-plan-cn/deepseek-v4.1-flash`），最终文本与实时预览开头一致；
   - 验证后已恢复默认工作流（`workflows/default.json` 1468 字节，SHA-256 `B147…CB0FF` 与备份一致）。
-- ⏳ 未在真实 GUI 验证：流中错误（run-error）展示、流中断/超时、Agent/HTTP/Code 节点在实时列表中的表现（fake 测试覆盖前两者的事件路径；实际节点事件由同一 `node-start/node-end` 路径驱动）。真实流式期间节点列表在输出较长时位于滚动区下方（截图只看到实时文本），短输出时可同时看到节点进度。
+- ⏳ 未在真实 GUI 验证：流中错误（run-error）展示、流中断/超时、Agent/HTTP/Code 节点在实时列表中的表现（fake 测试覆盖前两者的事件路径；实际节点事件由同一 `node-start/node-end` 路径驱动）。真实流式期间节点列表在输出较长时位于滚动区下方（当时只看到实时文本），短输出时可同时看到节点进度。
 
 测试命令（仓库根目录）：
 

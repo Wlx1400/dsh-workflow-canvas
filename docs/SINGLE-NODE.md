@@ -109,5 +109,5 @@ run-end { result }
   - 选中 LLM：Inspector 显示「▶ 运行到此节点」「▶ 仅运行节点」；点击「仅运行节点」弹出模态框（标题「仅运行节点 · LLM」），输入框预填 Start 默认输入；
   - 将输入改为「请只回答：SINGLE-NODE-OK。不要解释。」→ 点击弹窗「运行」：约 0.7 s 后状态「已单独运行节点「LLM」」，输出标签「仅运行节点 · LLM」+ 提示「仅执行当前节点（未执行上游/下游，不记录运行历史）」，最终输出 **`SINGLE-NODE-OK`**；
   - 步骤仅「LLM」1 步（688 ms，模型 `qwen-token-plan-cn/deepseek-v4.1-flash`；tokens 56 in / 47 out）；画布只有 LLM 绿色 ✓，开始/结束无标记；运行面板无「历史」按钮；
-  - 验证后检查 `runs/` 目录不存在（无历史写入）、默认工作流 SHA-256 `B147…CB0FF` 未变；截图 `docs/screenshot-single-node.jpg`。
+  - 验证后检查 `runs/` 目录不存在（无历史写入）、默认工作流 SHA-256 `B147…CB0FF` 未变。
 - 未在真实 GUI 验证：在弹窗中取消/停止、错误节点（引用上游变量）的错误展示、Start/Answer/知识检索等其它节点的单跑（`single-node-smoke` 覆盖事件/输入覆盖/节点类型/错误/取消/历史跳过）；弹窗预填的默认输入改写生效已验证。

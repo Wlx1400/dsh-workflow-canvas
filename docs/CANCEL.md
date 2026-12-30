@@ -70,5 +70,5 @@
 - 点击「运行」后约 15.3 s，点击运行面板「停止运行」：
   - 界面：工具栏恢复「运行」；错误 banner「运行已取消」；「开始」绿色 ✓；「LLM」红色描边 + `!`；「结束」无标记；运行面板显示「历史 (1)」；
   - Host 历史：`runs/default.json` 仅 1 条记录：`status='error'`, `source='stream'`, `ms=15346`, `error.code='RUN_CANCELLED'`, `error.message='运行已取消'`, 无 `result`——说明运行确实在 Host 侧被中止（未走到结束节点/未生成完整结果），不是仅客户端停止渲染；
-  - 截图：`docs/screenshot-cancel.jpg`；验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）并移除测试历史文件/目录。
+  - 验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）并移除测试历史文件/目录。
 - 未在真实 GUI 验证：Agent/HTTP/Code 节点运行中的停止、预览运行取消、`/run`（不支持取消）。`tests/cancel-smoke.mjs` 覆盖预取消、流式中途断开（token 仅产出 2/10、无 run-end、历史 RUN_CANCELLED、signal 透传）、正常流不受影响、`/run` 兼容与 preview 取消不写历史。

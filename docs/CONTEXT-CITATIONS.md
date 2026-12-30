@@ -95,12 +95,11 @@ LLM Inspector 的提示消息区下方新增「上下文」区：
 
 ### 5.2 真实 DSH（0.4.0-rc.1 Desktop）
 
-- 备份数据；先在默认工作流启用上下文（`{{input}}`），用 Inspector 按钮插入 `{{#context#}}`，运行成功（LLM 992 ms，约 12 秒等待窗口内完成）；截图：[screenshot-context.jpg](./screenshot-context.jpg)。
+- 备份数据；先在默认工作流启用上下文（`{{input}}`），用 Inspector 按钮插入 `{{#context#}}`，运行成功（LLM 992 ms，约 12 秒等待窗口内完成）。
 - 再在真实 DSH 中创建临时知识库「上下文引用测试」并添加文档「上下文说明」（1 块），导入一个带 `context.variable_selector: ['knowledge_1','result']` 的 Dify DSL 工作流「上下文引用验证」，在界面中把知识检索节点重新绑定到该临时知识库：
   - 导入后 LLM Inspector 显示上下文已启用、变量 `{{#knowledge_1.result#}}`、占位符插入按钮禁用；知识检索节点 `result` 可用；
   - 真实运行成功：**598 ms**（LLM 594 ms）；知识检索命中 `[1] 上下文说明 (chunk 1, score 1.151)`；LLM 输出「资料的主题是：上下文变量如何将知识检索结果注入提示词并保留来源归属。」；步骤字段包含 `citations=上下文说明#1` 与 `reasoning_content`；
   - 运行面板显示「引用来源 上下文说明#1」；知识检索步骤 `fields.result` 等于其格式化文本；
-  - 截图：[screenshot-context-citations.jpg](./screenshot-context-citations.jpg)。
 - 运行历史从 1 条变为 3 条；随后恢复备份、刷新历史并重新加载 UI：`default.json` SHA-256 `ECBC91B0…` 不变、`runs=1`、`activeId=default`，临时知识库与导入的未保存工作流均不存在；临时导入文件与备份已删除。
 
 ## 6. 限制与差异

@@ -84,5 +84,5 @@ Answer 是**终端输出节点**（Chatflow 风格）：
 - ✅ 真实 GUI 验证（2026-12-29，DSH 0.4.0-rc.1，临时工作流 `开始 → 回答`，**无 End**）：
   - 节点面板「基础」显示「回答 — 终端输出回答文本（Chatflow 风格）」；画布渲染 `ANSWER 回答` 节点，右侧无出线 handle；选中后 Inspector 显示 `ANSWER` pill、节点名称「回答」、`可用变量 (3)`、`回答内容` textarea 值 `答复：{{input}}` 及提示；
   - 点击「运行」：`运行完成`，最终输出 `答复：hello answer`（Start 输入 `hello answer`）；步骤为「开始 0 ms」「回答 1 ms」；画布两节点均绿色 ✓；「历史 (1)」出现；
-  - 截图：`docs/screenshot-answer.jpg`；验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）、移除测试历史文件/目录，并刷新历史视图确认空历史自动关闭。
+  - 验证后恢复默认工作流（SHA-256 `B147…CB0FF` 一致）、移除测试历史文件/目录，并刷新历史视图确认空历史自动关闭。
 - 真实 GUI 未逐一验证：if-else 双 Answer 分支运行、无终端/Answer 出线等非法图的错误展示、Dify DSL 导入导出（这些由 `tests/answer-smoke.mjs` 覆盖；Client 错误展示沿用既有 banner）。

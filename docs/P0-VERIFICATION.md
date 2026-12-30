@@ -9,9 +9,6 @@
 - Client 半区：React 19 + `@xyflow/react` 12.12.1 画布（三个节点：开始 / LLM / 结束）；属性检查器；保存、加载、运行、结果/步骤面板；主题 token 适配。
 - 未使用 Docker、PostgreSQL、Redis、Weaviate、Python 或额外服务。
 
-![DSH Workflow Canvas P0 界面（LLM 节点选中）](./screenshot-p0.jpg)
-
-> 截图为本次 Harness 窗口主面板区域裁剪；不含侧栏会话与账号信息。
 
 ## 2. 验证结果
 

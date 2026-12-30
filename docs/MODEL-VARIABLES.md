@@ -124,7 +124,7 @@ LLM Inspector 的模型区新增 **使用工作流环境变量模型（共享）
 - 运行默认工作流（未保存改动）：真实运行成功，步骤显示 `qwen-token-plan-cn/deepseek-v4.1-flash`（901 ms），最终输出：
   `Dify 与 DSH 之间不存在公开确认的直接技术或产品关系，二者通常只是名称缩写相近，容易混淆。`
   运行记录 `ms=904`、source `stream`、usage `28 in / 28 out / 56 total`。
-- 真实界面核验：模型变量面板、新建/改名、模型下拉、LLM 节点变量模式、变量选择、生效模型提示与运行面板；截图：[screenshot-model-variables.jpg](./screenshot-model-variables.jpg)、[screenshot-model-variable-run.jpg](./screenshot-model-variable-run.jpg)。
+- 真实界面核验：模型变量面板、新建/改名、模型下拉、LLM 节点变量模式、变量选择、生效模型提示与运行面板。
 - 验证后恢复数据：默认工作流 SHA-256 `ECBC91B0…` 一致，`runs=1`，activeId=`default`，仅 `default` 应用；未保存的环境变量/节点改动已通过重新加载丢弃；临时备份与脚本已清理。
 - 参数覆盖与缺失变量错误由自动化测试覆盖；真实 DSH 本次验证了变量创建、绑定和运行解析。
 

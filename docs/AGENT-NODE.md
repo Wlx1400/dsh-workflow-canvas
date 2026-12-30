@@ -203,7 +203,7 @@ export interface AgentNodeResult {
 - 真实 GUI 验证（临时 `开始 → Agent → 结束`，未运行）：
   - 选中 Agent 节点，Inspector 出现「模型」下拉（当前值「DSH 默认模型（跟随设置）」）、提示文本、「推理强度（可选）」输入与生效模型 `qwen-token-plan-cn / deepseek-v4.1-flash · high`；
   - 展开模型下拉，无障碍树列出 22 个模型项（如 `DeepSeek-V4.1-Flash (deepseek-flash)`、`DeepSeek-V4-Pro`、`DeepSeek V4 Pro 0813`、`GLM-5.1/5.2/5.3/5.4`、`Kimi K2.6/K2.7 Code/K3.1 Pro`、`Qwen3.6–3.8`、`Qwen4 Max`、`qwen4-35b-a3b` 等），说明选项来自 DSH 当前模型目录；
-  - 截图：`docs/screenshot-agent-model.jpg`；验证后恢复默认工作流（数据未保存任何 UI 修改）。
+  - 验证后恢复默认工作流（数据未保存任何 UI 修改）。
 - 未在 GUI 实际运行：选择非默认模型后运行 Agent（未额外创建 Agent 会话）；Host 模型路由与覆盖参数由 `tests/agent-node-smoke.mjs` 覆盖，默认模型 Agent 端到端已在 §9 验证。
 
 ## 11. 真实取消路径验证（2026-12-29 追加）
@@ -217,7 +217,7 @@ export interface AgentNodeResult {
     - `job/settled`：`status="killed"`, `cause="kill"`（子进程被终止）；
     - `tool/result`：`content=[{type:'text', text:'Error: tool call aborted'}]`, `isError=true`, `error={name:'AbortError', code:'ABORTED'}`；
     - `turn/end`：`reason={kind:'aborted', reason:{kind:'hook', reason:'workflow-canvas workflow cancelled'}}`。
-  - 结论：停止按钮 → `/run-stream` 断连 → Host AbortSignal → `executeAgentNode` 官方 `agent.cancel()` 全链路生效，Agent 工具循环被中止、正在运行的 `pwsh` 子进程被 kill、会话回合以 `aborted(hook)` 收敛，历史记为 `RUN_CANCELLED`。截图：`docs/screenshot-agent-cancel.jpg`。
+  - 结论：停止按钮 → `/run-stream` 断连 → Host AbortSignal → `executeAgentNode` 官方 `agent.cancel()` 全链路生效，Agent 工具循环被中止、正在运行的 `pwsh` 子进程被 kill、会话回合以 `aborted(hook)` 收敛，历史记为 `RUN_CANCELLED`。
 - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致）并移除 `runs/` 与临时脚本；该 Agent 会话按设计保留。
 - 仍未真实验证：工具审批挂起/批准（本机默认 `danger-full-access` 未触发）、preset 错误（fake-ctx 覆盖）；Agent 超时真实路径见 §12。
 
@@ -228,6 +228,6 @@ export interface AgentNodeResult {
   - 约 3.2 s 后 `运行完成` 未出现，运行面板错误 banner：**「节点「Agent」失败：Agent 执行超时（AGENT_TIMEOUT）」**；画布开始绿色 ✓、Agent 红色 `!`、回答无标记；「历史 (1)」。
   - `runs/default.json`：`status=error, source=stream, input="开始超时任务", ms=3190, error.code=AGENT_TIMEOUT, error.message="节点「Agent」失败：Agent 执行超时"`，无 `result`。
   - DSH 会话 `721ad3a5-5e98-4e22-8a4c-be33096418f8` 日志：pwsh job `Start-Sleep -Seconds 20` → `job/settled status="killed", cause="kill"`；`turn/end reason={kind:'aborted', reason:{kind:'hook', reason:'workflow-canvas agent node timeout'}}`。
-  - 结论：`timeoutMs` 到点后 Agent 被官方 `agent.cancel()` 中止，工具子进程被 kill，回合以 `aborted(hook)` 收敛，节点以 `AGENT_TIMEOUT` 失败并写入历史。截图：`docs/screenshot-agent-timeout.jpg`。
+  - 结论：`timeoutMs` 到点后 Agent 被官方 `agent.cancel()` 中止，工具子进程被 kill，回合以 `aborted(hook)` 收敛，节点以 `AGENT_TIMEOUT` 失败并写入历史。
 - 验证后恢复默认工作流/index（SHA-256 `B147…CB0FF` 一致），移除 `runs/` 与临时脚本；该 Agent 会话按设计保留。
 - 仍未真实验证：工具审批挂起/批准（本机 `danger-full-access` 未触发）；preset 错误由 fake-ctx 覆盖；超时错误文本未包含具体 ms 值（仅 code/概述）。

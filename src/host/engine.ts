@@ -5,7 +5,7 @@ import { defaultFallbackOutcome, failBranchOutcome, isCancellationError } from '
 import { humanPromptBase, submitHumanInput, type HumanPauseRequest } from './human-input'
 import type { StudioHostConfig } from './storage'
 import type { StudioRunEvent } from '../shared/run-events'
-import { isRootNodeKind, isTriggerNodeKind } from '../shared/workflow'
+import { isRootNodeKind, isTriggerNodeKind, triggerTypeOfKind } from '../shared/workflow'
 import type {
   StudioEdge,
   StudioErrorStrategy,
@@ -289,10 +289,11 @@ export async function runWorkflow(
     }
     root = found
   }
-  const triggerContext: StudioTriggerContext | undefined = isTriggerNodeKind(root.type)
+  const triggerType = triggerTypeOfKind(root.type)
+  const triggerContext: StudioTriggerContext | undefined = triggerType !== undefined
     ? {
         nodeId: root.id,
-        type: 'schedule',
+        type: triggerType,
         source: options?.trigger?.source ?? 'manual',
         firedAt: options?.trigger?.firedAt ?? new Date().toISOString(),
         ...(options?.trigger?.scheduledAt !== undefined ? { scheduledAt: options.trigger.scheduledAt } : {}),

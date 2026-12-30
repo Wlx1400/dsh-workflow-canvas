@@ -360,6 +360,7 @@ function exportDifyEnvironmentVariables(variables: StudioEnvironmentVariable[]):
 const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   start: 'start',
   'trigger-schedule': 'trigger-schedule',
+  'trigger-plugin': 'trigger-integration',
   end: 'end',
   answer: 'answer',
   llm: 'llm',
@@ -387,6 +388,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
 const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   start: 'start',
   'trigger-schedule': 'trigger-schedule',
+  'trigger-integration': 'trigger-plugin',
   end: 'end',
   answer: 'answer',
   llm: 'llm',
@@ -1924,6 +1926,51 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         nodeData.scheduleEnabled = true
         break
       }
+      case 'trigger-integration': {
+        nodeData.integrationEventName = (asString(entry.data.event_name) ?? '').trim()
+        nodeData.integrationEventLabel = (asString(entry.data.event_label) ?? '').trim()
+        nodeData.integrationProviderId = (asString(entry.data.provider_id) ?? '').trim()
+        nodeData.integrationProviderType = (asString(entry.data.provider_type) ?? '').trim()
+        nodeData.integrationProviderName = (asString(entry.data.provider_name) ?? '').trim()
+        nodeData.integrationSubscriptionId = (asString(entry.data.subscription_id) ?? '').trim()
+        nodeData.integrationPluginUniqueIdentifier = (asString(entry.data.plugin_unique_identifier) ?? '').trim()
+        nodeData.integrationPluginId = (asString(entry.data.plugin_id) ?? '').trim()
+        nodeData.integrationVersion = (asString(entry.data.version) ?? '').trim()
+        nodeData.integrationEventNodeVersion = (asString(entry.data.event_node_version) ?? '').trim()
+
+        const rawParameters = entry.data.event_parameters
+        if (isRecord(rawParameters)) {
+          const parameters: Record<string, unknown> = {}
+          for (const [name, value] of Object.entries(rawParameters)) {
+            if (
+              isRecord(value)
+              && typeof value.type === 'string'
+              && Object.prototype.hasOwnProperty.call(value, 'value')
+            ) {
+              if (value.type !== 'constant') {
+                ctx.warnings.push(`集成触发器事件参数「${name}」的类型「${value.type}」不支持，按常量值导入`)
+              }
+              parameters[name] = value.value
+            } else {
+              parameters[name] = value
+            }
+          }
+          nodeData.integrationEventParameters = JSON.stringify(parameters)
+        } else if (rawParameters !== undefined && rawParameters !== null) {
+          ctx.warnings.push(`集成触发器「${entry.data.title || entry.id}」的 event_parameters 不是对象，已忽略`)
+        }
+
+        if (isRecord(entry.data.output_schema)) {
+          nodeData.integrationOutputSchema = JSON.stringify(entry.data.output_schema)
+        } else if (entry.data.output_schema !== undefined && entry.data.output_schema !== null) {
+          ctx.warnings.push(`集成触发器「${entry.data.title || entry.id}」的 output_schema 不是对象，已忽略`)
+        }
+        if (isRecord(entry.data.event_configurations)) {
+          nodeData.integrationEventConfigurations = JSON.stringify(entry.data.event_configurations)
+        }
+        warnings.push(`集成触发器「${entry.data.title || entry.id}」导入为 Studio 本地事件触发器：Dify 插件订阅/provider 回调不迁移，本地通过 /integration-event 注入事件；请核对事件参数与输出 Schema`)
+        break
+      }
       case 'human-input': {
         nodeData.formContent = convertImportText(asString(entry.data.form_content) ?? '', ctx)
         nodeData.humanInputs = convertDifyHumanInputFields(entry.data.inputs, ctx)
@@ -2434,7 +2481,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
   const starts = workflow.workflow.graph.nodes.filter((node) => isRootNodeKind(node.type))
   const terminals = workflow.workflow.graph.nodes.filter((node) => node.type === 'end' || node.type === 'answer')
   if (starts.length === 0) {
-    throw new DifyDslError('导入后没有根节点：Dify DSL 缺少 start 或 trigger-schedule 节点，或它们被跳过', 'DIFY_DSL_NO_START')
+    throw new DifyDslError('导入后没有根节点：Dify DSL 缺少 start、trigger-schedule 或 trigger-plugin 节点，或它们被跳过', 'DIFY_DSL_NO_START')
   }
   if (terminals.length === 0) {
     throw new DifyDslError('导入后没有「结束」或「回答」节点：Dify DSL 缺少 end/answer 节点或它们被跳过', 'DIFY_DSL_NO_END')
@@ -2865,6 +2912,45 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
           },
         })
         warnings.push(`工具节点「${data.title || node.id}」导出为占位 Dify tool 节点：DSH Agent 的任务 Prompt、preset、工作目录、工具提示与模型覆盖不会回写；Dify 侧需重新选择真实工具并配置参数/凭据，否则无法运行；Dify tool 节点导入仍会被跳过`)
+        break
+      }
+      case 'trigger-integration': {
+        const parseObjectText = (text: string | undefined): Record<string, unknown> => {
+          if (!text || text.trim() === '') return {}
+          try {
+            const parsed = JSON.parse(text) as unknown
+            return isRecord(parsed) ? parsed : {}
+          } catch {
+            return {}
+          }
+        }
+        const parameters = parseObjectText(data.integrationEventParameters)
+        const eventConfigurations = parseObjectText(data.integrationEventConfigurations)
+        const outputSchema = parseObjectText(data.integrationOutputSchema)
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            provider_id: data.integrationProviderId ?? '',
+            provider_type: data.integrationProviderType ?? '',
+            provider_name: data.integrationProviderName ?? '',
+            event_name: data.integrationEventName ?? '',
+            event_label: data.integrationEventLabel ?? '',
+            subscription_id: data.integrationSubscriptionId ?? '',
+            plugin_unique_identifier: data.integrationPluginUniqueIdentifier ?? '',
+            plugin_id: data.integrationPluginId ?? '',
+            version: data.integrationVersion ?? '',
+            event_node_version: data.integrationEventNodeVersion ?? '',
+            event_parameters: Object.fromEntries(
+              Object.entries(parameters).map(([name, value]) => [name, { type: 'constant', value }]),
+            ),
+            event_configurations: eventConfigurations,
+            output_schema: outputSchema,
+          },
+        })
+        warnings.push(`集成触发器「${data.title || node.id}」导出为 Dify trigger-plugin 元数据：Dify 插件订阅/provider 回调与投递不迁移，需在 Dify 侧重新选择插件订阅；Studio 的本地 /integration-event 不会迁移，event_parameters 在 Studio 中作为静态字段默认值`)
         break
       }
       case 'trigger-schedule': {

@@ -68,5 +68,5 @@
 
 ## 验证
 
-- 自动化：`tests/output-node-smoke.mjs` 覆盖多类型输出、`result.output` 摘要、单输出、条件分支仅收集活动分支、旧节点透传、类型错误、重名保存校验以及保存/加载。该套件已纳入 `npm run check`（32 个 smoke + 客户端 smoke）。
+- 自动化：`tests/output-node-smoke.mjs` 覆盖多类型输出、`result.output` 摘要、单输出、条件分支仅收集活动分支、旧节点透传、类型错误、重名保存校验以及保存/加载。该套件已纳入 `npm run check`（33 个 smoke + 客户端 smoke）。
 - 真实 DSH：在默认工作流添加 `output = {{input}}` 后运行成功（约 1.1 s），结果面板出现「输出变量」并显示 `output`，`runs/default.json` 记录 `result.outputs`；验证完成后已恢复验证前的数据目录。

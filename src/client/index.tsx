@@ -99,6 +99,11 @@ import {
   type StudioScheduleSpec,
   type StudioScheduleWeekday,
 } from '../shared/schedule'
+import {
+  integrationOutputFieldNames,
+  integrationSamplePayload,
+  parseIntegrationOutputSchema,
+} from '../shared/integration'
 import type { StudioRunEvent } from '../shared/run-events'
 import type { RunHistoryPayload, StudioRunRecord } from '../shared/run-history'
 import type { MonitorStats } from '../shared/monitor'
@@ -495,6 +500,7 @@ const zh = {
   'run.humanPending': '待处理人工输入',
   'run.nodeWaiting': '等待输入',
   'run.humanSnapshot': '暂停快照',
+  'run.integrationFired': '集成事件已触发',
   'monitor.title': '运行监控',
   'monitor.subtitle': '基于保留的运行历史',
   'monitor.retention': '每工作流保留最近 20 次运行',
@@ -584,6 +590,7 @@ const zh = {
   'status.saved': '已保存',
   'status.running': '正在运行…',
   'status.resumingHuman': '正在恢复人工输入…',
+  'status.integrationTesting': '正在触发集成事件…',
   'status.runningTo': '正在运行到节点',
   'status.runningSingle': '正在单独运行节点',
   'status.done': '运行完成',
@@ -594,6 +601,8 @@ const zh = {
   'palette.section.trigger': '触发器',
   'palette.triggerSchedule': '定时触发器',
   'palette.triggerScheduleDesc': '按 Cron 或可视化计划自动运行工作流',
+  'palette.triggerIntegration': '集成触发器',
+  'palette.triggerIntegrationDesc': '接收本地事件并按输出 Schema 注入工作流',
   'palette.section.model': '模型',
   'palette.section.logic': '逻辑与数据',
   'palette.template': '模板',
@@ -876,6 +885,22 @@ const zh = {
   'inspector.scheduleNextNone': '当前配置没有可执行的未来时间',
   'inspector.scheduleInvalid': '当前计划无效',
   'inspector.scheduleEnabledHint': '关闭后保留已保存的配置，但不会自动运行；重新启用并保存后从下一次计划开始。',
+  'inspector.integrationEventName': '事件名称',
+  'inspector.integrationEventNamePlaceholder': '例如 order.created',
+  'inspector.integrationEventLabel': '事件显示名（可选）',
+  'inspector.integrationProviderName': '提供方名称（可选）',
+  'inspector.integrationOutputSchema': '输出 Schema（JSON）',
+  'inspector.integrationOutputSchemaHint': '顶层必须为 object。properties 声明事件字段；留空则接受任意对象并将所有键作为输出字段。',
+  'inspector.integrationEventParameters': '事件参数常量（JSON 对象，可选）',
+  'inspector.integrationEventParametersHint': '静态值先合并进事件字段，请求负载的同名键覆盖；声明了输出 Schema 时只有 Schema 中的参数会暴露为字段，Schema 为空时所有键都作为字段。',
+  'inspector.integrationFields': '输出字段',
+  'inspector.integrationNoFields': '未声明字段（接受任意对象负载，全部键作为输出）',
+  'inspector.integrationEndpoint': '本地事件入口',
+  'inspector.integrationEndpointHint': 'Inspector 的「模拟事件」会以 source:\'integration\' 调用同一入口并写入历史；外部调用受 DSH 本地认证边界保护。',
+  'inspector.integrationTest': '模拟事件',
+  'inspector.integrationTesting': '正在触发…',
+  'inspector.integrationHint': '保存后可通过本地事件入口或「模拟事件」触发。集成触发器与「开始」节点互斥；Dify 插件订阅/provider 回调不迁移，仅保留 provider/订阅元数据用于 DSL 往返。',
+  'inspector.integrationMetadataHint': '已保留 Dify 插件订阅/provider 元数据（仅用于 DSL 往返，不会在本地调用 provider）。',
   'env.title': '模型变量（环境变量 LLM 类型）',
   'env.subtitle': '多个 LLM 节点可引用同一个变量；修改变量后引用节点共享新模型。当前仅支持 LLM 类型。',
   'env.empty': '还没有模型变量',
@@ -1172,6 +1197,7 @@ const en: Record<keyof typeof zh, string> = {
   'run.humanPending': 'Pending human input',
   'run.nodeWaiting': 'Waiting for input',
   'run.humanSnapshot': 'Paused snapshot',
+  'run.integrationFired': 'Integration event fired',
   'monitor.title': 'Run monitoring',
   'monitor.subtitle': 'Based on retained run history',
   'monitor.retention': 'Most recent 20 runs per workflow',
@@ -1261,6 +1287,7 @@ const en: Record<keyof typeof zh, string> = {
   'status.saved': 'Saved',
   'status.running': 'Running…',
   'status.resumingHuman': 'Resuming human input…',
+  'status.integrationTesting': 'Triggering integration event…',
   'status.runningTo': 'Running to',
   'status.runningSingle': 'Running node only',
   'status.done': 'Run finished',
@@ -1271,6 +1298,8 @@ const en: Record<keyof typeof zh, string> = {
   'palette.section.trigger': 'Triggers',
   'palette.triggerSchedule': 'Schedule Trigger',
   'palette.triggerScheduleDesc': 'Run the workflow automatically on a cron or visual schedule',
+  'palette.triggerIntegration': 'Integration Trigger',
+  'palette.triggerIntegrationDesc': 'Receive local events and inject them using an output schema',
   'palette.section.model': 'Model',
   'palette.section.logic': 'Logic & data',
   'palette.template': 'Template',
@@ -1553,6 +1582,22 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.scheduleNextNone': 'The current configuration has no executable future time',
   'inspector.scheduleInvalid': 'The current schedule is invalid',
   'inspector.scheduleEnabledHint': 'When off, the saved configuration is kept but does not run; re-enable and save to resume from the next scheduled time.',
+  'inspector.integrationEventName': 'Event name',
+  'inspector.integrationEventNamePlaceholder': 'e.g. order.created',
+  'inspector.integrationEventLabel': 'Event display name (optional)',
+  'inspector.integrationProviderName': 'Provider name (optional)',
+  'inspector.integrationOutputSchema': 'Output schema (JSON)',
+  'inspector.integrationOutputSchemaHint': 'The top-level must be object. Properties declare event fields; leave empty to accept any object and expose every key as an output field.',
+  'inspector.integrationEventParameters': 'Event parameter constants (JSON object, optional)',
+  'inspector.integrationEventParametersHint': 'Static values are merged into event fields first and overridden by matching payload keys; with an output schema only schema parameters become fields, without one every key becomes a field.',
+  'inspector.integrationFields': 'Output fields',
+  'inspector.integrationNoFields': 'No declared fields (any object payload; every key becomes an output)',
+  'inspector.integrationEndpoint': 'Local event endpoint',
+  'inspector.integrationEndpointHint': 'The Inspector Test event action calls this same endpoint with source:\'integration\' and records history; external calls sit behind the DSH local authentication boundary.',
+  'inspector.integrationTest': 'Test event',
+  'inspector.integrationTesting': 'Triggering…',
+  'inspector.integrationHint': 'After saving, trigger through the local event endpoint or Test event. An integration trigger cannot coexist with Start; Dify plugin subscriptions/provider callbacks are not migrated, only provider/subscription metadata is preserved for DSL roundtrip.',
+  'inspector.integrationMetadataHint': 'Dify plugin subscription/provider metadata is preserved for DSL roundtrip only; no provider is invoked locally.',
   'env.title': 'Model variables (LLM environment variables)',
   'env.subtitle': 'Several LLM nodes can reference the same variable; editing it updates all referencing nodes. Only the LLM type is supported for now.',
   'env.empty': 'No model variables yet',
@@ -1867,6 +1912,7 @@ function runPreview(run: StudioRunRecord): string {
 interface NodeLabels {
   start: string
   triggerSchedule: string
+  triggerIntegration: string
   llm: string
   end: string
   answer: string
@@ -1894,6 +1940,7 @@ interface NodeLabels {
 const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   start: 'var(--dsw-alias-state-success-primary, #3aa675)',
   'trigger-schedule': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
+  'trigger-integration': 'var(--dsw-alias-button-info-fill, #4d7cff)',
   end: 'var(--dsw-alias-state-idle-primary, #8b93a7)',
   answer: 'var(--dsw-alias-state-success-primary, #3aa675)',
   llm: 'var(--dsw-alias-button-info-fill, #4d7cff)',
@@ -1919,6 +1966,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
 const NODE_TAGS: Record<StudioNodeKind, string> = {
   start: 'START',
   'trigger-schedule': 'SCHED',
+  'trigger-integration': 'INTEG',
   end: 'OUT',
   answer: 'ANSWER',
   llm: 'LLM',
@@ -1961,6 +2009,23 @@ function makeNode(
       scheduleVisualConfig: schedule.visualConfig,
       scheduleTimezone: schedule.timezone,
       scheduleEnabled: true,
+    }
+  }
+  else if (kind === 'trigger-integration') {
+    data = {
+      kind,
+      title: labels.triggerIntegration,
+      integrationEventName: 'event.received',
+      integrationEventLabel: '收到事件',
+      integrationProviderName: '本地集成',
+      integrationOutputSchema: JSON.stringify({
+        type: 'object',
+        properties: {
+          message: { type: 'string', description: '事件消息' },
+        },
+      }, null, 2),
+      integrationEventParameters: '{}',
+      integrationEventConfigurations: '{}',
     }
   }
   else if (kind === 'llm') data = { kind, title: labels.llm, promptMessages: [{ role: 'user', text: '{{input}}' }] }
@@ -2138,6 +2203,10 @@ function nodePreview(data: StudioNodeData): string {
     } catch {
       return '定时 · 计划无效'
     }
+  }
+  if (data.kind === 'trigger-integration') {
+    const fields = integrationOutputFieldNames(data.integrationOutputSchema)
+    return `集成 · ${data.integrationEventName?.trim() || '未命名事件'}\n${fields.length > 0 ? `输出 ${fields.join(' / ')}` : '未声明输出字段'}`
   }
   if (data.kind === 'end') {
     const outputs = data.outputs ?? []
@@ -2693,6 +2762,7 @@ function StudioNodeView({ id, data, selected }: NodeProps) {
 const nodeTypes = {
   start: StudioNodeView,
   'trigger-schedule': StudioNodeView,
+  'trigger-integration': StudioNodeView,
   llm: StudioNodeView,
   end: StudioNodeView,
   answer: StudioNodeView,
@@ -2770,6 +2840,7 @@ function StudioPage({ locale }: StudioPageProps) {
   const [humanValues, setHumanValues] = useState<Record<string, string>>({})
   const [humanPendingCount, setHumanPendingCount] = useState(0)
   const [humanSubmitting, setHumanSubmitting] = useState(false)
+  const [integrationBusy, setIntegrationBusy] = useState(false)
   const [history, setHistory] = useState<StudioRunRecord[]>([])
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyBusy, setHistoryBusy] = useState(false)
@@ -2943,6 +3014,7 @@ function StudioPage({ locale }: StudioPageProps) {
     const node = makeNode(kind, position, {
       start: t('palette.start'),
       triggerSchedule: t('palette.triggerSchedule'),
+      triggerIntegration: t('palette.triggerIntegration'),
       llm: t('palette.llm'),
       end: t('palette.end'),
       answer: t('palette.answer'),
@@ -3113,6 +3185,14 @@ function StudioPage({ locale }: StudioPageProps) {
       }
       if (data.kind === 'trigger-schedule') {
         for (const field of ['trigger_type', 'trigger_source', 'scheduled_at', 'triggered_at']) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
+        }
+      }
+      if (data.kind === 'trigger-integration') {
+        for (const field of integrationOutputFieldNames(data.integrationOutputSchema)) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
+        }
+        for (const field of ['trigger_type', 'trigger_source', 'triggered_at']) {
           refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
         }
       }
@@ -5064,6 +5144,107 @@ function StudioPage({ locale }: StudioPageProps) {
     )
   }
 
+  const renderIntegrationTriggerEditor = () => {
+    if (!selectedData || selectedData.kind !== 'trigger-integration') return null
+    let fields: string[] = []
+    let schemaError = ''
+    try {
+      fields = Object.keys(parseIntegrationOutputSchema(selectedData.integrationOutputSchema).properties)
+    } catch (error) {
+      schemaError = error instanceof Error ? error.message : String(error)
+    }
+    const hasDifyMetadata = Boolean(
+      selectedData.integrationProviderId
+      || selectedData.integrationProviderType
+      || selectedData.integrationSubscriptionId
+      || selectedData.integrationPluginUniqueIdentifier,
+    )
+    const endpointExample = JSON.stringify({
+      args: {
+        id: currentId,
+        nodeId: selectedId,
+        eventName: selectedData.integrationEventName?.trim() || 'event.received',
+        payload: integrationSamplePayload(selectedData.integrationOutputSchema, selectedData.integrationEventParameters),
+      },
+    }, null, 2)
+    return (
+      <div className="wfc-loop-editor wfc-integration-editor">
+        <label className="wfc-field">
+          <span>{t('inspector.integrationEventName')}</span>
+          <input
+            value={selectedData.integrationEventName ?? ''}
+            onChange={(event) => updateSelectedData({ integrationEventName: event.target.value })}
+            placeholder={t('inspector.integrationEventNamePlaceholder')}
+            spellCheck={false}
+          />
+        </label>
+        <label className="wfc-field">
+          <span>{t('inspector.integrationEventLabel')}</span>
+          <input
+            value={selectedData.integrationEventLabel ?? ''}
+            onChange={(event) => updateSelectedData({ integrationEventLabel: event.target.value })}
+            spellCheck={false}
+          />
+        </label>
+        <label className="wfc-field">
+          <span>{t('inspector.integrationProviderName')}</span>
+          <input
+            value={selectedData.integrationProviderName ?? ''}
+            onChange={(event) => updateSelectedData({ integrationProviderName: event.target.value })}
+            spellCheck={false}
+          />
+        </label>
+        <label className="wfc-field">
+          <span>{t('inspector.integrationOutputSchema')}</span>
+          <textarea
+            rows={8}
+            value={selectedData.integrationOutputSchema ?? ''}
+            onChange={(event) => updateSelectedData({ integrationOutputSchema: event.target.value })}
+            spellCheck={false}
+          />
+          <small>{t('inspector.integrationOutputSchemaHint')}</small>
+        </label>
+        {schemaError !== '' ? (
+          <p className="wfc-schedule-error">{t('inspector.scheduleInvalid')}：{schemaError}</p>
+        ) : (
+          <div className="wfc-integration-fields">
+            <span>{t('inspector.integrationFields')}:</span>
+            {fields.length > 0
+              ? fields.map((field) => <code key={field}>{field}</code>)
+              : <small>{t('inspector.integrationNoFields')}</small>}
+          </div>
+        )}
+        <label className="wfc-field">
+          <span>{t('inspector.integrationEventParameters')}</span>
+          <textarea
+            rows={3}
+            value={selectedData.integrationEventParameters ?? ''}
+            onChange={(event) => updateSelectedData({ integrationEventParameters: event.target.value })}
+            placeholder="{}"
+            spellCheck={false}
+          />
+          <small>{t('inspector.integrationEventParametersHint')}</small>
+        </label>
+        <div className="wfc-field">
+          <span>{t('inspector.integrationEndpoint')}</span>
+          <code className="wfc-integration-endpoint">POST /workflow-canvas/integration-event</code>
+          <pre className="wfc-integration-request">{endpointExample}</pre>
+          <small>{t('inspector.integrationEndpointHint')}</small>
+        </div>
+        <button
+          className="wfc-btn wfc-human-action is-primary"
+          type="button"
+          onClick={() => { void handleIntegrationTest() }}
+          disabled={busy !== null || integrationBusy}
+        >
+          {integrationBusy ? t('inspector.integrationTesting') : `▶ ${t('inspector.integrationTest')}`}
+        </button>
+        <p className="wfc-inspector-hint">{t('inspector.integrationHint')}</p>
+        {hasDifyMetadata && <p className="wfc-inspector-hint">{t('inspector.integrationMetadataHint')}</p>}
+      </div>
+    )
+  }
+
   const renderScheduleTriggerEditor = () => {
     if (!selectedData || selectedData.kind !== 'trigger-schedule') return null
     const defaults = defaultScheduleSpec()
@@ -6387,6 +6568,7 @@ function StudioPage({ locale }: StudioPageProps) {
     const child = makeNode(kind, { x: 0, y: 0 }, {
       start: t('palette.start'),
       triggerSchedule: t('palette.triggerSchedule'),
+      triggerIntegration: t('palette.triggerIntegration'),
       llm: t('palette.llm'),
       end: t('palette.end'),
       answer: t('palette.answer'),
@@ -6841,6 +7023,46 @@ function StudioPage({ locale }: StudioPageProps) {
       setHumanSubmitting(false)
     }
   }, [busy, errorText, humanPause, humanSubmitting, refreshPending, t])
+
+  const handleIntegrationTest = useCallback(async () => {
+    if (!selectedId || !selectedData || selectedData.kind !== 'trigger-integration' || busy !== null || integrationBusy) return
+    setIntegrationBusy(true)
+    setError(null)
+    setStatus(t('status.integrationTesting'))
+    setHistoryOpen(false)
+    setViewingHistoryId(null)
+    setPreviewTarget(null)
+    setRunMarks({})
+    setRunResult(null)
+    setLiveRun(null)
+    setHumanPause(null)
+    setHumanValues({})
+    try {
+      const payload = await callStudio<{ result: StudioRunResult; runId?: string }>('integration-event', {
+        id: currentId,
+        nodeId: selectedId,
+        eventName: selectedData.integrationEventName?.trim() || undefined,
+        payload: integrationSamplePayload(selectedData.integrationOutputSchema, selectedData.integrationEventParameters),
+      }, 600_000)
+      if (payload.result.paused) {
+        showHumanPrompt(payload.result.paused)
+        setRunResult(null)
+        setLiveRun(null)
+      } else {
+        setRunResult(payload.result)
+        setLiveRun(null)
+        setHumanPause(null)
+        setHumanValues({})
+        setStatus(t('run.integrationFired'))
+        void refreshHistory()
+      }
+    } catch (reason) {
+      setError(errorText(reason))
+      setStatus('')
+    } finally {
+      setIntegrationBusy(false)
+    }
+  }, [busy, currentId, errorText, integrationBusy, refreshHistory, selectedData, selectedId, showHumanPrompt, t])
 
   const handleRunToSelected = useCallback(() => {
     if (!selectedNode || !selectedData || busy !== null) return
@@ -7550,6 +7772,7 @@ function StudioPage({ locale }: StudioPageProps) {
       title: t('palette.section.trigger'),
       items: [
         { kind: 'trigger-schedule' as const, label: t('palette.triggerSchedule'), desc: t('palette.triggerScheduleDesc'), glyph: 'SCHED' },
+        { kind: 'trigger-integration' as const, label: t('palette.triggerIntegration'), desc: t('palette.triggerIntegrationDesc'), glyph: 'INTEG' },
       ],
     },
     {
@@ -7939,6 +8162,7 @@ function StudioPage({ locale }: StudioPageProps) {
               {selectedData.kind === 'loop' && renderLoopEditor()}
               {selectedData.kind === 'human-input' && renderHumanInputEditor()}
               {selectedData.kind === 'trigger-schedule' && renderScheduleTriggerEditor()}
+              {selectedData.kind === 'trigger-integration' && renderIntegrationTriggerEditor()}
               {selectedData.kind === 'loop-end' && (
                 <p className="wfc-inspector-hint">{t('inspector.loopEndHint')}</p>
               )}

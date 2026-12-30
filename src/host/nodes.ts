@@ -10,6 +10,7 @@ import { executeListOperator } from './list-operator'
 import { executeIterationNode } from './iteration'
 import { executeLoopNode } from './loop'
 import { createKnowledgeStore } from './knowledge'
+import { buildIntegrationManualFields } from '../shared/integration'
 import { compareValues, resolveTemplate, type TemplateContext } from './template'
 import { buildJinja2Values, renderJinja2Template } from './jinja2'
 import {
@@ -506,6 +507,27 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
         scheduled_at: trigger?.scheduledAt ?? '',
         triggered_at: trigger?.firedAt ?? new Date().toISOString(),
         ...(trigger?.payload ?? {}),
+      },
+    }
+  },
+
+  async 'trigger-integration'(exec) {
+    const trigger = exec.trigger
+    // A manual Run has no event payload; expose declared fields (with static
+    // parameter values) so downstream references can still be tested.
+    const payload = trigger?.source === 'manual'
+      ? buildIntegrationManualFields(
+          exec.node.data.integrationOutputSchema,
+          exec.node.data.integrationEventParameters,
+        )
+      : trigger?.payload ?? {}
+    return {
+      text: JSON.stringify(payload),
+      fields: {
+        ...payload,
+        trigger_type: 'integration',
+        trigger_source: trigger?.source ?? 'manual',
+        triggered_at: trigger?.firedAt ?? new Date().toISOString(),
       },
     }
   },

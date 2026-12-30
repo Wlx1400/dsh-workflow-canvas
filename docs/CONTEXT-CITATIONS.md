@@ -116,4 +116,4 @@ LLM Inspector 的提示消息区下方新增「上下文」区：
 ## 7. 下一步
 
 - **Block F 剩余：Dify 文件变量/运行前上传与通用文件内容块** —— 本地图片视觉已完成（见 [VISION.md](./VISION.md)）。
-- **相关的工作流级功能**：Dify 的 Question Classifier、Parameter Extractor、Tool、Iteration、Loop、Human-Input、Schedule Trigger、Document Extractor、List Operator 等节点均已实现（见各节点文档）；Chatflow 专属记忆、Webhook 与集成触发器仍待实现。
+- **相关的工作流级功能**：Dify 的 Question Classifier、Parameter Extractor、Tool、Iteration、Loop、Human-Input、Schedule Trigger、Integration Trigger、Document Extractor、List Operator 等节点均已实现（见各节点文档）；Chatflow 专属记忆与 Webhook 触发器仍待实现。

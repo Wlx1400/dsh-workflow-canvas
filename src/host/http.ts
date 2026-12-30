@@ -8,6 +8,7 @@ import { runSingleNode } from './single-node'
 import { createHumanPauseStore, type HumanPauseRecord } from './human-pause-store'
 import { createHumanPauseCallback } from './human-pause-service'
 import { submitHumanInput } from './human-input'
+import { executeIntegrationEvent } from './integration-trigger'
 import { createKnowledgeStore } from './knowledge'
 import { modelSummary } from './llm'
 import { generateSchema } from './schema-generation'
@@ -242,6 +243,7 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  *   POST /workflow-canvas/human-resume-stream -> NDJSON stream (resume a paused run)
  *   POST /workflow-canvas/human-cancel -> { cancelled, pauseId }  args: { pauseId }
  *   POST /workflow-canvas/schedule-status -> { plans }         args: { id? }
+ *   POST /workflow-canvas/integration-event -> { result, runId? }  args: { id?, nodeId, eventName?, payload }
  *   POST /workflow-canvas/run-history -> RunHistoryPayload    body { args: { id?, limit?, clear? } }
  *   POST /workflow-canvas/monitor   -> MonitorStats             body { args: { limit? } }
  *   POST /workflow-canvas/create    -> { id, workflow, savedAt, apps }   args: { name? }
@@ -609,6 +611,11 @@ export function registerStudioRoutes(
           const appId = optionalAppId(args)
           const plans = schedules ? await schedules.status(appId) : []
           sendJson(res, 200, { ok: true, value: { plans } })
+          return
+        }
+        if (endpoint === 'integration-event') {
+          const eventResult = await executeIntegrationEvent(ctx, config, store, args)
+          sendJson(res, 200, { ok: true, value: eventResult })
           return
         }
         if (endpoint === 'human-resume') {

@@ -24,10 +24,16 @@ import {
   type StudioScheduleVisualConfig,
   type StudioScheduleWeekday,
 } from './schedule'
+import {
+  IntegrationSchemaError,
+  parseIntegrationEventParameters,
+  parseIntegrationOutputSchema,
+} from './integration'
 
 export type StudioNodeKind =
   | 'start'
   | 'trigger-schedule'
+  | 'trigger-integration'
   | 'end'
   | 'answer'
   | 'llm'
@@ -52,6 +58,7 @@ export type StudioNodeKind =
 export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'start',
   'trigger-schedule',
+  'trigger-integration',
   'end',
   'answer',
   'llm',
@@ -75,7 +82,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
 ]
 
 /** Trigger root nodes. They replace a Start node in trigger-driven workflows. */
-export const STUDIO_TRIGGER_NODE_KINDS = ['trigger-schedule'] as const
+export const STUDIO_TRIGGER_NODE_KINDS = ['trigger-schedule', 'trigger-integration'] as const
 export type StudioTriggerNodeKind = (typeof STUDIO_TRIGGER_NODE_KINDS)[number]
 
 export function isTriggerNodeKind(kind: StudioNodeKind | string): kind is StudioTriggerNodeKind {
@@ -84,6 +91,12 @@ export function isTriggerNodeKind(kind: StudioNodeKind | string): kind is Studio
 
 export function isRootNodeKind(kind: StudioNodeKind | string): boolean {
   return kind === 'start' || isTriggerNodeKind(kind)
+}
+
+export function triggerTypeOfKind(kind: StudioNodeKind | string): 'schedule' | 'integration' | undefined {
+  if (kind === 'trigger-schedule') return 'schedule'
+  if (kind === 'trigger-integration') return 'integration'
+  return undefined
 }
 
 export type ComparisonOperator =
@@ -539,6 +552,26 @@ export interface StudioNodeData {
   scheduleTimezone?: string
   /** trigger-schedule: Studio live-scheduler switch (default true on save). */
   scheduleEnabled?: boolean
+  /** trigger-integration: Dify event name (e.g. "order.created"). */
+  integrationEventName?: string
+  /** trigger-integration: optional human-readable event label. */
+  integrationEventLabel?: string
+  /** trigger-integration: provider metadata preserved for Dify DSL roundtrip. */
+  integrationProviderId?: string
+  integrationProviderType?: string
+  integrationProviderName?: string
+  /** trigger-integration: Dify subscription / plugin identifiers (metadata only locally). */
+  integrationSubscriptionId?: string
+  integrationPluginUniqueIdentifier?: string
+  integrationPluginId?: string
+  integrationVersion?: string
+  integrationEventNodeVersion?: string
+  /** trigger-integration: JSON Schema text for the event output fields. */
+  integrationOutputSchema?: string
+  /** trigger-integration: static event parameters as a JSON object text. */
+  integrationEventParameters?: string
+  /** trigger-integration: provider event configuration as a JSON object text. */
+  integrationEventConfigurations?: string
   /** Answer node: reply template; `{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}`. Defaults to `'{{input}}'`. */
   answer?: string
   /**
@@ -815,6 +848,7 @@ export function structuredOutputPropertyNames(schemaText: unknown): string[] {
 const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   start: '开始',
   'trigger-schedule': '定时触发器',
+  'trigger-integration': '集成触发器',
   end: '结束',
   answer: '回答',
   llm: 'LLM',
@@ -1649,6 +1683,25 @@ function normalizeScheduleVisualConfig(
   return { time, weekdays, onMinute, monthlyDays }
 }
 
+function normalizeTriggerJsonObjectText(raw: unknown, label: string, max = 100_000): string {
+  if (raw === undefined || raw === null) return ''
+  let parsed: unknown
+  if (typeof raw === 'string') {
+    if (raw.trim() === '') return ''
+    try {
+      parsed = JSON.parse(raw)
+    } catch (error) {
+      throw new StudioValidationError(`${label}不是合法 JSON：${error instanceof Error ? error.message : String(error)}`)
+    }
+  } else {
+    parsed = raw
+  }
+  if (!isRecord(parsed)) throw new StudioValidationError(`${label}必须是 JSON 对象`)
+  const text = JSON.stringify(parsed, null, 2)
+  if (text.length > max) throw new StudioValidationError(`${label}过长（上限 ${max} 字符）`)
+  return text
+}
+
 function normalizeHeaders(value: unknown): VariableAssignment[] {
   if (!Array.isArray(value)) return []
   const out: VariableAssignment[] = []
@@ -1754,6 +1807,62 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       nodeData.scheduleVisualConfig = visualConfig
       nodeData.scheduleTimezone = timezone
       nodeData.scheduleEnabled = data.scheduleEnabled !== false
+    }
+    if (nodeKind === 'trigger-integration') {
+      nodeData.integrationEventName = (boundedString(data.integrationEventName, 200) ?? '').trim()
+      const eventLabel = boundedString(data.integrationEventLabel, 200)
+      if (eventLabel !== undefined) nodeData.integrationEventLabel = eventLabel.trim()
+      const providerId = boundedString(data.integrationProviderId, 200)
+      if (providerId !== undefined) nodeData.integrationProviderId = providerId.trim()
+      const providerType = boundedString(data.integrationProviderType, 100)
+      if (providerType !== undefined) nodeData.integrationProviderType = providerType.trim()
+      const providerName = boundedString(data.integrationProviderName, 200)
+      if (providerName !== undefined) nodeData.integrationProviderName = providerName.trim()
+      const subscriptionId = boundedString(data.integrationSubscriptionId, 200)
+      if (subscriptionId !== undefined) nodeData.integrationSubscriptionId = subscriptionId.trim()
+      const pluginUniqueIdentifier = boundedString(data.integrationPluginUniqueIdentifier, 300)
+      if (pluginUniqueIdentifier !== undefined) nodeData.integrationPluginUniqueIdentifier = pluginUniqueIdentifier.trim()
+      const pluginId = boundedString(data.integrationPluginId, 200)
+      if (pluginId !== undefined) nodeData.integrationPluginId = pluginId.trim()
+      const version = boundedString(data.integrationVersion, 100)
+      if (version !== undefined) nodeData.integrationVersion = version.trim()
+      const eventNodeVersion = boundedString(data.integrationEventNodeVersion, 100)
+      if (eventNodeVersion !== undefined) nodeData.integrationEventNodeVersion = eventNodeVersion.trim()
+
+      const rawSchema = data.integrationOutputSchema
+      const schemaEmpty = rawSchema === undefined || rawSchema === null
+        || (typeof rawSchema === 'string' && rawSchema.trim() === '')
+      if (schemaEmpty) {
+        nodeData.integrationOutputSchema = ''
+      } else {
+        try {
+          const parsed = parseIntegrationOutputSchema(rawSchema)
+          nodeData.integrationOutputSchema = JSON.stringify(parsed.schema, null, 2)
+        } catch (error) {
+          if (error instanceof IntegrationSchemaError) throw new StudioValidationError(error.message)
+          throw error
+        }
+      }
+
+      const rawParameters = data.integrationEventParameters
+      const parametersEmpty = rawParameters === undefined || rawParameters === null
+        || (typeof rawParameters === 'string' && rawParameters.trim() === '')
+      if (parametersEmpty) {
+        nodeData.integrationEventParameters = ''
+      } else {
+        try {
+          const parsed = parseIntegrationEventParameters(rawParameters)
+          nodeData.integrationEventParameters = JSON.stringify(parsed, null, 2)
+        } catch (error) {
+          if (error instanceof IntegrationSchemaError) throw new StudioValidationError(error.message)
+          throw error
+        }
+      }
+
+      nodeData.integrationEventConfigurations = normalizeTriggerJsonObjectText(
+        data.integrationEventConfigurations,
+        '集成触发器的事件配置',
+      )
     }
     if (nodeKind === 'answer') {
       const answer = boundedString(data.answer, 32_000)
@@ -2191,6 +2300,10 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
   const scheduleTriggers = triggerRoots.filter((node) => node.type === 'trigger-schedule')
   if (scheduleTriggers.length > 1) {
     throw new StudioValidationError('同一个工作流最多只能有一个定时触发器')
+  }
+  const integrationTriggers = triggerRoots.filter((node) => node.type === 'trigger-integration')
+  if (integrationTriggers.length > 5) {
+    throw new StudioValidationError('同一个工作流最多只能有 5 个集成触发器')
   }
 
   // Iteration/Loop bodies: body nodes live in the same node list, owned by one

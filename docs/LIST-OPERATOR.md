@@ -113,7 +113,7 @@
 
 ## 验证
 
-- 自动化：`tests/list-operator-smoke.mjs` 覆盖字符串/数字/布尔/文件过滤、全部字符串运算符、多条件、操作顺序、空数组短路、取第 N 项（含模板与越界）、排序、取前 N 项（0/负值/关闭）、文件字段别名、模板变量、错误码、归一化默认值与保存/加载。该套件已纳入 `npm run check`（32 个 smoke + 客户端 smoke）。
+- 自动化：`tests/list-operator-smoke.mjs` 覆盖字符串/数字/布尔/文件过滤、全部字符串运算符、多条件、操作顺序、空数组短路、取第 N 项（含模板与越界）、排序、取前 N 项（0/负值/关闭）、文件字段别名、模板变量、错误码、归一化默认值与保存/加载。该套件已纳入 `npm run check`（33 个 smoke + 客户端 smoke）。
 - DSL：`tests/dify-dsl-smoke.mjs` 覆盖列表操作符导入/导出、多条件、类型缓存推断、数字/布尔/文件值转换与往返。
 - 真实 DSH：临时工作流「开始（`["banana","apple","apricot","avocado"]`）→ 列表操作符（元素类型 string；过滤 contains `a`；降序；取前 2 项）→ 结果模板 → 输出」：
   - 输出 `列表=["banana","avocado"] 首项=banana 末项=avocado 数量=2`，列表步骤耗时 1 ms；

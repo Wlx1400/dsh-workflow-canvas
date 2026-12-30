@@ -65,4 +65,9 @@ export {
   nextScheduleOccurrence,
   validateScheduleSpec,
 } from '../shared/schedule'
+export {
+  buildIntegrationEventFields,
+  integrationSamplePayload,
+  parseIntegrationOutputSchema,
+} from '../shared/integration'
 export { registerWorkflowTool, TOOL_NAME } from './tool'

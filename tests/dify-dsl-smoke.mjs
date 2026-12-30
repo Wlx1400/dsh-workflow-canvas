@@ -2006,5 +2006,116 @@ assert.deepEqual(byId(roundTrippedLoop.workflow, 'assign_1').data.assignments, [
   assert.equal(exportedCronNode.data.cron_expression, '0 9 * * 1-5')
 }
 
+// ---------------------------------------------------------------------------
+// Integration Trigger root: Dify trigger-plugin provider/event metadata,
+// event parameters, output schema, root-edge mapping and roundtrip.
+// ---------------------------------------------------------------------------
+{
+  const integrationDsl = {
+    version: '0.7.0',
+    kind: 'app',
+    app: { name: 'integration' },
+    workflow: {
+      graph: {
+        nodes: [
+          {
+            id: 'plugin_1',
+            type: 'custom',
+            position: { x: 0, y: 0 },
+            data: {
+              type: 'trigger-plugin',
+              title: '订单创建',
+              provider_id: 'orders',
+              provider_type: 'builtin',
+              provider_name: '订单中心',
+              event_name: 'order.created',
+              event_label: '订单创建',
+              subscription_id: 'sub-orders-1',
+              plugin_unique_identifier: 'orders/plugin:1.0.0',
+              plugin_id: 'orders/plugin',
+              version: '1.0.0',
+              event_node_version: '1',
+              event_parameters: {
+                region: { type: 'constant', value: 'cn' },
+                source_system: { type: 'variable', value: 'dify' },
+              },
+              event_configurations: { filter: 'paid' },
+              output_schema: {
+                type: 'object',
+                properties: {
+                  message: { type: 'string' },
+                  amount: { type: 'number' },
+                  region: { type: 'string' },
+                  source_system: { type: 'string' },
+                },
+                required: ['message'],
+              },
+            },
+          },
+          { id: 'end_1', type: 'custom', position: { x: 320, y: 0 }, data: { type: 'end', title: '结束' } },
+        ],
+        edges: [
+          { id: 'e-plugin-end', source: 'plugin_1', target: 'end_1', sourceHandle: 'source', targetHandle: 'target' },
+        ],
+      },
+    },
+  }
+  const importedIntegration = importDifyDsl(integrationDsl)
+  assert.ok(!(importedIntegration.skippedNodes ?? []).some((item) => item.id === 'plugin_1'), 'trigger-plugin must not be skipped')
+  const importedIntegrationNode = byId(importedIntegration.workflow, 'plugin_1')
+  assert.equal(importedIntegrationNode.type, 'trigger-integration')
+  assert.equal(importedIntegrationNode.data.integrationProviderId, 'orders')
+  assert.equal(importedIntegrationNode.data.integrationProviderType, 'builtin')
+  assert.equal(importedIntegrationNode.data.integrationProviderName, '订单中心')
+  assert.equal(importedIntegrationNode.data.integrationEventName, 'order.created')
+  assert.equal(importedIntegrationNode.data.integrationEventLabel, '订单创建')
+  assert.equal(importedIntegrationNode.data.integrationSubscriptionId, 'sub-orders-1')
+  assert.equal(importedIntegrationNode.data.integrationPluginUniqueIdentifier, 'orders/plugin:1.0.0')
+  assert.equal(importedIntegrationNode.data.integrationPluginId, 'orders/plugin')
+  assert.equal(importedIntegrationNode.data.integrationVersion, '1.0.0')
+  assert.equal(importedIntegrationNode.data.integrationEventNodeVersion, '1')
+  assert.deepEqual(JSON.parse(importedIntegrationNode.data.integrationEventParameters), {
+    region: 'cn',
+    source_system: 'dify',
+  })
+  assert.deepEqual(JSON.parse(importedIntegrationNode.data.integrationEventConfigurations), { filter: 'paid' })
+  assert.deepEqual(JSON.parse(importedIntegrationNode.data.integrationOutputSchema).required, ['message'])
+  assert.ok(warningIncluded(importedIntegration.warnings, /Dify 插件订阅\/provider 回调不迁移/))
+  assert.ok(warningIncluded(importedIntegration.warnings, /本地通过 \/integration-event 注入事件/))
+  assert.ok(warningIncluded(importedIntegration.warnings, /类型「variable」不支持，按常量值导入/))
+  assert.equal(importedIntegration.workflow.workflow.graph.nodes.some((node) => node.type === 'start'), false)
+  assert.equal(importedIntegration.workflow.workflow.graph.edges.find((edge) => edge.source === 'plugin_1').sourceHandle, 'out')
+  assert.equal(warningIncluded(importedIntegration.warnings, /出线句柄 "source"/), false)
+
+  const exportedIntegration = exportDifyDsl(importedIntegration.workflow)
+  const exportedIntegrationNode = exportedIntegration.dsl.workflow.graph.nodes.find((node) => node.id === 'plugin_1')
+  assert.equal(exportedIntegrationNode.type, 'custom')
+  assert.equal(exportedIntegrationNode.data.type, 'trigger-plugin')
+  assert.equal(exportedIntegrationNode.data.event_name, 'order.created')
+  assert.equal(exportedIntegrationNode.data.event_label, '订单创建')
+  assert.equal(exportedIntegrationNode.data.subscription_id, 'sub-orders-1')
+  assert.equal(exportedIntegrationNode.data.plugin_unique_identifier, 'orders/plugin:1.0.0')
+  assert.deepEqual(exportedIntegrationNode.data.event_parameters, {
+    region: { type: 'constant', value: 'cn' },
+    source_system: { type: 'constant', value: 'dify' },
+  })
+  assert.deepEqual(exportedIntegrationNode.data.event_configurations, { filter: 'paid' })
+  assert.equal(exportedIntegrationNode.data.output_schema.properties.amount.type, 'number')
+  assert.ok(warningIncluded(exportedIntegration.warnings, /导出为 Dify trigger-plugin 元数据/))
+  assert.ok(warningIncluded(exportedIntegration.warnings, /本地 \/integration-event 不会迁移/))
+
+  const roundTrippedIntegration = importDifyDsl(exportedIntegration.dsl)
+  const roundTrippedIntegrationNode = byId(roundTrippedIntegration.workflow, 'plugin_1')
+  assert.equal(roundTrippedIntegrationNode.type, 'trigger-integration')
+  assert.equal(roundTrippedIntegrationNode.data.integrationEventName, 'order.created')
+  assert.equal(roundTrippedIntegrationNode.data.integrationSubscriptionId, 'sub-orders-1')
+  assert.deepEqual(JSON.parse(roundTrippedIntegrationNode.data.integrationEventParameters), {
+    region: 'cn',
+    source_system: 'dify',
+  })
+  assert.deepEqual(JSON.parse(roundTrippedIntegrationNode.data.integrationOutputSchema).required, ['message'])
+  assert.equal(roundTrippedIntegration.workflow.workflow.graph.edges.find((edge) => edge.source === 'plugin_1').sourceHandle, 'out')
+}
+
 await rm(tmpDir, { recursive: true, force: true })
-console.log('[dify-dsl-smoke] OK: import (all supported node types + iteration/loop bodies + human-input + trigger-schedule + tool skip), export structure, tool placeholder, iteration body, loop variables/break, human-input fields/actions, trigger-schedule root/roundtrip, multi-case/legacy/error paths verified')
+console.log('[dify-dsl-smoke] OK: import (all supported node types + iteration/loop bodies + human-input + trigger-schedule + trigger-plugin + tool skip), export structure, tool placeholder, iteration body, loop variables/break, human-input fields/actions, trigger-schedule root/roundtrip, trigger-plugin metadata/roundtrip, multi-case/legacy/error paths verified')

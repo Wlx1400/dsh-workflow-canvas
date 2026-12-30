@@ -44,7 +44,8 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
 | `answer` | `answer` | `data.answer` 经 `convertImportText` 转换变量引用（`{{#sys.query#}}` → `{{input}}` 等）；缺失/空 → `{{input}}`；`variables` 声明丢弃（非空 warning） | `answer` 模板 + `variables: []` | Dify 变量声明；Chatflow 运行时行为；多 Answer/无 End 的 Dify 兼容性 |
 | `knowledge-retrieval` | `knowledge-retrieval` | `knowledgeBaseId: ''`（Dify dataset_ids 无法映射，需重绑并 warning）；`query: '{{input}}'`（selector 非 `['sys','query']`/空时 warning）；`topK` 取 `multiple_retrieval_config.top_k` 或 `single_retrieval_config.top_k`（clamp 1–10）；`scoreThreshold` 取对应 `score_threshold`；reranking/weights 等忽略并 warning | `dataset_ids: []`、`query_variable_selector: ['sys','query']`、`retrieval_mode: 'multiple'`、`multiple_retrieval_config: {top_k, score_threshold, reranking_enable:false, reranking_mode:null, weights:null}` | 本地知识库与 Dify 数据集不互通（需重绑）；自定义查询模板不保留；reranking/weights/多知识库选择 |
 | `end` | `end` | `outputs` 映射为命名输出变量：`variable` → `name`、`value_selector` → 模板引用、`value_type` → 类型；非法变量名、重复名称、缺少或无法映射的选择器按项 warning 后跳过 | `outputs` 由输出变量生成（`variable` / `value_selector` / `value_type`）；无输出变量时为空数组；非单一引用无法导出为选择器，逐项 warning 忽略 | 非单一引用/复杂表达式的输出只能保留在 Studio 工作流中 |
-| 其他（`tool`/`agent-v2`/迭代/循环/人工输入/trigger…） | — | **跳过**：删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 不产生 | 整个节点语义 |
+| `tool` | `tool`（仅 Studio→Dify 占位导出） | **跳过**：Dify 工具市场/凭据/参数 Schema 无法安全迁移为 DSH Agent 桥接；删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 占位 Dify `tool`：`provider_id:'dsh-agent'`、`provider_type:'builtin'`、`provider_name:'DSH Agent'`、`tool_name:'agent'`、`tool_label:'DSH Agent (placeholder)'`、空 `tool_parameters`/`tool_configurations`、`tool_node_version:'2'`；保留已启用的错误处理；Prompt/preset/cwd/工具提示/模型覆盖不回写，Dify 侧需重配 | Dify 工具运行时、工具市场、凭据、参数 Schema、文件/JSON 输出、可运行往返 |
+| 其他（`agent-v2`/迭代/循环/人工输入/trigger…） | — | **跳过**：删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 不产生 | 整个节点语义 |
 
 `assigner`（variable-assigner 的旧别名）也被接受。
 
@@ -58,7 +59,9 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
 
 > **列表操作符**：Studio 用 JSON 数组文本和显式元素类型替代 Dify 的数组 Segment；`var_type`/`item_var_type` 仅作导入推断并重新导出。多条件会全部往返；Dify 编辑器可能只显示第一条。详见 [LIST-OPERATOR.md](./LIST-OPERATOR.md)。
 
-> **错误处理（Block C）**：`llm`/`code`/`http-request`/`agent` 的 `retry_config`（`retry_enabled` 或旧 `enabled`、`max_retries`、`retry_interval`、`exponential_backoff`）、`error_strategy`（`default-value`/`fail-branch`）与 `default_value[]` 双向映射；HTTP 默认值键 `body`/`status_code`/`headers` ↔ 插件 `text`/`status`/`headers`，默认值类型保留、运行时按文本处理。`fail-branch` 出线保留；详见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)。
+> **工具节点**：DSH 中通过真实 Agent 工具循环运行，不是 Dify provider/tool 调用；Dify `tool` 导入跳过，Studio 工具节点导出为不可运行的 `tool` 占位。详见 [TOOL-NODE.md](./TOOL-NODE.md)。
+
+> **错误处理（Block C）**：`llm`/`code`/`http-request`/`agent` 的 `retry_config`（`retry_enabled` 或旧 `enabled`、`max_retries`、`retry_interval`、`exponential_backoff`）、`error_strategy`（`default-value`/`fail-branch`）与 `default_value[]` 双向映射；Studio 工具节点导出时保留同样的错误处理字段（Dify `tool` 导入仍跳过）。HTTP 默认值键 `body`/`status_code`/`headers` ↔ 插件 `text`/`status`/`headers`，默认值类型保留、运行时按文本处理。`fail-branch` 出线保留；详见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)。
 
 > **模型变量（Block E）**：`workflow.environment_variables` 中 `value_type:'llm'` 的条目与插件 `environmentVariables` 双向映射（`value.name` ↔ 内部 `model`；`completion_params.{temperature,max_tokens,reasoning_effort}` 双向）；LLM 节点的 `model_selector:['env', 名称]` 与 `modelSelector` 双向映射。非 LLM 类型环境变量导入时 warning 跳过；未知 completion 参数 warning 忽略。导出总带 `environment_variables` 列表（可为空）。详见 [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)。
 
@@ -125,7 +128,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 node tests/dify-dsl-smoke.mjs
 ```
 
-覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径；retry_config/exponential_backoff、error_strategy、default_value、fail-branch 出线、HTTP 默认值键/类型映射（Block C）；环境变量 LLM 类型与 model_selector 往返、非 LLM 类型/未知参数的 warning（Block E）；Jinja2 消息 `edition_type`/`jinja2_text` 与 `prompt_config.jinja2_variables` 往返、缺失 selector 的 warning（Block F 部分）；LLM `context.variable_selector` 与知识检索 `result` 往返、启用但缺少上下文占位符的 warning（Block D）；LLM `vision` 启用/detail 往返、文件变量选择器不迁移的 warning（Block F 视觉部分）。
+覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径；retry_config/exponential_backoff、error_strategy、default_value、fail-branch 出线、HTTP 默认值键/类型映射（Block C）；环境变量 LLM 类型与 model_selector 往返、非 LLM 类型/未知参数的 warning（Block E）；Jinja2 消息 `edition_type`/`jinja2_text` 与 `prompt_config.jinja2_variables` 往返、缺失 selector 的 warning（Block F 部分）；LLM `context.variable_selector` 与知识检索 `result` 往返、启用但缺少上下文占位符的 warning（Block D）；LLM `vision` 启用/detail 往返、文件变量选择器不迁移的 warning（Block F 视觉部分）；Studio 工具节点占位导出字段、错误处理透传与 warning。
 
 ## Host / Client 集成（2026-12-28，lead 接入）
 
@@ -141,6 +144,12 @@ node tests/dify-dsl-smoke.mjs
 - Studio `agent` → Dify `agent` 节点占位导出：写入 `prompt_template`（system/user）与空的 `agent_strategy_*` / `agent_parameters` / `tools`，并 warning 提示 Dify 侧需重新配置策略与工具。
 - Dify `agent` → Studio `agent` 简化导入：`prompt_template` 的 system/user 合并为 `systemPrompt`/`prompt`（无 user 时 prompt 用 `{{input}}`）；Dify 的 Agent 策略、工具与模型丢弃并 warning；presetId/cwd 不映射（由 DSH 侧配置）。
 - 此前支持矩阵中“其他（含 agent）跳过”的说明以本节为准；`dify-dsl-smoke` 的 8 类节点基础用例仍通过。
+
+## 工具节点映射（2026-12-30 追加）
+
+- Studio `tool` → Dify `tool` 占位导出：`provider_id:'dsh-agent'`、`provider_type:'builtin'`、`provider_name:'DSH Agent'`、`tool_name:'agent'`、`tool_label:'DSH Agent (placeholder)'`、空 `tool_parameters`/`tool_configurations`、`tool_node_version:'2'`；保留此节点启用的错误处理字段，并 warning 提示 Dify 侧需重新选择真实工具、配置参数与凭据；任务 Prompt、System Prompt、preset、cwd、工具提示与模型覆盖不会回写。
+- Dify `tool` → Studio：仍整体跳过（不创建 Studio 工具节点），删除相关连线并写入 `warnings`/`skippedNodes`。Dify 工具市场、provider/tool_name 解析、凭据来源与参数 Schema 无法安全映射为 DSH Agent 桥接；生成一个可能调用不同工具的节点比跳过更危险。
+- 因此该映射是“Studio→Dify 占位导出、Dify→Studio 跳过”的单向有损关系，不构成可运行往返。`dify-dsl-smoke` 继续断言 Dify `tool` 导入跳过，并新增导出占位字段、错误处理透传与 warning 断言。详见 [TOOL-NODE.md](./TOOL-NODE.md)。
 
 ## Answer 节点映射（2026-12-29 追加）
 

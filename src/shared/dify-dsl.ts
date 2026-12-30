@@ -15,7 +15,9 @@
  *
  * Every other Dify node type (tool, agent-v2, iteration, loop, human-input,
  * trigger-*, ...) is skipped: the node is dropped, edges touching it are
- * removed, and a warning plus a `skippedNodes` entry explains why.
+ * removed, and a warning plus a `skippedNodes` entry explains why. Studio's
+ * Tool node (a DSH Agent bridge) has no Dify import counterpart, but exports
+ * as a non-runnable Dify `tool` placeholder that must be reconfigured there.
  * `answer` nodes map to Studio answer nodes (template converted like other
  * text fields; Dify's extra `variables` declarations are dropped with a
  * warning). The import result always passes `normalizeWorkflow`; when the
@@ -359,6 +361,7 @@ const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   'template-transform': 'template-transform',
   'variable-assigner': 'variable-assigner',
   agent: 'agent',
+  tool: 'tool',
   'question-classifier': 'question-classifier',
   'parameter-extractor': 'parameter-extractor',
   'variable-aggregator': 'variable-aggregator',
@@ -2213,6 +2216,29 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         warnings.push(`变量赋值节点「${data.title || node.id}」导出为 sys.* 工作流变量（Dify 旧版 items 格式）`)
         break
       }
+      case 'tool': {
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            provider_id: 'dsh-agent',
+            provider_type: 'builtin',
+            provider_name: 'DSH Agent',
+            tool_name: 'agent',
+            tool_label: 'DSH Agent (placeholder)',
+            tool_parameters: {},
+            tool_configurations: {},
+            tool_node_version: '2',
+            tool_description: 'DSH Agent bridge placeholder; reconfigure a real Dify tool before running.',
+            plugin_unique_identifier: null,
+            credential_id: null,
+          },
+        })
+        warnings.push(`工具节点「${data.title || node.id}」导出为占位 Dify tool 节点：DSH Agent 的任务 Prompt、preset、工作目录、工具提示与模型覆盖不会回写；Dify 侧需重新选择真实工具并配置参数/凭据，否则无法运行；Dify tool 节点导入仍会被跳过`)
+        break
+      }
       case 'agent': {
         const promptItems: Array<Record<string, unknown>> = []
         if (typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== '') {
@@ -2553,6 +2579,6 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       graph: { nodes, edges },
     },
   }
-  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier、parameter-extractor、variable-aggregator、document-extractor 与 list-operator 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
+  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier、parameter-extractor、variable-aggregator、document-extractor 与 list-operator 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；Dify tool 节点导入仍跳过；Studio 工具节点导出为占位 Dify tool 节点、Studio Agent 导出为占位 Dify agent 节点（均需在 Dify 侧重新配置工具与凭据）；迭代/循环等节点仍不支持；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
   return { dsl, warnings }
 }

@@ -8,6 +8,7 @@ import { runSingleNode } from './single-node'
 import { createKnowledgeStore } from './knowledge'
 import { modelSummary } from './llm'
 import { generateSchema } from './schema-generation'
+import { listHostTools } from './tools-catalog'
 import {
   clampRunHistoryLimit,
   resolveDataDir,
@@ -226,7 +227,7 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
 
 /**
  * Register the plugin's local HTTP endpoints under /workflow-canvas:
- *   POST /workflow-canvas/bootstrap -> { appId, workflow, savedAt, isDefault, warning?, apps, activeId, model, models }
+ *   POST /workflow-canvas/bootstrap -> { appId, workflow, savedAt, isDefault, warning?, apps, activeId, model, models, tools }
  *        args: { id? }  (loads that app and makes it active; defaults to the active app)
  *   POST /workflow-canvas/save      -> { id, savedAt, apps }   body { args: { workflow, id? } }
  *   POST /workflow-canvas/run       -> StudioRunResult        body { args: { workflow?, id?, input?, stopAtNodeId? } }
@@ -339,7 +340,12 @@ export function registerStudioRoutes(
           const summary = await modelSummary(ctx, config)
           sendJson(res, 200, {
             ok: true,
-            value: { ...loaded, model: summary.selection, models: summary.models },
+            value: {
+              ...loaded,
+              model: summary.selection,
+              models: summary.models,
+              tools: listHostTools(ctx),
+            },
           })
           return
         }

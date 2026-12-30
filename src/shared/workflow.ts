@@ -19,6 +19,7 @@ export type StudioNodeKind =
   | 'code'
   | 'http'
   | 'agent'
+  | 'tool'
   | 'question-classifier'
   | 'parameter-extractor'
   | 'variable-aggregator'
@@ -37,6 +38,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'code',
   'http',
   'agent',
+  'tool',
   'question-classifier',
   'parameter-extractor',
   'variable-aggregator',
@@ -237,7 +239,7 @@ export interface StudioVariableAggregatorAdvancedSettings {
 }
 
 /** Node kinds that expose Dify-style error handling in the editor. */
-export const ERROR_HANDLING_NODE_KINDS: readonly StudioNodeKind[] = ['llm', 'http', 'code', 'agent']
+export const ERROR_HANDLING_NODE_KINDS: readonly StudioNodeKind[] = ['llm', 'http', 'code', 'agent', 'tool']
 
 export type StudioErrorStrategy = 'default-value' | 'fail-branch'
 
@@ -419,6 +421,12 @@ export interface StudioNodeData {
   cwd?: string
   /** agent node: optional soft step cap. */
   maxSteps?: number
+  /**
+   * tool node: optional tool names appended to the task as guidance. DSH has
+   * no per-agent allow-list here, so this is a prompt hint, not an enforced
+   * restriction; the selected Agent preset decides which tools are available.
+   */
+  allowedTools?: string[]
   /** knowledge-retrieval node: local knowledge base id (required at run time). */
   knowledgeBaseId?: string
   /** knowledge-retrieval / question-classifier / parameter-extractor: query template; defaults to `'{{input}}'`. */
@@ -566,6 +574,7 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   code: '代码',
   http: 'HTTP',
   agent: 'Agent',
+  tool: '工具',
   'question-classifier': '问题分类器',
   'parameter-extractor': '参数提取器',
   'variable-aggregator': '变量聚合器',
@@ -725,7 +734,7 @@ export function normalizeErrorStrategy(raw: unknown): StudioErrorStrategy | unde
  * outputs (HTTP maps Dify body/status_code to Studio text/status).
  */
 export function defaultErrorOutputs(kind: StudioNodeKind): StudioDefaultValue[] {
-  if (kind === 'llm' || kind === 'agent') {
+  if (kind === 'llm' || kind === 'agent' || kind === 'tool') {
     return [{ key: 'text', type: 'string', value: '' }]
   }
   if (kind === 'http') {
@@ -1149,7 +1158,7 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       const outputVariables = normalizeOutputVariables(data.outputs)
       if (outputVariables.length > 0) nodeData.outputs = outputVariables
     }
-    if (nodeKind === 'llm' || nodeKind === 'agent') {
+    if (nodeKind === 'llm' || nodeKind === 'agent' || nodeKind === 'tool') {
       const systemPrompt = boundedString(data.systemPrompt, 20_000)
       const prompt = boundedString(data.prompt, 32_000)
       if (systemPrompt !== undefined) nodeData.systemPrompt = systemPrompt
@@ -1258,7 +1267,7 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       const timeout = finiteNumber(data.timeoutMs)
       if (timeout !== undefined && timeout >= 1000 && timeout <= 120_000) nodeData.timeoutMs = Math.floor(timeout)
     }
-    if (nodeKind === 'agent') {
+    if (nodeKind === 'agent' || nodeKind === 'tool') {
       const presetId = boundedString(data.presetId, 100)
       if (presetId !== undefined) nodeData.presetId = presetId
       const cwd = boundedString(data.cwd, 1000)
@@ -1267,6 +1276,20 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       if (timeout !== undefined && timeout >= 1000 && timeout <= 600_000) nodeData.timeoutMs = Math.floor(timeout)
       const maxSteps = finiteNumber(data.maxSteps)
       if (maxSteps !== undefined && maxSteps >= 1 && maxSteps <= 1000) nodeData.maxSteps = Math.floor(maxSteps)
+      if (nodeKind === 'tool' && Array.isArray(data.allowedTools)) {
+        const tools: string[] = []
+        const seen = new Set<string>()
+        for (const raw of data.allowedTools.slice(0, 100)) {
+          const name = boundedString(raw, 100)
+          if (name === undefined) continue
+          const trimmed = name.trim()
+          if (trimmed === '' || seen.has(trimmed)) continue
+          seen.add(trimmed)
+          tools.push(trimmed)
+          if (tools.length >= 50) break
+        }
+        if (tools.length > 0) nodeData.allowedTools = tools
+      }
     }
     if (nodeKind === 'knowledge-retrieval') {
       // Empty string is kept (the executor reports KNOWLEDGE_BASE_REQUIRED);

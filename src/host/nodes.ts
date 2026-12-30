@@ -412,6 +412,75 @@ function coerceOutputValue(name: string, raw: string, type: StudioOutputValueTyp
   }
 }
 
+/**
+ * Append tool-name guidance to the user task. This text is advisory only:
+ * DSH exposes no per-tool allow-list on an Agent run, so enforcement remains
+ * with the selected Agent preset and DSH's own execution/approval pipeline.
+ */
+function withToolHints(task: string, hints: readonly string[]): string {
+  const names: string[] = []
+  const seen = new Set<string>()
+  for (const raw of hints) {
+    const name = raw.trim()
+    if (name === '' || seen.has(name)) continue
+    seen.add(name)
+    names.push(name)
+    if (names.length >= 50) break
+  }
+  if (names.length === 0 || task.trim() === '') return task
+  return `${task}\n\n[DSH 工具提示] 本任务建议优先尝试以下工具：${names.join('、')}。`
+    + '这只是提示，不构成强制限制；实际可用工具范围由所选 DSH Agent preset 决定。'
+}
+
+async function executeAgentBridge(
+  exec: NodeExecutionInput,
+  mode: 'agent' | 'tool',
+): Promise<NodeExecutionOutcome> {
+  const data = exec.node.data
+  const context = templateContext(exec)
+  const taskTemplate = typeof data.prompt === 'string' && data.prompt.trim() !== '' ? data.prompt : '{{input}}'
+  const baseTask = resolveTemplate(taskTemplate, context)
+  const task = mode === 'tool' ? withToolHints(baseTask, data.allowedTools ?? []) : baseTask
+  const systemPrompt = typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== ''
+    ? resolveTemplate(data.systemPrompt, context)
+    : undefined
+  const result = await executeAgentNode({
+    ctx: exec.ctx,
+    config: exec.config,
+    task,
+    ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+    ...(data.presetId ? { agentPreset: data.presetId } : {}),
+    ...(data.provider ? { provider: data.provider } : {}),
+    ...(data.model ? { model: data.model } : {}),
+    ...(data.reasoningEffort ? { reasoningEffort: data.reasoningEffort } : {}),
+    ...(data.cwd ? { cwd: data.cwd } : {}),
+    ...(typeof data.timeoutMs === 'number' ? { timeoutMs: data.timeoutMs } : {}),
+    ...(typeof data.maxSteps === 'number' ? { maxSteps: data.maxSteps } : {}),
+    ...(exec.signal ? { signal: exec.signal } : {}),
+  })
+  const fields: Record<string, string> = {
+    sessionId: result.sessionId,
+    provider: result.provider,
+    model: result.model,
+    steps: String(result.steps),
+    toolCalls: String(result.toolCalls),
+    turnEndReason: result.turnEndReason,
+    ...(result.preset ? { preset: result.preset } : {}),
+    ...(result.usage ? {
+      inputTokens: String(result.usage.inputTokens ?? 0),
+      outputTokens: String(result.usage.outputTokens ?? 0),
+      ...(typeof result.usage.totalTokens === 'number' ? { totalTokens: String(result.usage.totalTokens) } : {}),
+    } : {}),
+  }
+  return {
+    text: result.text,
+    fields,
+    ...(result.usage ? { usage: result.usage } : {}),
+    provider: result.provider,
+    model: result.model,
+  }
+}
+
 const executors: Record<StudioNodeKind, NodeExecutor> = {
   async start(exec) {
     return { text: exec.input, fields: { input: exec.input } }
@@ -591,48 +660,11 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
   },
 
   async agent(exec) {
-    const data = exec.node.data
-    const context = templateContext(exec)
-    const taskTemplate = typeof data.prompt === 'string' && data.prompt.trim() !== '' ? data.prompt : '{{input}}'
-    const task = resolveTemplate(taskTemplate, context)
-    const systemPrompt = typeof data.systemPrompt === 'string' && data.systemPrompt.trim() !== ''
-      ? resolveTemplate(data.systemPrompt, context)
-      : undefined
-    const result = await executeAgentNode({
-      ctx: exec.ctx,
-      config: exec.config,
-      task,
-      ...(systemPrompt !== undefined ? { systemPrompt } : {}),
-      ...(data.presetId ? { agentPreset: data.presetId } : {}),
-      ...(data.provider ? { provider: data.provider } : {}),
-      ...(data.model ? { model: data.model } : {}),
-      ...(data.reasoningEffort ? { reasoningEffort: data.reasoningEffort } : {}),
-      ...(data.cwd ? { cwd: data.cwd } : {}),
-      ...(typeof data.timeoutMs === 'number' ? { timeoutMs: data.timeoutMs } : {}),
-      ...(typeof data.maxSteps === 'number' ? { maxSteps: data.maxSteps } : {}),
-      ...(exec.signal ? { signal: exec.signal } : {}),
-    })
-    const fields: Record<string, string> = {
-      sessionId: result.sessionId,
-      provider: result.provider,
-      model: result.model,
-      steps: String(result.steps),
-      toolCalls: String(result.toolCalls),
-      turnEndReason: result.turnEndReason,
-      ...(result.preset ? { preset: result.preset } : {}),
-      ...(result.usage ? {
-        inputTokens: String(result.usage.inputTokens ?? 0),
-        outputTokens: String(result.usage.outputTokens ?? 0),
-        ...(typeof result.usage.totalTokens === 'number' ? { totalTokens: String(result.usage.totalTokens) } : {}),
-      } : {}),
-    }
-    return {
-      text: result.text,
-      fields,
-      ...(result.usage ? { usage: result.usage } : {}),
-      provider: result.provider,
-      model: result.model,
-    }
+    return executeAgentBridge(exec, 'agent')
+  },
+
+  async tool(exec) {
+    return executeAgentBridge(exec, 'tool')
   },
 
   async 'question-classifier'(exec) {

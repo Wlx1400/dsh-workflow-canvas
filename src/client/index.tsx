@@ -234,6 +234,7 @@ const zh = {
   'palette.start': '开始',
   'palette.llm': 'LLM',
   'palette.agent': 'Agent',
+  'palette.tool': '工具',
   'palette.questionClassifier': '问题分类器',
   'palette.parameterExtractor': '参数提取器',
   'palette.aggregator': '变量聚合器',
@@ -586,6 +587,7 @@ const zh = {
   'palette.http': 'HTTP',
   'palette.httpDesc': '发起受控 HTTP 请求',
   'palette.agentDesc': '运行真实 DSH Agent（带工具循环）',
+  'palette.toolDesc': '通过 DSH Agent 工具循环完成工具任务',
   'palette.section.knowledge': '知识库',
   'palette.knowledge': '知识检索',
   'palette.knowledgeDesc': '从本地知识库检索相关文档块',
@@ -682,6 +684,15 @@ const zh = {
   'inspector.agentMaxSteps': '最大步数（可选，软上限）',
   'inspector.agentModelNote': 'Agent 节点支持节点级模型与推理强度覆盖；未设置时跟随 DSH 默认模型。',
   'inspector.agentHint': '节点会创建一个真实 DSH Agent 会话（带工具循环）；需要审批的工具调用会挂起等待，在超时前到对应会话中批准。',
+  'inspector.toolBridgeHint': 'DSH 不提供按名称直接执行工具的插件 API。工具节点通过 DSH Agent 的工具循环完成任务：调用仍经过权限、审批与沙箱；Dify 的工具市场、provider/tool_name 与参数 Schema 无法迁移。',
+  'inspector.toolHints': '工具提示（可选）',
+  'inspector.toolHintsHint': '填入希望 Agent 优先尝试的工具名（逗号或换行分隔）。仅作为任务提示，不构成强制限制；实际可用工具由所选 preset 决定。',
+  'inspector.toolCatalog': '当前宿主作用域可见工具（只读）',
+  'inspector.toolCatalogHint': '这里读取的是插件作用域通过 ctx.tools.getAll() 可列出的条目，可能不含 preset 运行时注入的内置工具；实际可用以所选 preset 为准。点击工具名加入提示，不代表授权或强制限定。',
+  'inspector.toolCatalogEmpty': '未读取到宿主工具清单；Agent 仍可使用其 preset 提供的工具。',
+  'inspector.toolModelNote': '工具节点支持节点级模型与推理强度覆盖；未设置时跟随 DSH 默认模型。',
+  'inspector.toolHint': '工具节点会创建一个真实 DSH Agent 会话，由 Agent 决定是否以及如何调用工具；需要审批的工具调用会挂起，直到在对应会话中批准或在超时前取消。DSH 侧没有 Dify 的 provider/工具参数绑定。',
+  'inspector.toolOutputHint': '输出：text（主输出）、sessionId、provider、model、steps、toolCalls、turnEndReason，以及可用时的 inputTokens/outputTokens/totalTokens。',
   'env.title': '模型变量（环境变量 LLM 类型）',
   'env.subtitle': '多个 LLM 节点可引用同一个变量；修改变量后引用节点共享新模型。当前仅支持 LLM 类型。',
   'env.empty': '还没有模型变量',
@@ -746,6 +757,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.start': 'Start',
   'palette.llm': 'LLM',
   'palette.agent': 'Agent',
+  'palette.tool': 'Tool',
   'palette.questionClassifier': 'Question Classifier',
   'palette.parameterExtractor': 'Parameter Extractor',
   'palette.aggregator': 'Variable Aggregator',
@@ -1098,6 +1110,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.http': 'HTTP',
   'palette.httpDesc': 'Make a guarded HTTP request',
   'palette.agentDesc': 'Run a real DSH agent with a tool loop',
+  'palette.toolDesc': 'Complete a tool task through a DSH agent tool loop',
   'palette.section.knowledge': 'Knowledge',
   'palette.knowledge': 'Knowledge retrieval',
   'palette.knowledgeDesc': 'Retrieve relevant chunks from a local knowledge base',
@@ -1194,6 +1207,15 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.agentMaxSteps': 'Max steps (optional, soft cap)',
   'inspector.agentModelNote': 'Agent nodes support per-node model and reasoning-effort overrides; otherwise the DSH default model is used.',
   'inspector.agentHint': 'Creates a real DSH agent session with a tool loop. Tool calls that need approval stay paused until approved in that session or the timeout expires.',
+  'inspector.toolBridgeHint': 'DSH exposes no plugin API that executes a tool by name. The Tool node completes a task through a DSH agent tool loop: calls still pass through permissions, approval and the sandbox. Dify tool marketplaces, provider/tool_name selections and parameter schemas cannot be migrated.',
+  'inspector.toolHints': 'Tool hints (optional)',
+  'inspector.toolHintsHint': 'Tool names the agent should try first (comma or newline separated). This is task guidance only, not an enforced limit; the selected preset decides which tools are available.',
+  'inspector.toolCatalog': 'Tools visible to the host scope (read-only)',
+  'inspector.toolCatalogHint': 'Lists entries returned by ctx.tools.getAll() in the plugin scope; preset-injected built-in tools may be absent. Actual availability follows the selected preset. Clicking adds a hint only; it grants nothing and does not restrict the agent.',
+  'inspector.toolCatalogEmpty': 'No host tool catalog was read; the agent can still use the tools provided by its preset.',
+  'inspector.toolModelNote': 'Tool nodes support per-node model and reasoning-effort overrides; otherwise the DSH default model is used.',
+  'inspector.toolHint': 'Creates a real DSH agent session and lets the agent decide whether and how to call tools. Tool calls that need approval stay paused until approved in that session or the timeout expires. Dify provider/tool parameter bindings have no DSH equivalent.',
+  'inspector.toolOutputHint': 'Outputs: text (primary), sessionId, provider, model, steps, toolCalls, turnEndReason, plus inputTokens/outputTokens/totalTokens when available.',
   'env.title': 'Model variables (LLM environment variables)',
   'env.subtitle': 'Several LLM nodes can reference the same variable; editing it updates all referencing nodes. Only the LLM type is supported for now.',
   'env.empty': 'No model variables yet',
@@ -1235,6 +1257,11 @@ interface ModelOption {
   name?: string
 }
 
+interface ToolCatalogEntry {
+  name: string
+  description?: string
+}
+
 interface BootstrapPayload {
   appId?: string
   workflow: StudioWorkflow
@@ -1243,6 +1270,7 @@ interface BootstrapPayload {
   warning?: string
   model: ModelSelection | null
   models?: ModelOption[]
+  tools?: ToolCatalogEntry[]
   apps?: AppSummary[]
   activeId?: string
 }
@@ -1484,6 +1512,7 @@ interface NodeLabels {
   code: string
   http: string
   agent: string
+  tool: string
   classifier: string
   extractor: string
   aggregator: string
@@ -1505,6 +1534,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   code: 'var(--dsw-alias-button-info-fill, #4d7cff)',
   http: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
   agent: 'var(--dsw-alias-button-info-fill, #4d7cff)',
+  tool: 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   'question-classifier': 'var(--dsw-alias-state-success-primary, #3aa675)',
   'parameter-extractor': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   'variable-aggregator': 'var(--dsw-alias-state-success-primary, #3aa675)',
@@ -1524,6 +1554,7 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   code: 'CODE',
   http: 'HTTP',
   agent: 'AGENT',
+  tool: 'TOOL',
   'question-classifier': 'QC',
   'parameter-extractor': 'PE',
   'variable-aggregator': 'AGG',
@@ -1573,15 +1604,16 @@ function makeNode(
       body: '',
       timeoutMs: 30000,
     }
-  } else if (kind === 'agent') {
+  } else if (kind === 'agent' || kind === 'tool') {
     data = {
       kind,
-      title: labels.agent,
+      title: kind === 'agent' ? labels.agent : labels.tool,
       prompt: '{{input}}',
       systemPrompt: '',
       presetId: '',
       cwd: '',
       timeoutMs: 180000,
+      ...(kind === 'tool' ? { allowedTools: [] } : {}),
     }
   } else if (kind === 'question-classifier') {
     const label = labels.classLabel
@@ -1699,8 +1731,13 @@ function nodePreview(data: StudioNodeData): string {
   if (data.kind === 'http') {
     return `${data.method ?? 'GET'} ${data.url ?? ''}`.trim()
   }
-  if (data.kind === 'agent') {
-    return `Agent · ${data.presetId || 'standard'}\n${data.prompt?.trim() || '{{input}}'}`
+  if (data.kind === 'agent' || data.kind === 'tool') {
+    const label = data.kind === 'tool' ? '工具 · Agent 桥接' : 'Agent'
+    const hints = data.kind === 'tool' ? (data.allowedTools ?? []) : []
+    const hintLine = hints.length > 0
+      ? `\n提示工具：${hints.slice(0, 4).join('、')}${hints.length > 4 ? ' 等' : ''}`
+      : ''
+    return `${label} · ${data.presetId || 'standard'}\n${data.prompt?.trim() || '{{input}}'}${hintLine}`
   }
   if (data.kind === 'llm') {
     const messages = effectiveLlmPromptMessages(data)
@@ -2178,13 +2215,14 @@ const nodeTypes = {
   code: StudioNodeView,
   http: StudioNodeView,
   agent: StudioNodeView,
+  tool: StudioNodeView,
   'question-classifier': StudioNodeView,
   'parameter-extractor': StudioNodeView,
   'variable-aggregator': StudioNodeView,
   'document-extractor': StudioNodeView,
   'list-operator': StudioNodeView,
   'knowledge-retrieval': StudioNodeView,
-}
+} satisfies Record<StudioNodeKind, typeof StudioNodeView>
 
 function useLocaleTick(locale: { subscribe?: (listener: () => void) => () => void } | undefined): number {
   const [tick, setTick] = useState(0)
@@ -2227,6 +2265,7 @@ function StudioPage({ locale }: StudioPageProps) {
   const [savedAt, setSavedAt] = useState<string | null>(null)
   const [model, setModel] = useState<ModelSelection | null>(null)
   const [modelOptions, setModelOptions] = useState<ModelOption[]>([])
+  const [toolOptions, setToolOptions] = useState<ToolCatalogEntry[]>([])
   const [llmSchemaTab, setLlmSchemaTab] = useState<'fields' | 'json' | 'ai'>('fields')
   const [llmAiDescription, setLlmAiDescription] = useState('')
   const [llmAiBusy, setLlmAiBusy] = useState(false)
@@ -2343,6 +2382,7 @@ function StudioPage({ locale }: StudioPageProps) {
         setSavedAt(payload.savedAt)
         setModel(payload.model)
         setModelOptions(payload.models ?? [])
+        setToolOptions(payload.tools ?? [])
         setWarning(payload.warning ?? null)
         setDirty(false)
         setHydrated(true)
@@ -2412,6 +2452,7 @@ function StudioPage({ locale }: StudioPageProps) {
       code: t('palette.code'),
       http: t('palette.http'),
       agent: t('palette.agent'),
+      tool: t('palette.tool'),
       classifier: t('palette.questionClassifier'),
       extractor: t('palette.parameterExtractor'),
       aggregator: t('palette.aggregator'),
@@ -2472,7 +2513,7 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'document-extractor', 'list-operator', 'answer', 'end', 'knowledge-retrieval']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'tool', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'document-extractor', 'list-operator', 'answer', 'end', 'knowledge-retrieval']
     if (!templateKinds.includes(selectedData.kind)) return []
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
     if (selectedData.kind === 'llm' && selectedData.context?.enabled) {
@@ -2515,6 +2556,14 @@ function StudioPage({ locale }: StudioPageProps) {
       }
       if (data.kind === 'list-operator') {
         for (const field of ['result', 'first_record', 'last_record', 'count']) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
+        }
+      }
+      if (data.kind === 'tool') {
+        for (const field of [
+          'sessionId', 'provider', 'model', 'steps', 'toolCalls', 'turnEndReason',
+          'preset', 'inputTokens', 'outputTokens', 'totalTokens',
+        ]) {
           refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
         }
       }
@@ -4839,6 +4888,7 @@ function StudioPage({ locale }: StudioPageProps) {
       setSavedAt(payload.savedAt)
       setModel(payload.model)
       setModelOptions(payload.models ?? [])
+      setToolOptions(payload.tools ?? [])
       setWarning(payload.warning ?? null)
       setDirty(false)
       setStatus('')
@@ -5347,6 +5397,7 @@ function StudioPage({ locale }: StudioPageProps) {
       setSavedAt(payload.savedAt)
       setModel(payload.model)
       setModelOptions(payload.models ?? [])
+      setToolOptions(payload.tools ?? [])
       setWarning(payload.warning ?? null)
       setDirty(false)
       setStatus('')
@@ -5621,6 +5672,7 @@ function StudioPage({ locale }: StudioPageProps) {
       items: [
         { kind: 'llm' as const, label: t('palette.llm'), desc: t('palette.llmDesc'), glyph: 'AI' },
         { kind: 'agent' as const, label: t('palette.agent'), desc: t('palette.agentDesc'), glyph: 'AG' },
+        { kind: 'tool' as const, label: t('palette.tool'), desc: t('palette.toolDesc'), glyph: 'TOOL' },
         { kind: 'question-classifier' as const, label: t('palette.questionClassifier'), desc: t('palette.questionClassifierDesc'), glyph: 'QC' },
       ],
     },
@@ -6087,8 +6139,11 @@ function StudioPage({ locale }: StudioPageProps) {
                   <p className="wfc-inspector-hint">{t('inspector.varHint')}</p>
                 </>
               )}
-              {selectedData.kind === 'agent' && (
+              {(selectedData.kind === 'agent' || selectedData.kind === 'tool') && (
                 <>
+                  {selectedData.kind === 'tool' && (
+                    <p className="wfc-inspector-hint">{t('inspector.toolBridgeHint')}</p>
+                  )}
                   <label className="wfc-field">
                     <span>{t('inspector.agentTask')}</span>
                     <textarea
@@ -6170,9 +6225,59 @@ function StudioPage({ locale }: StudioPageProps) {
                           ? `${model.provider} / ${model.model}${model.reasoningEffort ? ` · ${model.reasoningEffort}` : ''}`
                           : t('inspector.modelNone')}
                     </strong>
-                    <small>{t('inspector.agentModelNote')}</small>
+                    <small>{t(selectedData.kind === 'tool' ? 'inspector.toolModelNote' : 'inspector.agentModelNote')}</small>
                   </div>
-                  <p className="wfc-inspector-hint">{t('inspector.agentHint')}</p>
+                  {selectedData.kind === 'tool' && (
+                    <>
+                      <label className="wfc-field">
+                        <span>{t('inspector.toolHints')}</span>
+                        <ParameterOptionsInput
+                          value={selectedData.allowedTools ?? []}
+                          onChange={(next) => updateSelectedData({ allowedTools: next })}
+                          ariaLabel={t('inspector.toolHints')}
+                          placeholder="pwsh, read"
+                        />
+                        <small>{t('inspector.toolHintsHint')}</small>
+                      </label>
+                      {toolOptions.length > 0 ? (
+                        <div className="wfc-tool-catalog">
+                          <span>{t('inspector.toolCatalog')}</span>
+                          <div className="wfc-tool-chips">
+                            {toolOptions.slice(0, 24).map((tool) => {
+                              const active = (selectedData.allowedTools ?? []).includes(tool.name)
+                              return (
+                                <button
+                                  key={tool.name}
+                                  type="button"
+                                  className={`wfc-tool-chip${active ? ' is-active' : ''}`}
+                                  aria-pressed={active}
+                                  title={tool.description || tool.name}
+                                  onClick={() => {
+                                    const current = selectedData.allowedTools ?? []
+                                    updateSelectedData({
+                                      allowedTools: active
+                                        ? current.filter((name) => name !== tool.name)
+                                        : [...current, tool.name].slice(0, 50),
+                                    })
+                                  }}
+                                >
+                                  {active ? '✓ ' : '+ '}{tool.name}
+                                </button>
+                              )
+                            })}
+                          </div>
+                          {toolOptions.length > 24 && <small>+{toolOptions.length - 24}</small>}
+                          <small>{t('inspector.toolCatalogHint')}</small>
+                        </div>
+                      ) : (
+                        <p className="wfc-inspector-hint">{t('inspector.toolCatalogEmpty')}</p>
+                      )}
+                    </>
+                  )}
+                  <p className="wfc-inspector-hint">{t(selectedData.kind === 'tool' ? 'inspector.toolHint' : 'inspector.agentHint')}</p>
+                  {selectedData.kind === 'tool' && (
+                    <p className="wfc-inspector-hint">{t('inspector.toolOutputHint')}</p>
+                  )}
                   <p className="wfc-inspector-hint">{t('inspector.varHint')}</p>
                 </>
               )}

@@ -2,6 +2,8 @@
 
 日期：2026-12-29
 
+> 更新（2026-12-30）：工具节点已通过 DSH Agent 桥接实现（见 [TOOL-NODE.md](./TOOL-NODE.md)），因此也纳入异常处理。
+
 依据：
 
 - Dify 文档《[大语言模型](https://docs.dify.ai/zh/self-host/use-dify/nodes/llm.md)》的「错误处理」一节；
@@ -12,12 +14,13 @@
 
 ## 1. 适用范围
 
-Dify 文档列出的支持节点是 LLM、HTTP Request、Code、Tool、Agent。插件目前没有 Tool 节点，因此对以下节点开放异常处理：
+Dify 文档列出的支持节点是 LLM、HTTP Request、Code、Tool、Agent。插件对以下节点开放异常处理：
 
 - `llm`
 - `http`
 - `code`
 - `agent`
+- `tool`（DSH Agent 桥接，见 [TOOL-NODE.md](./TOOL-NODE.md)）
 
 开始、结束、回答、模板、条件分支、变量赋值、知识检索暂不提供异常处理表单（Dify 0.10.0 也不把这些节点列为异常处理节点）。
 
@@ -55,20 +58,20 @@ interface StudioNodeData {
 
 ### 2.2 Inspector「异常处理」
 
-LLM / HTTP / Code / Agent 节点 Inspector 底部新增「异常处理」区：
+LLM / HTTP / Code / Agent / 工具 节点 Inspector 底部新增「异常处理」区：
 
 - **失败时重试**开关；开启后可填最大重试次数（1–10）与重试间隔（100–5000ms）；
 - **指数退避**开关；开启后填写退避乘数（1–10）与最大间隔（ms）。关闭时使用固定间隔；
 - **异常处理策略**下拉：`中断运行（默认）` / `使用默认值继续` / `走异常分支`；
 - 选择「使用默认值继续」时显示默认输出编辑器：
-  - LLM / Agent：`text`（string）；
+- LLM / Agent / 工具：`text`（string）；
   - HTTP：`text`（映射 Dify `body`）、`status`（映射 `status_code`）、`headers`（object）；
   - Code：Dify 的 Code 输出在插件中没有前置声明，因此可手动添加任意输出字段（`+ 添加默认输出`）、类型与值；
   - 默认值以文本形式进入插件变量系统；类型信息用于 Dify DSL 往返与导出时的类型转换；
   - 失败时还会自动输出 `error_message` 与 `error_type`（即使默认值中配置了同名字段，也会被真实错误覆盖）。
 - 选择「走异常分支」时，节点底部出现橙色 `error` 出口；需从该出口连接到处理节点。切换回默认值/中断时，自动移除该节点的异常分支出线。
 
-> Dify 的 `default-value` 表单会在选择策略时自动填充节点输出；插件对 LLM/Agent/HTTP 采用相同行为；Code 因没有声明式输出列表，改为手动添加，导入 Dify DSL 时保留原 `default_value` 字段。
+> Dify 的 `default-value` 表单会在选择策略时自动填充节点输出；插件对 LLM/Agent/工具/HTTP 采用相同行为；Code 因没有声明式输出列表，改为手动添加，导入 Dify DSL 时保留原 `default_value` 字段。
 
 ## 3. 运行语义
 
@@ -76,7 +79,7 @@ LLM / HTTP / Code / Agent 节点 Inspector 底部新增「异常处理」区：
 
 一次正常尝试 + 最多 `maxRetries` 次重试，即最多 `maxRetries + 1` 次执行。
 
-- 仅对**可恢复错误**自动重试：HTTP/模型/Agent 等错误状态码为 `408`、`429` 或 `5xx` 的失败（多数 LLM 调用失败在插件中为 `502`，超时为 `504`，模型不可用为 `503`）。
+- 仅对**可恢复错误**自动重试：HTTP/模型/Agent/工具 等错误状态码为 `408`、`429` 或 `5xx` 的失败（多数 LLM 调用失败在插件中为 `502`，超时为 `504`，模型不可用为 `503`）。
 - **不重试**取消（`*_CANCELLED`、`RUN_CANCELLED`、499）和确定性配置错误（`400`，例如空提示词、非法 Schema、非法 URL、Code 缺少代码等）。
 - 该策略比 Dify 0.10.0 引擎更保守：`NodeFailureHandler` 对所有节点失败一视同仁地重试；插件跳过无效配置，避免把重试预算浪费在必然再次失败的输入上。
 - 固定间隔：`retryIntervalMs`；指数退避：第 `n` 次重试前等待 `min(retryIntervalMs × multiplier^(n-1), maxIntervalMs)`（`n` 从 1 开始）。
@@ -124,7 +127,7 @@ LLM / HTTP / Code / Agent 节点 Inspector 底部新增「异常处理」区：
 - `error_strategy`：`default-value` / `fail-branch`；缺失表示无策略。
 - `error_strategy=default-value` 时的 `default_value[]`：`text` 等字段按节点类型映射（HTTP `body`→`text`、`status_code`→`status`）；值统一转为文本存储，类型保留。
 - `fail-branch` 出线：`sourceHandle: 'fail-branch'` 保留；若源节点未启用 `fail-branch`，该出线导入时丢弃并给出 warning。
-- 已有默认值字段不完整时，规范化会在 LLM/Agent 上补 `text`，在 HTTP 上补 `text`/`status`/`headers`；Code 保持用户/Dify 提供的字段。
+- 已有默认值字段不完整时，规范化会在 LLM/Agent/工具 上补 `text`，在 HTTP 上补 `text`/`status`/`headers`；Code 保持用户/Dify 提供的字段。
 
 导出：
 
@@ -178,7 +181,7 @@ LLM / HTTP / Code / Agent 节点 Inspector 底部新增「异常处理」区：
 - **默认值内部为字符串**：插件变量系统是文本类型；Dify 的类型信息保留在 DSL 中，但运行时下游收到的都是字符串（对象/数组为 JSON 文本）。
 - **文件默认值**：`array[file]` 只作为文本保留并在导出时 warning，插件没有文件变量系统。
 - **无独立错误分支条件**：走异常分支后不能自动恢复原路径；需在下游自行汇合。异常分支目标可以是任意可执行节点。
-- **节点适用范围**：仅 LLM/HTTP/Code/Agent；Tool 节点未实现。
+- **节点适用范围**：仅 LLM/HTTP/Code/Agent/工具（Tool）；工具节点的错误处理见 [TOOL-NODE.md](./TOOL-NODE.md)。
 - **仅运行节点**：不执行异常分支（只重试与 default-value）。
 
 ## 7. 下一块
@@ -187,4 +190,4 @@ LLM / HTTP / Code / Agent 节点 Inspector 底部新增「异常处理」区：
 - **Block E：跨节点共享模型配置** —— 已完成（见 [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)）；
 - **Block F**：Jinja2 —— 已完成（见 [JINJA2.md](./JINJA2.md)）；视觉本地图片 —— 已完成（见 [VISION.md](./VISION.md)）；Dify 文件变量/运行前上传待做；
 - Block B 后续：AI 生成 JSON Schema —— 已完成（见 LLM-NODE.md §8）；嵌套字段可视化待做；
-- 更远的 Dify 对齐：Tool、Question Classifier、Parameter Extractor、Iteration/Loop、Document Extractor、List Operator 等节点，以及 Chatflow 专属的记忆/对话变量能力。
+- 更远的 Dify 对齐：Iteration/Loop、Human-Input、Trigger 等节点，以及 Chatflow 专属的记忆/对话变量能力。

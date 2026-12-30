@@ -1220,6 +1220,54 @@
   line-height: 1.5;
 }
 
+.wfc-tool-catalog {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--wfc-border);
+  border-radius: 7px;
+  background: var(--wfc-surface-2);
+}
+
+.wfc-tool-catalog > span {
+  color: var(--wfc-muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.wfc-tool-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.wfc-tool-chip {
+  padding: 3px 7px;
+  border: 1px solid var(--wfc-border);
+  border-radius: 999px;
+  background: var(--wfc-surface);
+  color: var(--wfc-text);
+  font-size: 10px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.wfc-tool-chip:hover {
+  border-color: var(--wfc-accent, var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff));
+}
+
+.wfc-tool-chip.is-active {
+  border-color: var(--wfc-accent, var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff));
+  background: var(--wfc-accent-soft, rgba(77, 124, 255, 0.12));
+}
+
+.wfc-tool-catalog > small {
+  color: var(--wfc-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
 .wfc-classifier-classes > small,
 .wfc-extractor-params > small {
   color: var(--wfc-muted);

@@ -1398,5 +1398,66 @@ assert.equal(typedFile.order_by.key, 'name')
 assert.equal(typedFile.var_type, 'array[file]')
 assert.equal(typedFile.item_var_type, 'file')
 
+// ---------------------------------------------------------------------------
+// Tool node: DSH Agent bridge exports as a non-runnable Dify tool placeholder;
+// Dify tool import remains skipped (covered by the full fixture above).
+// ---------------------------------------------------------------------------
+const toolStudio = {
+  version: '0.2.0',
+  kind: 'app',
+  app: { mode: 'workflow', name: 'tool export' },
+  workflow: {
+    graph: {
+      nodes: [
+        {
+          id: 'start_1', type: 'start', position: { x: 0, y: 0 },
+          data: { kind: 'start', title: '开始', input: '列出文件' },
+        },
+        {
+          id: 'tool_1', type: 'tool', position: { x: 200, y: 0 },
+          data: {
+            kind: 'tool',
+            title: '执行工具',
+            prompt: '用工具检查：{{input}}',
+            systemPrompt: '只输出结论',
+            presetId: 'standard',
+            allowedTools: ['pwsh', 'read'],
+            timeoutMs: 30000,
+            errorStrategy: 'default-value',
+            defaultValues: [{ key: 'text', type: 'string', value: 'fallback' }],
+          },
+        },
+        {
+          id: 'end_1', type: 'end', position: { x: 400, y: 0 },
+          data: { kind: 'end', title: '输出' },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'start_1', target: 'tool_1', sourceHandle: 'out', targetHandle: 'in' },
+        { id: 'e2', source: 'tool_1', target: 'end_1', sourceHandle: 'out', targetHandle: 'in' },
+      ],
+    },
+  },
+}
+const exportedTool = exportDifyDsl(toolStudio)
+const exportedToolNode = exportedTool.dsl.workflow.graph.nodes.find((n) => n.id === 'tool_1')
+assert.ok(exportedToolNode, 'tool placeholder exported')
+assert.equal(exportedToolNode.data.type, 'tool')
+assert.equal(exportedToolNode.data.provider_id, 'dsh-agent')
+assert.equal(exportedToolNode.data.provider_type, 'builtin')
+assert.equal(exportedToolNode.data.provider_name, 'DSH Agent')
+assert.equal(exportedToolNode.data.tool_name, 'agent')
+assert.equal(exportedToolNode.data.tool_label, 'DSH Agent (placeholder)')
+assert.deepEqual(exportedToolNode.data.tool_parameters, {})
+assert.deepEqual(exportedToolNode.data.tool_configurations, {})
+assert.equal(exportedToolNode.data.tool_node_version, '2')
+assert.equal(exportedToolNode.data.error_strategy, 'default-value')
+assert.deepEqual(exportedToolNode.data.default_value, [
+  { key: 'text', type: 'string', value: 'fallback' },
+])
+assert.ok(warningIncluded(exportedTool.warnings, /工具节点「执行工具」导出为占位 Dify tool 节点/))
+assert.ok(warningIncluded(exportedTool.warnings, /不会回写/))
+assert.ok(warningIncluded(exportedTool.warnings, /导入仍会被跳过/))
+
 await rm(tmpDir, { recursive: true, force: true })
-console.log('[dify-dsl-smoke] OK: import (all supported node types + tool skip), export structure, roundtrip, multi-case/legacy/error paths verified')
+console.log('[dify-dsl-smoke] OK: import (all supported node types + tool skip), export structure, tool placeholder, roundtrip, multi-case/legacy/error paths verified')

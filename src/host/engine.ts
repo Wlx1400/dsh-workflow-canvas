@@ -28,9 +28,18 @@ function cancelled(): StudioError {
   return new StudioError('运行已取消', 'RUN_CANCELLED', 499)
 }
 
-/** Display name of a terminal node kind (End or Answer), used in validation messages. */
+export function summarizeOutputs(outputs: Record<string, unknown>): string {
+  const keys = Object.keys(outputs)
+  if (keys.length === 1) {
+    const value = outputs[keys[0] as string]
+    return typeof value === 'string' ? value : JSON.stringify(value)
+  }
+  return JSON.stringify(outputs)
+}
+
+/** Display name of a terminal node kind (Output or Answer), used in validation messages. */
 function terminalLabel(node: StudioNode): string {
-  return node.type === 'answer' ? '回答' : '结束'
+  return node.type === 'answer' ? '回答' : '输出'
 }
 
 function isTerminal(node: StudioNode): boolean {
@@ -51,7 +60,7 @@ function requireOutgoing(index: GraphIndex, node: StudioNode, handle: string): S
 
 /**
  * Validate the deterministic-path graph and return its adjacency index.
- * Terminals are `end` and `answer` nodes: the graph needs at least one of
+ * Terminals are `end` (Output) and `answer` nodes: the graph needs at least one of
  * them (multiple terminal branches are allowed), each terminal needs at least
  * one incoming edge and must not have outgoing edges.
  * The executor follows one active branch (if-else true/false); inactive branches
@@ -68,7 +77,7 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
   const starts = nodes.filter((node) => node.type === 'start')
   const terminals = nodes.filter(isTerminal)
   if (starts.length !== 1) throw invalid('工作流必须恰好有一个「开始」节点')
-  if (terminals.length === 0) throw invalid('工作流至少需要一个「结束」或「回答」节点')
+  if (terminals.length === 0) throw invalid('工作流至少需要一个「输出」或「回答」节点')
   const start = starts[0]
 
   const outgoing = new Map<string, StudioEdge[]>()
@@ -193,6 +202,7 @@ export async function runWorkflow(
   let current: StudioNode | undefined = index.start
   let input = typeof requestedInput === 'string' ? requestedInput : (index.start.data.input ?? '')
   const outputs: Record<string, Record<string, string>> = {}
+  const resultOutputs: Record<string, unknown> = {}
   const variables: Record<string, string> = {}
   const steps: StudioRunStep[] = []
   const visited = new Set<string>()
@@ -260,6 +270,7 @@ export async function runWorkflow(
     }
     const ms = Date.now() - startedAt
     outputs[node.id] = { text: outcome.text, ...(outcome.fields ?? {}) }
+    if (outcome.outputs !== undefined) Object.assign(resultOutputs, outcome.outputs)
     const step: StudioRunStep = {
       nodeId: node.id,
       nodeType: node.type,
@@ -289,9 +300,10 @@ export async function runWorkflow(
     // (with stoppedAt) instead of finishing the run normally.
     if (stopAtNodeId !== undefined && node.id === stopAtNodeId) {
       const result: StudioRunResult = {
-        output: outcome.text,
+        output: Object.keys(resultOutputs).length > 0 ? summarizeOutputs(resultOutputs) : outcome.text,
         steps,
         variables,
+        ...(Object.keys(resultOutputs).length > 0 ? { outputs: resultOutputs } : {}),
         ...(hasUsage ? { usage: { inputTokens, outputTokens, totalTokens } } : {}),
         stoppedAt: node.id,
       }
@@ -311,9 +323,10 @@ export async function runWorkflow(
         )
       }
       const result: StudioRunResult = {
-        output: outcome.text,
+        output: Object.keys(resultOutputs).length > 0 ? summarizeOutputs(resultOutputs) : outcome.text,
         steps,
         variables,
+        ...(Object.keys(resultOutputs).length > 0 ? { outputs: resultOutputs } : {}),
         ...(hasUsage ? { usage: { inputTokens, outputTokens, totalTokens } } : {}),
       }
       emit({ type: 'run-end', at: Date.now(), result })
@@ -334,5 +347,5 @@ export async function runWorkflow(
     current = nextNode
   }
 
-  throw invalid('工作流未能到达终端节点（「结束」或「回答」）')
+  throw invalid('工作流未能到达终端节点（「输出」或「回答」）')
 }

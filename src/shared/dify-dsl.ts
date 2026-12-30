@@ -26,6 +26,7 @@
 import {
   ERROR_HANDLING_NODE_KINDS,
   HTTP_METHODS,
+  STUDIO_OUTPUT_VALUE_TYPES,
   effectiveLlmPromptMessages,
   normalizeDefaultValues,
   normalizeErrorStrategy,
@@ -47,6 +48,8 @@ import type {
   StudioNode,
   StudioNodeData,
   StudioNodeKind,
+  StudioOutputValueType,
+  StudioOutputVariable,
   StudioWorkflow,
   VariableAssignment,
 } from './workflow'
@@ -1147,9 +1150,41 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         break
       }
       case 'end': {
-        const outputs = Array.isArray(entry.data.outputs) ? entry.data.outputs : []
-        if (outputs.length > 0) {
-          warnings.push(`结束节点的 ${outputs.length} 个输出变量声明已丢弃：DSH 结束节点直接透传上游文本`)
+        const rawOutputs = Array.isArray(entry.data.outputs) ? entry.data.outputs : []
+        const outputVariables: StudioOutputVariable[] = []
+        const outputNames = new Set<string>()
+        for (const rawOutput of rawOutputs.slice(0, 32)) {
+          if (!isRecord(rawOutput)) continue
+          const name = (asString(rawOutput.variable) ?? asString(rawOutput.name) ?? '').trim()
+          if (!ENV_NAME.test(name)) {
+            warnings.push(`输出节点变量名「${name || '(空)'}」不合法，已跳过`)
+            continue
+          }
+          if (outputNames.has(name)) {
+            warnings.push(`输出节点变量名「${name}」重复，已跳过`)
+            continue
+          }
+          const selector = Array.isArray(rawOutput.value_selector)
+            ? rawOutput.value_selector.filter((part): part is string => typeof part === 'string')
+            : []
+          if (selector.length === 0) {
+            warnings.push(`输出节点变量「${name}」缺少 value_selector，已跳过`)
+            continue
+          }
+          const value = selectorToRef(selector, ctx)
+          if (value === '') {
+            warnings.push(`输出节点变量「${name}」的 value_selector 无法映射，已跳过`)
+            continue
+          }
+          const typeRaw = (asString(rawOutput.value_type) ?? 'string').trim()
+          const type: StudioOutputValueType = (STUDIO_OUTPUT_VALUE_TYPES as readonly string[]).includes(typeRaw)
+            ? typeRaw as StudioOutputValueType
+            : 'string'
+          outputNames.add(name)
+          outputVariables.push({ name, value, type })
+        }
+        if (outputVariables.length > 0) {
+          nodeData.outputs = outputVariables
         }
         break
       }
@@ -1436,11 +1471,24 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         break
       }
       case 'end': {
+        const outputItems: Array<Record<string, unknown>> = []
+        for (const output of data.outputs ?? []) {
+          const selector = refToSelector(output.value)
+          if (!selector) {
+            warnings.push(`输出节点「${data.title || node.id}」的变量「${output.name}」不是单一引用，无法导出为 value_selector，已忽略`)
+            continue
+          }
+          outputItems.push({
+            variable: output.name,
+            value_selector: selector,
+            value_type: output.type,
+          })
+        }
         nodes.push({
           id: node.id,
           type: 'custom',
           position: { x: node.position.x, y: node.position.y },
-          data: { ...base, outputs: [] },
+          data: { ...base, outputs: outputItems },
         })
         break
       }

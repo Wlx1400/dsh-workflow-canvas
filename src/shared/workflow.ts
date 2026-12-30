@@ -188,6 +188,28 @@ export interface StudioEnvironmentVariable {
 
 export type StudioModelSelector = ['env', string]
 
+export const STUDIO_OUTPUT_VALUE_TYPES = [
+  'string',
+  'number',
+  'integer',
+  'boolean',
+  'object',
+  'file',
+  'array[string]',
+  'array[number]',
+  'array[object]',
+  'array[boolean]',
+  'array[file]',
+] as const
+
+export type StudioOutputValueType = (typeof STUDIO_OUTPUT_VALUE_TYPES)[number]
+
+export interface StudioOutputVariable {
+  name: string
+  value: string
+  type: StudioOutputValueType
+}
+
 export interface StudioNodeData {
   kind: StudioNodeKind
   title: string
@@ -195,6 +217,11 @@ export interface StudioNodeData {
   input?: string
   /** Answer node: reply template; `{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}`. Defaults to `'{{input}}'`. */
   answer?: string
+  /**
+   * Output node (stored as kind `end`): named result variables. When empty the
+   * legacy End behavior (pass through the upstream text) is preserved.
+   */
+  outputs?: StudioOutputVariable[]
   /** LLM node: optional system prompt template. */
   systemPrompt?: string
   /** LLM node: prompt template; `{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}`. */
@@ -322,6 +349,8 @@ export interface StudioRunStep {
 export interface StudioRunResult {
   output: string
   steps: StudioRunStep[]
+  /** Named output variables collected from executed Output nodes. */
+  outputs?: Record<string, unknown>
   variables?: Record<string, string>
   usage?: {
     inputTokens?: number
@@ -425,7 +454,7 @@ export function defaultWorkflow(): StudioWorkflow {
             id: 'end_1',
             type: 'end',
             position: { x: 720, y: 190 },
-            data: { kind: 'end', title: '结束' },
+      data: { kind: 'end', title: '输出' },
           },
         ],
         edges: [
@@ -683,6 +712,30 @@ function normalizeAssignments(value: unknown): VariableAssignment[] {
   return out
 }
 
+/** Normalize named Output variables (stored on `end` nodes for compatibility). */
+export function normalizeOutputVariables(value: unknown): StudioOutputVariable[] {
+  if (!Array.isArray(value)) return []
+  const out: StudioOutputVariable[] = []
+  const names = new Set<string>()
+  for (const raw of value.slice(0, 32)) {
+    if (!isRecord(raw)) continue
+    const name = (boundedString(raw.name, 80) ?? '').trim()
+    if (!VARIABLE_NAME.test(name)) {
+      throw new StudioValidationError(`输出变量名不合法：${name || '（空）'}（需以字母/下划线开头，仅含字母、数字、下划线）`)
+    }
+    if (names.has(name)) throw new StudioValidationError(`输出变量名重复：${name}`)
+    names.add(name)
+    const rawValue = boundedString(raw.value, 32_000)?.trim() ?? ''
+    if (rawValue === '') throw new StudioValidationError(`输出变量「${name}」缺少数据来源`)
+    const typeRaw = boundedString(raw.type, 40) ?? 'string'
+    const type = (STUDIO_OUTPUT_VALUE_TYPES as readonly string[]).includes(typeRaw)
+      ? typeRaw as StudioOutputValueType
+      : 'string'
+    out.push({ name, value: rawValue, type })
+  }
+  return out
+}
+
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
 function normalizeHeaders(value: unknown): VariableAssignment[] {
@@ -746,6 +799,10 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
     if (nodeKind === 'answer') {
       const answer = boundedString(data.answer, 32_000)
       nodeData.answer = answer !== undefined && answer.trim() !== '' ? answer : '{{input}}'
+    }
+    if (nodeKind === 'end') {
+      const outputVariables = normalizeOutputVariables(data.outputs)
+      if (outputVariables.length > 0) nodeData.outputs = outputVariables
     }
     if (nodeKind === 'llm' || nodeKind === 'agent') {
       const systemPrompt = boundedString(data.systemPrompt, 20_000)
@@ -894,6 +951,17 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       }
     }
     nodes.push({ id, type: nodeKind, position: safePosition(rawNode.position), data: nodeData })
+  }
+
+  const outputOwners = new Map<string, string>()
+  for (const node of nodes) {
+    for (const output of node.data.outputs ?? []) {
+      const owner = outputOwners.get(output.name)
+      if (owner !== undefined) {
+        throw new StudioValidationError(`输出变量名重复：「${output.name}」同时出现在节点「${owner}」与「${node.id}」`)
+      }
+      outputOwners.set(output.name, node.id)
+    }
   }
 
   const edges: StudioEdge[] = []

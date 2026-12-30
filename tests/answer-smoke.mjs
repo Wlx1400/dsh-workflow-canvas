@@ -196,7 +196,7 @@ res = await call('run', {
 })
 assert.equal(res.status, 400)
 assert.equal(res.payload.error.code, 'INVALID_GRAPH')
-assert.match(res.payload.error.message, /结束.*回答|回答.*结束/)
+assert.match(res.payload.error.message, /输出.*回答|回答.*输出/)
 
 // Answer with an outgoing edge -> INVALID_GRAPH.
 res = await call('run', {

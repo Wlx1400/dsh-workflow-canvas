@@ -26,6 +26,7 @@ import {
   LLM_PROMPT_ROLES,
   STUDIO_DEFAULT_VALUE_TYPES,
   STUDIO_NODE_KINDS,
+  STUDIO_OUTPUT_VALUE_TYPES,
   STUDIO_RETRY_DEFAULTS,
   defaultWorkflow,
   defaultErrorOutputs,
@@ -43,6 +44,7 @@ import {
   type StudioModelVariableValue,
   type StudioNodeData,
   type StudioNodeKind,
+  type StudioOutputVariable,
   type StudioRetryConfig,
   type StudioRunResult,
   type StudioWorkflow,
@@ -147,11 +149,11 @@ const zh = {
   'palette.start': '开始',
   'palette.llm': 'LLM',
   'palette.agent': 'Agent',
-  'palette.end': '结束',
+  'palette.end': '输出',
   'palette.answer': '回答',
   'palette.startDesc': '工作流入口与用户输入',
   'palette.llmDesc': '调用 DSH 模型',
-  'palette.endDesc': '输出最终结果',
+  'palette.endDesc': '将工作流结果返回给调用者',
   'palette.answerDesc': '终端输出回答文本（Chatflow 风格）',
   'palette.hint': '点击或拖拽节点到画布，拖拽圆点连线。选中节点后在右侧编辑。',
   'palette.clickHint': '点击添加或拖拽到画布',
@@ -211,7 +213,17 @@ const zh = {
   'inspector.model': '模型',
   'inspector.modelDefault': 'DSH 默认模型',
   'inspector.modelNone': '未检测到可用模型',
-  'inspector.endHint': '「结束」节点会把上游输出作为最终结果。',
+  'inspector.endHint': '「输出」节点将配置的变量写入结果 outputs；未配置变量时透传上游文本。',
+  'inspector.outputs': '输出变量',
+  'inspector.outputsHint': '配置后运行结果的 outputs 会包含这些键；变量名必须在整个工作流内唯一。留空时保持旧版行为，直接透传上游文本。',
+  'inspector.outputVariableName': '变量名',
+  'inspector.outputVariableValue': '数据来源',
+  'inspector.outputVariableType': '类型',
+  'inspector.outputAddVariable': '+ 添加输出变量',
+  'inspector.outputRemoveVariable': '删除',
+  'inspector.outputMoveUp': '上移',
+  'inspector.outputMoveDown': '下移',
+  'inspector.outputEmpty': '尚未配置输出变量；运行时透传上游文本。',
   'inspector.answer': '回答内容',
   'inspector.answerHint': '支持变量（如 {{input}}、{{#nodes.<id>.text#}}）；「回答」是终端节点，没有出线；可同时存在多个回答分支。',
   'inspector.delete': '删除节点',
@@ -318,6 +330,7 @@ const zh = {
   'run.liveWaiting': '等待模型输出…',
   'run.reasoning': '推理过程',
   'run.citations': '引用来源',
+  'run.outputs': '输出变量',
   'run.nodeRunning': '执行中…',
   'run.nodeDone': '完成',
   'run.nodeError': '异常',
@@ -545,11 +558,11 @@ const en: Record<keyof typeof zh, string> = {
   'palette.start': 'Start',
   'palette.llm': 'LLM',
   'palette.agent': 'Agent',
-  'palette.end': 'End',
+  'palette.end': 'Output',
   'palette.answer': 'Answer',
   'palette.startDesc': 'Workflow entry and user input',
   'palette.llmDesc': 'Call a DSH model',
-  'palette.endDesc': 'Emit the final result',
+  'palette.endDesc': 'Return workflow results to the caller',
   'palette.answerDesc': 'Terminal answer output (Chatflow style)',
   'palette.hint': 'Click or drag a node onto the canvas, then connect handles. Select a node to edit it on the right.',
   'palette.clickHint': 'Click to add or drag onto the canvas',
@@ -609,7 +622,17 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.model': 'Model',
   'inspector.modelDefault': 'DSH default model',
   'inspector.modelNone': 'No model available',
-  'inspector.endHint': 'The End node emits the upstream output as the final result.',
+  'inspector.endHint': 'The Output node writes configured variables into result.outputs; without variables it passes through the upstream text.',
+  'inspector.outputs': 'Output variables',
+  'inspector.outputsHint': 'Configured variables are exposed in result.outputs; names must be unique across the workflow. Leave empty to keep the legacy pass-through behavior.',
+  'inspector.outputVariableName': 'Variable name',
+  'inspector.outputVariableValue': 'Source',
+  'inspector.outputVariableType': 'Type',
+  'inspector.outputAddVariable': '+ Add output variable',
+  'inspector.outputRemoveVariable': 'Remove',
+  'inspector.outputMoveUp': 'Move up',
+  'inspector.outputMoveDown': 'Move down',
+  'inspector.outputEmpty': 'No output variables configured; the upstream text is passed through.',
   'inspector.answer': 'Answer',
   'inspector.answerHint': 'Supports variables (for example {{input}}, {{#nodes.<id>.text#}}); Answer is a terminal node with no outgoing edge. Multiple answer branches are allowed.',
   'inspector.delete': 'Delete node',
@@ -716,6 +739,7 @@ const en: Record<keyof typeof zh, string> = {
   'run.liveWaiting': 'Waiting for model output…',
   'run.reasoning': 'Reasoning',
   'run.citations': 'Citations',
+  'run.outputs': 'Output variables',
   'run.nodeRunning': 'running…',
   'run.nodeDone': 'done',
   'run.nodeError': 'error',
@@ -1189,7 +1213,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
 
 const NODE_TAGS: Record<StudioNodeKind, string> = {
   start: 'START',
-  end: 'END',
+  end: 'OUT',
   answer: 'ANSWER',
   llm: 'LLM',
   'template-transform': 'TPL',
@@ -1201,7 +1225,12 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   'knowledge-retrieval': 'KB',
 }
 
-function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labels: NodeLabels): Node {
+function makeNode(
+  kind: StudioNodeKind,
+  position: { x: number; y: number },
+  labels: NodeLabels,
+  outputName = 'output',
+): Node {
   const id = `node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
   let data: StudioNodeData
   if (kind === 'start') data = { kind, title: labels.start, input: labels.input }
@@ -1258,6 +1287,12 @@ function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labe
       topK: 3,
       scoreThreshold: 0,
     }
+  } else if (kind === 'end') {
+    data = {
+      kind,
+      title: labels.end,
+      outputs: [{ name: outputName, value: '{{input}}', type: 'string' }],
+    }
   } else {
     data = { kind, title: labels.end }
   }
@@ -1266,7 +1301,10 @@ function makeNode(kind: StudioNodeKind, position: { x: number; y: number }, labe
 
 function nodePreview(data: StudioNodeData): string {
   if (data.kind === 'start') return data.input?.trim() || '—'
-  if (data.kind === 'end') return '—'
+  if (data.kind === 'end') {
+    const outputs = data.outputs ?? []
+    return outputs.length > 0 ? outputs.map((item) => `${item.name} = ${item.value}`).join('\n') : '—'
+  }
   if (data.kind === 'answer') return data.answer?.trim() || '{{input}}'
   if (data.kind === 'template-transform') return data.template?.trim() || '{{input}}'
   if (data.kind === 'if-else') {
@@ -1961,6 +1999,12 @@ function StudioPage({ locale }: StudioPageProps) {
   }, [markDirty, setEdges])
 
   const addNode = useCallback((kind: StudioNodeKind, position: { x: number; y: number }) => {
+    const takenOutputNames = new Set<string>()
+    for (const item of nodes) {
+      const data = item.data as unknown as StudioNodeData
+      for (const output of data.outputs ?? []) takenOutputNames.add(output.name)
+    }
+    const outputName = sanitizeModelVariableName('output', takenOutputNames, 'output')
     const node = makeNode(kind, position, {
       start: t('palette.start'),
       llm: t('palette.llm'),
@@ -1974,11 +2018,11 @@ function StudioPage({ locale }: StudioPageProps) {
       agent: t('palette.agent'),
       knowledge: t('palette.knowledge'),
       input: t('run.defaultInput'),
-    })
+    }, outputName)
     setNodes((nds) => [...nds, node])
     setSelectedId(node.id)
     markDirty()
-  }, [markDirty, setNodes, t])
+  }, [markDirty, nodes, setNodes, t])
 
   const onDrop = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault()
@@ -2025,7 +2069,7 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'answer', 'knowledge-retrieval']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'answer', 'end', 'knowledge-retrieval']
     if (!templateKinds.includes(selectedData.kind)) return []
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
     if (selectedData.kind === 'llm' && selectedData.context?.enabled) {
@@ -2444,6 +2488,121 @@ function StudioPage({ locale }: StudioPageProps) {
         <small>{t('inspector.visionHint')}</small>
         {enabled && <small>{t('inspector.visionDetailHint')}</small>}
         {enabled && paths.length === 0 && <small className="wfc-context-warn">{t('inspector.visionEmpty')}</small>}
+      </div>
+    )
+  }
+
+  const renderOutputEditor = () => {
+    if (!selectedData || selectedData.kind !== 'end') return null
+    const outputs = selectedData.outputs ?? []
+    const takenOutputNames = (excludeIndex?: number): Set<string> => {
+      const taken = new Set<string>()
+      for (const item of nodes) {
+        if (item.id === selectedId) continue
+        const data = item.data as unknown as StudioNodeData
+        for (const output of data.outputs ?? []) taken.add(output.name)
+      }
+      for (const [index, output] of outputs.entries()) {
+        if (index !== excludeIndex) taken.add(output.name)
+      }
+      return taken
+    }
+    const setOutputs = (next: StudioOutputVariable[]): void => {
+      updateSelectedData({ outputs: next.length > 0 ? next : undefined })
+    }
+    const addOutput = (): void => {
+      const name = sanitizeModelVariableName('output', takenOutputNames(), 'output')
+      setOutputs([...outputs, { name, value: '{{input}}', type: 'string' }])
+    }
+    const changeOutput = (index: number, patch: Partial<StudioOutputVariable>): void => {
+      setOutputs(outputs.map((item, current) => current === index ? { ...item, ...patch } : item))
+    }
+    const renameOutput = (index: number, rawName: string): void => {
+      const current = outputs[index]
+      if (!current) return
+      const nextName = sanitizeModelVariableName(rawName, takenOutputNames(index), current.name)
+      if (nextName !== current.name) changeOutput(index, { name: nextName })
+    }
+    const moveOutput = (index: number, delta: number): void => {
+      const target = index + delta
+      if (target < 0 || target >= outputs.length) return
+      const next = [...outputs]
+      const [item] = next.splice(index, 1)
+      next.splice(target, 0, item)
+      setOutputs(next)
+    }
+    return (
+      <div className="wfc-field wfc-output-editor">
+        <span>{t('inspector.outputs')}</span>
+        {outputs.length === 0 ? (
+          <p className="wfc-output-empty">{t('inspector.outputEmpty')}</p>
+        ) : (
+          <div className="wfc-output-list">
+            {outputs.map((output, index) => (
+              <div className="wfc-output-item" key={index}>
+                <div className="wfc-output-head">
+                  <input
+                    value={output.name}
+                    onChange={(event) => renameOutput(index, event.target.value)}
+                    aria-label={t('inspector.outputVariableName')}
+                    placeholder={t('inspector.outputVariableName')}
+                    spellCheck={false}
+                  />
+                  <select
+                    value={output.type}
+                    onChange={(event) => changeOutput(index, { type: event.target.value as StudioOutputVariable['type'] })}
+                    aria-label={t('inspector.outputVariableType')}
+                  >
+                    {STUDIO_OUTPUT_VALUE_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+                  </select>
+                </div>
+                <input
+                  value={output.value}
+                  onChange={(event) => changeOutput(index, { value: event.target.value })}
+                  placeholder="{{input}}"
+                  aria-label={t('inspector.outputVariableValue')}
+                  spellCheck={false}
+                />
+                <span className="wfc-output-actions">
+                  <button
+                    type="button"
+                    className="wfc-btn is-ghost wfc-msg-action"
+                    onClick={() => moveOutput(index, -1)}
+                    disabled={index === 0}
+                    aria-label={t('inspector.outputMoveUp')}
+                    title={t('inspector.outputMoveUp')}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className="wfc-btn is-ghost wfc-msg-action"
+                    onClick={() => moveOutput(index, 1)}
+                    disabled={index === outputs.length - 1}
+                    aria-label={t('inspector.outputMoveDown')}
+                    title={t('inspector.outputMoveDown')}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    className="wfc-btn is-ghost wfc-msg-action"
+                    onClick={() => setOutputs(outputs.filter((_, current) => current !== index))}
+                    title={t('inspector.outputRemoveVariable')}
+                  >
+                    {t('inspector.outputRemoveVariable')}
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="wfc-msg-add">
+          <button type="button" className="wfc-btn is-ghost" onClick={addOutput}>
+            {t('inspector.outputAddVariable')}
+          </button>
+        </div>
+        <small>{t('inspector.outputsHint')}</small>
       </div>
     )
   }
@@ -4824,7 +4983,7 @@ function StudioPage({ locale }: StudioPageProps) {
                   <small>{t('inspector.answerHint')}</small>
                 </label>
               )}
-              {selectedData.kind === 'end' && <p className="wfc-inspector-hint">{t('inspector.endHint')}</p>}
+              {selectedData.kind === 'end' && renderOutputEditor()}
               {renderErrorHandlingEditor()}
             </>
           ) : (
@@ -4917,6 +5076,12 @@ function StudioPage({ locale }: StudioPageProps) {
                 </div>
               )}
               <div className="wfc-run-output">{runResult.output || t('run.empty')}</div>
+              {runResult.outputs && Object.keys(runResult.outputs).length > 0 && (
+                <div className="wfc-run-outputs">
+                  <div className="wfc-run-output-label">{t('run.outputs')}</div>
+                  <pre>{JSON.stringify(runResult.outputs, null, 2)}</pre>
+                </div>
+              )}
               {(() => {
                 const citations = Array.from(new Set(
                   runResult.steps

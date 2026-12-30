@@ -156,7 +156,7 @@ assert.equal(res.status, 200)
 events = parseEvents(res)
 assert.deepEqual(events.map((event) => event.type), ['run-start', 'run-error'])
 assert.equal(events[1].error.code, 'INVALID_GRAPH')
-assert.match(events[1].error.message, /结束/)
+assert.match(events[1].error.message, /输出/)
 
 // 3. Pre-flight failures still answer with the JSON envelope (no stream headers).
 res = await call('run-stream', undefined, { rawBody: '{{{' })

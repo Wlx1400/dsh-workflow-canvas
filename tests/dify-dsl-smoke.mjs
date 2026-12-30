@@ -120,7 +120,13 @@ const difyDsl = {
           },
         },
         { id: 'tool_1', type: 'custom', position: { x: 1400, y: 0 }, data: { type: 'tool', title: '工具' } },
-        { id: 'end_1', type: 'custom', position: { x: 1600, y: 0 }, data: { type: 'end', title: '结束', outputs: [] } },
+        {
+          id: 'end_1', type: 'custom', position: { x: 1600, y: 0 },
+          data: {
+            type: 'end', title: '结束',
+            outputs: [{ variable: 'answer', value_selector: ['llm_1', 'text'], value_type: 'string' }],
+          },
+        },
       ],
       edges: [
         { id: 'e1', source: 'start_node', target: 'llm_1', sourceHandle: 'source', targetHandle: 'target' },
@@ -156,6 +162,9 @@ assert.ok(!wf.workflow.graph.edges.some((e) => e.source === 'tool_1' || e.target
 // start: first text variable default kept, multi-variable warning
 assert.equal(byId(wf, 'start_node').data.input, 'hello dify')
 assert.ok(warningIncluded(imported.warnings, /2 个输入变量/))
+assert.deepEqual(byId(wf, 'end_1').data.outputs, [
+  { name: 'answer', value: '{{#llm_1.text#}}', type: 'string' },
+])
 
 // llm: prompt_template -> ordered promptMessages, sys.query + start var -> {{input}},
 // temperature kept, provider/model NOT written, model warning
@@ -233,6 +242,12 @@ const exportedStart = difyNodes.find((n) => n.id === 'start_node').data
 assert.equal(exportedStart.variables.length, 1)
 assert.equal(exportedStart.variables[0].variable, 'input')
 assert.equal(exportedStart.variables[0].default, 'hello dify')
+
+// output node export: named outputs become value selectors
+const exportedEnd = difyNodes.find((n) => n.id === 'end_1').data
+assert.deepEqual(exportedEnd.outputs, [
+  { variable: 'answer', value_selector: ['llm_1', 'text'], value_type: 'string' },
+])
 
 // llm export: prompt_template roles + placeholder model + temperature
 const exportedLlm = difyNodes.find((n) => n.id === 'llm_1').data

@@ -5,12 +5,13 @@
 > 名称与商标说明：本插件已统一更名为 **DSH Workflow Canvas**；文中出现的「Dify」仅用于说明工作流 DSL 格式兼容性（Dify 为其权利人的商标），本项目与 Dify 官方无关联，也未复用其源码。
 
 
-> 当前状态（2026-12-30 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。21 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A/B/C、AI 生成 Schema 与模型变量（Block E），2026-12-30 完成 Jinja2 提示模板、上下文/引用（Block D）与视觉图片输入（Block F 部分）（见 [LLM 节点](docs/LLM-NODE.md)）。
+> 当前状态（2026-12-30 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（11 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。22 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点（如 Tool 节点）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A/B/C、AI 生成 Schema 与模型变量（Block E），2026-12-30 完成 Jinja2 提示模板、上下文/引用（Block D）与视觉图片输入（Block F 部分）（见 [LLM 节点](docs/LLM-NODE.md)）；同日新增带命名输出变量的输出节点（见 [输出节点](docs/OUTPUT-NODE.md)）。
 
 ## P1 首批进展（2026-12-28）
 
 - 数据模型升级到 **v0.2.0**（兼容 P0 v0.1.0）：新增 `template-transform`、`if-else`、`variable-assigner` 节点，AND/OR 条件与 12 种比较运算符，`{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}` 变量引用。
 - **Answer（回答）节点**：Chatflow 风格终端输出节点，用自己的回答模板渲染结果（默认 `{{input}}`）；可替代 End、允许多个 Answer 分支；图校验由「恰好一个 End」改为「至少一个终端（End/Answer）」。Dify DSL 已双向映射 `answer` 节点。详见 [docs/ANSWER-NODE.md](docs/ANSWER-NODE.md)。
+- **输出节点**：原结束节点升级为带命名输出变量的终端节点，支持 11 种值类型、运行结果 `outputs`、全局唯一变量名与旧节点透传兼容；界面、运行历史、单节点运行、工具返回和 DSL 均已适配。详见 [docs/OUTPUT-NODE.md](docs/OUTPUT-NODE.md)。
 - 新增 **Code**（Python / JavaScript，`main(inputs)`；DSH 只读沙箱 + 子进程，fail closed）与 **HTTP**（SSRF 防护、禁止私网/回环、不跟随重定向）节点。
 - **LLM 模型覆盖与变量辅助**：Inspector 可选 provider/model、温度、推理强度；LLM/模板/条件/变量赋值/HTTP 节点提供「可用变量」面板，点击复制引用。
 - **多工作流**：应用下拉切换、新建、**复制**、删除、可编辑名称；复制会生成「X 副本」并自动切换到副本（不含运行历史），原应用不变；数据存 `index.json` + `workflows/<id>.json`，旧 `workflow.json` 自动迁移；`exports/` 保存导出的 Dify DSL。

@@ -822,6 +822,20 @@ function truncateRunResult(result: StudioRunResult): StudioRunResult {
     }
     out.variables = variables
   }
+  if (isRecord(out.outputs)) {
+    const outputs: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(out.outputs)) {
+      if (typeof value === 'string') {
+        outputs[key] = truncateText(value, TRUNCATE_RESULT_TEXT)
+      } else {
+        const json = JSON.stringify(value) ?? ''
+        outputs[key] = json.length > TRUNCATE_RESULT_TEXT
+          ? truncateText(json, TRUNCATE_RESULT_TEXT)
+          : value
+      }
+    }
+    out.outputs = outputs
+  }
   return out
 }
 

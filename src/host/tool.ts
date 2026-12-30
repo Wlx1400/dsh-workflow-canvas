@@ -38,6 +38,7 @@ export interface WorkflowToolResult {
   workflowId: string
   workflowName: string
   output: string
+  outputs?: Record<string, unknown>
   steps: number
   ms: number
   usage?: WorkflowToolUsage
@@ -127,6 +128,9 @@ function renderToolResult(_args: unknown, value: unknown): ContentBlock[] {
     `输出：${output}`,
     `步数：${steps}，耗时：${ms} ms`,
   ]
+  if (isRecord(value.outputs)) {
+    lines.push(`输出变量：${truncate(JSON.stringify(value.outputs), RENDER_OUTPUT_MAX)}`)
+  }
   const usage = isRecord(value.usage) ? value.usage : undefined
   if (usage) {
     const inputTokens = finiteNumber(usage.inputTokens)
@@ -200,6 +204,7 @@ async function runTool(
     steps: result.steps.length,
     ms: finishedAt - startedAt,
   }
+  if (result.outputs !== undefined) out.outputs = result.outputs
   if (result.usage) {
     const inputTokens = result.usage.inputTokens ?? 0
     const outputTokens = result.usage.outputTokens ?? 0
@@ -241,6 +246,7 @@ function buildDefinition(
           workflowId: { type: 'string' },
           workflowName: { type: 'string' },
           output: { type: 'string' },
+          outputs: { type: 'object', additionalProperties: true },
           steps: { type: 'integer' },
           ms: { type: 'integer' },
           usage: {

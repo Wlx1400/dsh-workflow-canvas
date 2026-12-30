@@ -2,6 +2,7 @@ import { StudioError } from './errors'
 import type { NodeExecutionOutcome } from './nodes'
 import { runNodeAttempts } from './node-runner'
 import { defaultFallbackOutcome, isCancellationError } from './error-handling'
+import { summarizeOutputs } from './engine'
 import type { StudioHostConfig } from './storage'
 import type { StudioRunEvent } from '../shared/run-events'
 import type {
@@ -126,10 +127,13 @@ export async function runSingleNode(
 
   emit({ type: 'node-end', at: Date.now(), nodeId: node.id, step })
 
+  const resultOutputs = outcome.outputs ?? {}
+  const hasOutputs = Object.keys(resultOutputs).length > 0
   const result: StudioRunResult = {
-    output: outcome.text,
+    output: hasOutputs ? summarizeOutputs(resultOutputs) : outcome.text,
     steps: [step],
     variables: {},
+    ...(hasOutputs ? { outputs: resultOutputs } : {}),
     ...(outcome.usage
       ? {
           usage: {

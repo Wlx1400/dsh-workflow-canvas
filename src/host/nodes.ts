@@ -14,7 +14,12 @@ import {
   structuredOutputInstruction,
 } from './structured-output'
 import { resolveDataDir, type StudioHostConfig } from './storage'
-import type { StudioEnvironmentVariable, StudioNode, StudioNodeKind } from '../shared/workflow'
+import type {
+  StudioEnvironmentVariable,
+  StudioNode,
+  StudioNodeKind,
+  StudioOutputValueType,
+} from '../shared/workflow'
 import type { StudioRunEvent } from '../shared/run-events'
 
 /** State visible to a node executor. `variables` and `outputs` are live maps. */
@@ -40,6 +45,8 @@ export interface NodeExecutionOutcome {
   fields?: Record<string, string>
   /** if-else only: whether the true branch was taken. */
   branch?: boolean
+  /** Output nodes: typed named values merged into the run result `outputs`. */
+  outputs?: Record<string, unknown>
   usage?: ModelCallUsage
   provider?: string
   model?: string
@@ -129,13 +136,86 @@ async function resolveVisionImages(
   return images
 }
 
+function coerceOutputValue(name: string, raw: string, type: StudioOutputValueType): unknown {
+  const fail = (detail: string): never => {
+    throw new StudioError(`输出变量「${name}」类型为 ${type}，但值${detail}`, 'OUTPUT_TYPE_MISMATCH', 400)
+  }
+  const parseJson = (): unknown => {
+    try {
+      return JSON.parse(raw)
+    } catch {
+      return fail('不是合法 JSON')
+    }
+  }
+  switch (type) {
+    case 'string':
+      return raw
+    case 'number': {
+      const value = raw.trim() === '' ? Number.NaN : Number(raw)
+      return Number.isFinite(value) ? value : fail('不是合法数字')
+    }
+    case 'integer': {
+      const value = raw.trim() === '' ? Number.NaN : Number(raw)
+      return Number.isInteger(value) ? value : fail('不是合法整数')
+    }
+    case 'boolean': {
+      const lowered = raw.trim().toLowerCase()
+      if (lowered === 'true') return true
+      if (lowered === 'false') return false
+      return fail('不是 true/false')
+    }
+    case 'object': {
+      const value = parseJson()
+      return value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? value
+        : fail('不是 JSON 对象')
+    }
+    case 'file':
+      return raw
+    case 'array[string]':
+    case 'array[number]':
+    case 'array[object]':
+    case 'array[boolean]':
+    case 'array[file]': {
+      const value = parseJson()
+      if (!Array.isArray(value)) return fail('不是 JSON 数组')
+      if (type === 'array[number]' && !value.every((item) => typeof item === 'number' && Number.isFinite(item))) {
+        return fail('包含非数字元素')
+      }
+      if (type === 'array[boolean]' && !value.every((item) => typeof item === 'boolean')) {
+        return fail('包含非布尔元素')
+      }
+      if (type === 'array[object]' && !value.every((item) => item !== null && typeof item === 'object' && !Array.isArray(item))) {
+        return fail('包含非对象元素')
+      }
+      if (type === 'array[string]' && !value.every((item) => typeof item === 'string')) {
+        return fail('包含非字符串元素')
+      }
+      return value
+    }
+    default:
+      return raw
+  }
+}
+
 const executors: Record<StudioNodeKind, NodeExecutor> = {
   async start(exec) {
     return { text: exec.input, fields: { input: exec.input } }
   },
 
   async end(exec) {
-    return { text: exec.input }
+    const outputVariables = exec.node.data.outputs ?? []
+    if (outputVariables.length === 0) return { text: exec.input }
+    const context = templateContext(exec)
+    const outputs: Record<string, unknown> = {}
+    const fields: Record<string, string> = {}
+    for (const output of outputVariables) {
+      const raw = resolveTemplate(output.value, context)
+      const value = coerceOutputValue(output.name, raw, output.type)
+      outputs[output.name] = value
+      fields[output.name] = typeof value === 'string' ? value : JSON.stringify(value)
+    }
+    return { text: exec.input, fields, outputs }
   },
 
   async answer(exec) {

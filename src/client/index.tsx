@@ -25,6 +25,9 @@ import {
   ERROR_HANDLING_NODE_KINDS,
   HTTP_METHODS,
   LLM_PROMPT_ROLES,
+  STUDIO_AGGREGATOR_MAX_GROUPS,
+  STUDIO_AGGREGATOR_MAX_VARIABLES,
+  STUDIO_AGGREGATOR_VALUE_TYPES,
   STUDIO_DEFAULT_VALUE_TYPES,
   STUDIO_NODE_KINDS,
   STUDIO_OUTPUT_VALUE_TYPES,
@@ -42,6 +45,8 @@ import {
   type LlmPromptRole,
   type StudioDefaultValue,
   type StudioDefaultValueType,
+  type StudioAggregatorGroup,
+  type StudioAggregatorValueType,
   type StudioEnvironmentVariable,
   type StudioErrorStrategy,
   type StudioModelVariableParams,
@@ -201,12 +206,14 @@ const zh = {
   'palette.agent': 'Agent',
   'palette.questionClassifier': '问题分类器',
   'palette.parameterExtractor': '参数提取器',
+  'palette.aggregator': '变量聚合器',
   'palette.end': '输出',
   'palette.answer': '回答',
   'palette.startDesc': '工作流入口与用户输入',
   'palette.llmDesc': '调用 DSH 模型',
   'palette.questionClassifierDesc': '用 LLM 将输入分到预设类别',
   'palette.parameterExtractorDesc': '从输入中提取结构化参数',
+  'palette.aggregatorDesc': '按顺序选择第一个可用变量，合并分支结果',
   'palette.endDesc': '将工作流结果返回给调用者',
   'palette.answerDesc': '终端输出回答文本（Chatflow 风格）',
   'palette.hint': '点击或拖拽节点到画布，拖拽圆点连线。选中节点后在右侧编辑。',
@@ -316,6 +323,24 @@ const zh = {
   'inspector.extractorParameterDefaultDescription': '请描述要提取的参数',
   'inspector.extractorEmpty': '尚未配置提取参数；至少添加一个后才能保存和运行。',
   'inspector.extractorModelHint': '留空使用 DSH 默认模型；可设置模型、温度、最大 Token 与推理强度。',
+  'inspector.aggregatorHint': '按变量列表顺序选择第一个已执行的变量，未执行分支的变量会被跳过。未分组时输出 output；开启聚合分组后输出 <分组名>.output，主输出取第一个命中分组的值。若没有任何候选变量可用，节点成功但输出为空（不写入 output 字段）。',
+  'inspector.aggregatorOutputType': '输出类型（提示）',
+  'inspector.aggregatorOutputTypeHint': '用于 DSL 与编辑器提示；运行时保留所选变量的值。',
+  'inspector.aggregatorVariables': '变量（按优先级排序）',
+  'inspector.aggregatorVariablesHint': '每项必须是单个引用；按顺序选择第一个可解析的引用。可用变量会在下方列出。',
+  'inspector.aggregatorVariablePlaceholder': '例如：{{#nodes.tpl_a.text#}}',
+  'inspector.aggregatorAddVariable': '+ 添加变量',
+  'inspector.aggregatorRemoveVariable': '删除',
+  'inspector.aggregatorMoveUp': '上移',
+  'inspector.aggregatorMoveDown': '下移',
+  'inspector.aggregatorEmpty': '尚未添加变量；至少添加一个后才能保存和运行。',
+  'inspector.aggregatorGroupEnabled': '启用聚合分组',
+  'inspector.aggregatorGroupEnabledHint': '开启后可同时聚合多组变量；每组单独选择第一个可用输入。下游引用 {{#nodes.<id>.<分组名>.output#}}。',
+  'inspector.aggregatorGroups': '分组',
+  'inspector.aggregatorAddGroup': '+ 添加分组',
+  'inspector.aggregatorGroupName': '分组名',
+  'inspector.aggregatorGroupRemove': '删除分组',
+  'inspector.aggregatorGroupHint': '分组名需以字母/下划线开头，最长 30 字符且唯一；修改分组名不会自动更新下游引用。',
   'inspector.answer': '回答内容',
   'inspector.answerHint': '支持变量（如 {{input}}、{{#nodes.<id>.text#}}）；「回答」是终端节点，没有出线；可同时存在多个回答分支。',
   'inspector.delete': '删除节点',
@@ -654,12 +679,14 @@ const en: Record<keyof typeof zh, string> = {
   'palette.agent': 'Agent',
   'palette.questionClassifier': 'Question Classifier',
   'palette.parameterExtractor': 'Parameter Extractor',
+  'palette.aggregator': 'Variable Aggregator',
   'palette.end': 'Output',
   'palette.answer': 'Answer',
   'palette.startDesc': 'Workflow entry and user input',
   'palette.llmDesc': 'Call a DSH model',
   'palette.questionClassifierDesc': 'Classify input into preset categories with an LLM',
   'palette.parameterExtractorDesc': 'Extract structured parameters from input',
+  'palette.aggregatorDesc': 'Pick the first available variable to merge branches',
   'palette.endDesc': 'Return workflow results to the caller',
   'palette.answerDesc': 'Terminal answer output (Chatflow style)',
   'palette.hint': 'Click or drag a node onto the canvas, then connect handles. Select a node to edit it on the right.',
@@ -769,6 +796,24 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.extractorParameterDefaultDescription': 'Describe the parameter to extract',
   'inspector.extractorEmpty': 'No parameters configured; add at least one before saving or running.',
   'inspector.extractorModelHint': 'Leave empty to use the DSH default model; model, temperature, max tokens and reasoning effort can be overridden.',
+  'inspector.aggregatorHint': 'Selects the first executed variable in list order; references to unexecuted branches are skipped. Without grouping the output is output; with grouping enabled the outputs are <group>.output and the primary output is the first matched group. If no candidate is available, the node succeeds with an empty output and no output field.',
+  'inspector.aggregatorOutputType': 'Output type (hint)',
+  'inspector.aggregatorOutputTypeHint': 'Used for DSL and editor hints; the selected value is preserved at run time.',
+  'inspector.aggregatorVariables': 'Variables (in priority order)',
+  'inspector.aggregatorVariablesHint': 'Each entry must be a single reference; the first resolvable reference is selected. Available variables are listed below.',
+  'inspector.aggregatorVariablePlaceholder': 'e.g. {{#nodes.tpl_a.text#}}',
+  'inspector.aggregatorAddVariable': '+ Add variable',
+  'inspector.aggregatorRemoveVariable': 'Remove',
+  'inspector.aggregatorMoveUp': 'Move up',
+  'inspector.aggregatorMoveDown': 'Move down',
+  'inspector.aggregatorEmpty': 'No variables configured; add at least one before saving or running.',
+  'inspector.aggregatorGroupEnabled': 'Enable grouping',
+  'inspector.aggregatorGroupEnabledHint': 'When enabled, multiple groups can be aggregated; each group picks its first available input. Downstream references use {{#nodes.<id>.<group>.output#}}.',
+  'inspector.aggregatorGroups': 'Groups',
+  'inspector.aggregatorAddGroup': '+ Add group',
+  'inspector.aggregatorGroupName': 'Group name',
+  'inspector.aggregatorGroupRemove': 'Remove group',
+  'inspector.aggregatorGroupHint': 'Group names start with a letter or underscore, are unique and at most 30 characters; renaming a group does not update downstream references.',
   'inspector.answer': 'Answer',
   'inspector.answerHint': 'Supports variables (for example {{input}}, {{#nodes.<id>.text#}}); Answer is a terminal node with no outgoing edge. Multiple answer branches are allowed.',
   'inspector.delete': 'Delete node',
@@ -1333,6 +1378,7 @@ interface NodeLabels {
   agent: string
   classifier: string
   extractor: string
+  aggregator: string
   classLabel: string
   knowledge: string
   input: string
@@ -1351,6 +1397,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   agent: 'var(--dsw-alias-button-info-fill, #4d7cff)',
   'question-classifier': 'var(--dsw-alias-state-success-primary, #3aa675)',
   'parameter-extractor': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
+  'variable-aggregator': 'var(--dsw-alias-state-success-primary, #3aa675)',
   'knowledge-retrieval': 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
 }
 
@@ -1367,6 +1414,7 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   agent: 'AGENT',
   'question-classifier': 'QC',
   'parameter-extractor': 'PE',
+  'variable-aggregator': 'AGG',
   'knowledge-retrieval': 'KB',
 }
 
@@ -1441,6 +1489,13 @@ function makeNode(
       instruction: '',
       parameters: [],
     }
+  } else if (kind === 'variable-aggregator') {
+    data = {
+      kind,
+      title: labels.aggregator,
+      outputType: 'any',
+      variables: [],
+    }
   } else if (kind === 'answer') {
     data = { kind, title: labels.answer, answer: '{{input}}' }
   } else if (kind === 'knowledge-retrieval') {
@@ -1478,6 +1533,12 @@ function nodePreview(data: StudioNodeData): string {
   if (data.kind === 'parameter-extractor') {
     const parameters = data.parameters ?? []
     return parameters.length > 0 ? parameters.map((item) => `${item.name}: ${item.type}`).join(' · ') : '—'
+  }
+  if (data.kind === 'variable-aggregator') {
+    if (data.advancedSettings?.groupEnabled === true) {
+      return data.advancedSettings.groups.map((group) => group.groupName).join(' / ') || '—'
+    }
+    return (data.variables ?? []).join(' | ') || '—'
   }
   if (data.kind === 'template-transform') return data.template?.trim() || '{{input}}'
   if (data.kind === 'if-else') {
@@ -1979,6 +2040,7 @@ const nodeTypes = {
   agent: StudioNodeView,
   'question-classifier': StudioNodeView,
   'parameter-extractor': StudioNodeView,
+  'variable-aggregator': StudioNodeView,
   'knowledge-retrieval': StudioNodeView,
 }
 
@@ -2210,6 +2272,7 @@ function StudioPage({ locale }: StudioPageProps) {
       agent: t('palette.agent'),
       classifier: t('palette.questionClassifier'),
       extractor: t('palette.parameterExtractor'),
+      aggregator: t('palette.aggregator'),
       classLabel: t('inspector.classifierDefaultLabel'),
       knowledge: t('palette.knowledge'),
       input: t('run.defaultInput'),
@@ -2265,7 +2328,7 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'question-classifier', 'parameter-extractor', 'answer', 'end', 'knowledge-retrieval']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'answer', 'end', 'knowledge-retrieval']
     if (!templateKinds.includes(selectedData.kind)) return []
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
     if (selectedData.kind === 'llm' && selectedData.context?.enabled) {
@@ -2290,6 +2353,15 @@ function StudioPage({ locale }: StudioPageProps) {
         }
         for (const field of ['__is_success', '__reason', '__usage']) {
           refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
+        }
+      }
+      if (data.kind === 'variable-aggregator') {
+        if (data.advancedSettings?.groupEnabled === true) {
+          for (const group of data.advancedSettings.groups) {
+            refs.push({ ref: `{{#nodes.${item.id}.${group.groupName}.output#}}`, label: `${title} · ${group.groupName}.output` })
+          }
+        } else {
+          refs.push({ ref: `{{#nodes.${item.id}.output#}}`, label: `${title} · output` })
         }
       }
       if (data.kind === 'http') refs.push({ ref: `{{#nodes.${item.id}.status#}}`, label: `${title} · status` })
@@ -3232,6 +3304,243 @@ function StudioPage({ locale }: StudioPageProps) {
           <p className="wfc-inspector-hint">{t('inspector.modelVariableParamsOverrideHint')}</p>
         )}
         <p className="wfc-inspector-hint">{t('inspector.extractorModelHint')}</p>
+      </div>
+    )
+  }
+
+  const renderAggregatorEditor = () => {
+    if (!selectedData || selectedData.kind !== 'variable-aggregator') return null
+    const settings = selectedData.advancedSettings
+    const groupEnabled = settings?.groupEnabled === true
+    const groups = settings?.groups ?? []
+    const variables = selectedData.variables ?? []
+    const datalistId = `wfc-agg-refs-${selectedId ?? 'none'}`
+    const suggestions = variableRefs
+
+    const setVariables = (next: string[]): void => {
+      updateSelectedData({ variables: next })
+    }
+    const setGroups = (next: StudioAggregatorGroup[]): void => {
+      updateSelectedData({
+        advancedSettings: { groupEnabled, groups: next },
+      })
+    }
+    const changeGroup = (index: number, patch: Partial<StudioAggregatorGroup>): void => {
+      setGroups(groups.map((group, current) => current === index ? { ...group, ...patch } : group))
+    }
+    const addGroup = (): void => {
+      if (groups.length >= STUDIO_AGGREGATOR_MAX_GROUPS) return
+      const usedNames = new Set(groups.map((group) => group.groupName))
+      let nameIndex = groups.length + 1
+      while (usedNames.has(`Group${nameIndex}`)) nameIndex += 1
+      const usedIds = new Set(groups.map((group) => group.groupId))
+      let groupId = `group-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+      while (usedIds.has(groupId)) groupId = `group-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+      setGroups([...groups, {
+        groupId,
+        groupName: `Group${nameIndex}`,
+        outputType: 'any',
+        variables: [],
+      }])
+    }
+    const removeGroup = (index: number): void => {
+      if (groups.length <= 1) return
+      setGroups(groups.filter((_, current) => current !== index))
+    }
+    const toggleGroupEnabled = (enabled: boolean): void => {
+      if (enabled) {
+        let nextGroups = groups
+        if (nextGroups.length === 0) {
+          nextGroups = [{
+            groupId: `group-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            groupName: 'Group1',
+            outputType: selectedData.outputType ?? 'any',
+            variables: [...variables],
+          }]
+        }
+        updateSelectedData({ advancedSettings: { groupEnabled: true, groups: nextGroups } })
+      } else {
+        const first = groups[0]
+        updateSelectedData({
+          advancedSettings: { groupEnabled: false, groups },
+          ...(first !== undefined
+            ? { variables: [...first.variables], outputType: first.outputType }
+            : {}),
+        })
+      }
+    }
+    const renderVariables = (
+      refs: string[],
+      onChange: (next: string[]) => void,
+      label: string,
+    ) => (
+      <div className="wfc-agg-var-list">
+        {refs.map((ref, index) => (
+          <div className="wfc-agg-var-row" key={index}>
+            <input
+              list={datalistId}
+              value={ref}
+              onChange={(event) => onChange(refs.map((item, current) => current === index ? event.target.value : item))}
+              placeholder={t('inspector.aggregatorVariablePlaceholder')}
+              aria-label={`${label} ${index + 1}`}
+              spellCheck={false}
+            />
+            <span className="wfc-agg-var-actions">
+              <button
+                type="button"
+                className="wfc-btn is-ghost wfc-msg-action"
+                onClick={() => {
+                  if (index === 0) return
+                  const next = [...refs]
+                  const [item] = next.splice(index, 1)
+                  next.splice(index - 1, 0, item)
+                  onChange(next)
+                }}
+                disabled={index === 0}
+                aria-label={t('inspector.aggregatorMoveUp')}
+                title={t('inspector.aggregatorMoveUp')}
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                className="wfc-btn is-ghost wfc-msg-action"
+                onClick={() => {
+                  if (index >= refs.length - 1) return
+                  const next = [...refs]
+                  const [item] = next.splice(index, 1)
+                  next.splice(index + 1, 0, item)
+                  onChange(next)
+                }}
+                disabled={index === refs.length - 1}
+                aria-label={t('inspector.aggregatorMoveDown')}
+                title={t('inspector.aggregatorMoveDown')}
+              >
+                ↓
+              </button>
+              <button
+                type="button"
+                className="wfc-btn is-ghost wfc-msg-action"
+                onClick={() => onChange(refs.filter((_, current) => current !== index))}
+                disabled={refs.length <= 1}
+                aria-label={t('inspector.aggregatorRemoveVariable')}
+                title={t('inspector.aggregatorRemoveVariable')}
+              >
+                {t('inspector.aggregatorRemoveVariable')}
+              </button>
+            </span>
+          </div>
+        ))}
+        <div className="wfc-msg-add">
+          <button
+            type="button"
+            className="wfc-btn is-ghost"
+            onClick={() => onChange([...refs, ''])}
+            disabled={refs.length >= STUDIO_AGGREGATOR_MAX_VARIABLES}
+          >
+            {t('inspector.aggregatorAddVariable')}
+          </button>
+        </div>
+      </div>
+    )
+    return (
+      <div className="wfc-aggregator-editor">
+        <p className="wfc-inspector-hint">{t('inspector.aggregatorHint')}</p>
+        <label className="wfc-field wfc-check">
+          <input
+            type="checkbox"
+            checked={groupEnabled}
+            onChange={(event) => toggleGroupEnabled(event.target.checked)}
+          />
+          <span>{t('inspector.aggregatorGroupEnabled')}</span>
+        </label>
+        <p className="wfc-inspector-hint">{t('inspector.aggregatorGroupEnabledHint')}</p>
+        {!groupEnabled ? (
+          <>
+            <label className="wfc-field">
+              <span>{t('inspector.aggregatorOutputType')}</span>
+              <select
+                value={selectedData.outputType ?? 'any'}
+                onChange={(event) => updateSelectedData({ outputType: event.target.value as StudioAggregatorValueType })}
+              >
+                {STUDIO_AGGREGATOR_VALUE_TYPES.map((type) => (
+                  <option key={type} value={type}>{type}</option>
+                ))}
+              </select>
+              <small>{t('inspector.aggregatorOutputTypeHint')}</small>
+            </label>
+            <div className="wfc-field">
+              <span>{t('inspector.aggregatorVariables')}</span>
+              {variables.length === 0 && <p className="wfc-output-empty">{t('inspector.aggregatorEmpty')}</p>}
+              {renderVariables(variables, setVariables, t('inspector.aggregatorVariables'))}
+              <small>{t('inspector.aggregatorVariablesHint')}</small>
+            </div>
+          </>
+        ) : (
+          <div className="wfc-field wfc-aggregator-groups">
+            <span>{t('inspector.aggregatorGroups')}</span>
+            {groups.length === 0 && <p className="wfc-output-empty">{t('inspector.aggregatorEmpty')}</p>}
+            {groups.map((group, index) => (
+              <div className="wfc-aggregator-group" key={group.groupId}>
+                <div className="wfc-aggregator-group-head">
+                  <span>{t('inspector.aggregatorGroupName')}</span>
+                  <button
+                    type="button"
+                    className="wfc-btn is-ghost wfc-msg-action"
+                    onClick={() => removeGroup(index)}
+                    disabled={groups.length <= 1}
+                  >
+                    {t('inspector.aggregatorGroupRemove')}
+                  </button>
+                </div>
+                <input
+                  value={group.groupName}
+                  onChange={(event) => changeGroup(index, { groupName: event.target.value })}
+                  maxLength={30}
+                  placeholder="Group1"
+                  aria-label={t('inspector.aggregatorGroupName')}
+                  spellCheck={false}
+                />
+                <label className="wfc-field">
+                  <span>{t('inspector.aggregatorOutputType')}</span>
+                  <select
+                    value={group.outputType}
+                    onChange={(event) => changeGroup(index, { outputType: event.target.value as StudioAggregatorValueType })}
+                  >
+                    {STUDIO_AGGREGATOR_VALUE_TYPES.map((type) => (
+                      <option key={type} value={type}>{type}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="wfc-field">
+                  <span>{t('inspector.aggregatorVariables')}</span>
+                  {group.variables.length === 0 && <p className="wfc-output-empty">{t('inspector.aggregatorEmpty')}</p>}
+                  {renderVariables(
+                    group.variables,
+                    (next) => changeGroup(index, { variables: next }),
+                    `${t('inspector.aggregatorVariables')} ${group.groupName}`,
+                  )}
+                </div>
+              </div>
+            ))}
+            <div className="wfc-msg-add">
+              <button
+                type="button"
+                className="wfc-btn is-ghost"
+                onClick={addGroup}
+                disabled={groups.length >= STUDIO_AGGREGATOR_MAX_GROUPS}
+              >
+                {t('inspector.aggregatorAddGroup')}
+              </button>
+            </div>
+            <small>{t('inspector.aggregatorGroupHint')}</small>
+          </div>
+        )}
+        <datalist id={datalistId}>
+          {suggestions.map((item) => (
+            <option key={item.ref} value={item.ref}>{item.label}</option>
+          ))}
+        </datalist>
       </div>
     )
   }
@@ -4875,6 +5184,7 @@ function StudioPage({ locale }: StudioPageProps) {
         { kind: 'template-transform' as const, label: t('palette.template'), desc: t('palette.templateDesc'), glyph: '{ }' },
         { kind: 'if-else' as const, label: t('palette.ifElse'), desc: t('palette.ifElseDesc'), glyph: 'IF' },
         { kind: 'variable-assigner' as const, label: t('palette.assigner'), desc: t('palette.assignerDesc'), glyph: 'VAR' },
+        { kind: 'variable-aggregator' as const, label: t('palette.aggregator'), desc: t('palette.aggregatorDesc'), glyph: 'AGG' },
         { kind: 'parameter-extractor' as const, label: t('palette.parameterExtractor'), desc: t('palette.parameterExtractorDesc'), glyph: 'PE' },
       ],
     },
@@ -5204,6 +5514,7 @@ function StudioPage({ locale }: StudioPageProps) {
               )}
               {selectedData.kind === 'question-classifier' && renderClassifierEditor()}
               {selectedData.kind === 'parameter-extractor' && renderExtractorEditor()}
+              {selectedData.kind === 'variable-aggregator' && renderAggregatorEditor()}
               {selectedData.kind === 'template-transform' && (
                 <label className="wfc-field">
                   <span>{t('inspector.template')}</span>

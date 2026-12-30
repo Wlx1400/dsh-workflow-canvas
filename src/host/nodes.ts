@@ -770,6 +770,40 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
     }
   },
 
+  async 'variable-aggregator'(exec) {
+    const data = exec.node.data
+    const context = templateContext(exec)
+    const pick = (references: readonly string[]): string | undefined => {
+      for (const reference of references) {
+        try {
+          return resolveTemplate(reference, context)
+        } catch {
+          // A reference to an unexecuted branch is unavailable; try the next one.
+        }
+      }
+      return undefined
+    }
+    const settings = data.advancedSettings
+    if (settings?.groupEnabled === true) {
+      const groups: Array<{ name: string; value: string }> = []
+      for (const group of settings.groups) {
+        const value = pick(group.variables)
+        if (value !== undefined) groups.push({ name: group.groupName, value })
+      }
+      if (groups.length === 0) {
+        return { text: '' }
+      }
+      const fields: Record<string, string> = {}
+      for (const group of groups) {
+        fields[`${group.name}.output`] = group.value
+      }
+      return { text: groups[0].value, fields }
+    }
+    const value = pick(data.variables ?? [])
+    if (value === undefined) return { text: '' }
+    return { text: value, fields: { output: value } }
+  },
+
   async 'knowledge-retrieval'(exec) {
     const data = exec.node.data
     const kbId = typeof data.knowledgeBaseId === 'string' ? data.knowledgeBaseId.trim() : ''

@@ -1108,5 +1108,74 @@ assert.ok(warningIncluded(exportedExtractor.warnings, /参数提取器「参数�
 const reimportedExtractor = importDifyDsl(exportedExtractor.dsl)
 assert.deepEqual(byId(reimportedExtractor.workflow, 'p').data.parameters, extractorNode.parameters)
 
+// ---------------------------------------------------------------------------
+// Variable aggregator: selector candidates, grouped outputs and groupId.
+// ---------------------------------------------------------------------------
+const aggregatorDifyDsl = {
+  version: '0.6.0',
+  kind: 'app',
+  app: { name: 'aggregator' },
+  workflow: {
+    graph: {
+      nodes: [
+        { id: 's', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'start', title: '开始', variables: [{ variable: 'query', type: 'text-input', default: 'hello' }] } },
+        { id: 'tpl_a', type: 'custom', position: { x: 200, y: 0 }, data: { type: 'template-transform', title: 'A', template: 'A:{{#sys.query#}}', variables: [] } },
+        { id: 'tpl_b', type: 'custom', position: { x: 400, y: 0 }, data: { type: 'template-transform', title: 'B', template: 'B:{{#tpl_a.text#}}', variables: [] } },
+        {
+          id: 'agg', type: 'custom', position: { x: 600, y: 0 },
+          data: {
+            type: 'variable-aggregator', title: '变量聚合', output_type: 'string',
+            variables: [['tpl_a', 'text'], ['sys', 'query']],
+            advanced_settings: {
+              group_enabled: true,
+              groups: [
+                { groupId: 'g1', group_name: 'Group1', output_type: 'string', variables: [['tpl_a', 'text']] },
+                { groupId: 'g2', group_name: 'Group2', output_type: 'number', variables: [['tpl_b', 'text'], ['missing', 'output']] },
+              ],
+            },
+          },
+        },
+        { id: 'e', type: 'custom', position: { x: 800, y: 0 }, data: { type: 'end', title: '输出', outputs: [] } },
+      ],
+      edges: [
+        { id: 's-a', source: 's', target: 'tpl_a' },
+        { id: 'a-b', source: 'tpl_a', target: 'tpl_b' },
+        { id: 'b-agg', source: 'tpl_b', target: 'agg' },
+        { id: 'agg-e', source: 'agg', target: 'e' },
+      ],
+    },
+  },
+}
+const importedAggregator = importDifyDsl(aggregatorDifyDsl)
+const aggregatorNode = byId(importedAggregator.workflow, 'agg').data
+assert.equal(aggregatorNode.outputType, 'string')
+assert.deepEqual(aggregatorNode.variables, ['{{#tpl_a.text#}}', '{{input}}'])
+assert.deepEqual(aggregatorNode.advancedSettings, {
+  groupEnabled: true,
+  groups: [
+    { groupId: 'g1', groupName: 'Group1', outputType: 'string', variables: ['{{#tpl_a.text#}}'] },
+    { groupId: 'g2', groupName: 'Group2', outputType: 'number', variables: ['{{#tpl_b.text#}}', '{{#missing.output#}}'] },
+  ],
+})
+
+const exportedAggregator = exportDifyDsl(importedAggregator.workflow)
+const exportedAggregatorData = exportedAggregator.dsl.workflow.graph.nodes.find((n) => n.id === 'agg').data
+assert.equal(exportedAggregatorData.type, 'variable-aggregator')
+assert.equal(exportedAggregatorData.output_type, 'string')
+assert.deepEqual(exportedAggregatorData.variables, [['tpl_a', 'text'], ['sys', 'query']])
+assert.deepEqual(exportedAggregatorData.advanced_settings, {
+  group_enabled: true,
+  groups: [
+    { output_type: 'string', variables: [['tpl_a', 'text']], group_name: 'Group1', groupId: 'g1' },
+    { output_type: 'number', variables: [['tpl_b', 'text'], ['missing', 'output']], group_name: 'Group2', groupId: 'g2' },
+  ],
+})
+const reimportedAggregator = importDifyDsl(exportedAggregator.dsl)
+assert.deepEqual(
+  byId(reimportedAggregator.workflow, 'agg').data.advancedSettings,
+  aggregatorNode.advancedSettings,
+)
+assert.deepEqual(byId(reimportedAggregator.workflow, 'agg').data.variables, aggregatorNode.variables)
+
 await rm(tmpDir, { recursive: true, force: true })
 console.log('[dify-dsl-smoke] OK: import (all supported node types + tool skip), export structure, roundtrip, multi-case/legacy/error paths verified')

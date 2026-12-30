@@ -9,7 +9,8 @@
  *   start, end, answer, llm, code, http-request, if-else, template-transform,
  *   variable-assigner (and the legacy alias `assigner`), knowledge-retrieval
  *   (lossy: local knowledge bases cannot be derived from Dify dataset_ids),
- *   question-classifier (classes map to branch handles) and parameter-extractor.
+ *   question-classifier (classes map to branch handles), parameter-extractor
+ *   and variable-aggregator.
  *
  * Every other Dify node type (tool, agent-v2, iteration, loop, human-input,
  * trigger-*, ...) is skipped: the node is dropped, edges touching it are
@@ -27,6 +28,7 @@
 import {
   ERROR_HANDLING_NODE_KINDS,
   HTTP_METHODS,
+  STUDIO_AGGREGATOR_VALUE_TYPES,
   STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS,
   STUDIO_PARAMETER_EXTRACTOR_TYPES,
   STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES,
@@ -49,6 +51,8 @@ import type {
   StudioDefaultValue,
   StudioEdge,
   StudioEnvironmentVariable,
+  StudioAggregatorGroup,
+  StudioAggregatorValueType,
   StudioNode,
   StudioNodeData,
   StudioNodeKind,
@@ -330,6 +334,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   agent: 'agent',
   'question-classifier': 'question-classifier',
   'parameter-extractor': 'parameter-extractor',
+  'variable-aggregator': 'variable-aggregator',
   assigner: 'variable-assigner', // legacy alias
   'knowledge-retrieval': 'knowledge-retrieval',
 }
@@ -348,6 +353,7 @@ const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   agent: 'agent',
   'question-classifier': 'question-classifier',
   'parameter-extractor': 'parameter-extractor',
+  'variable-aggregator': 'variable-aggregator',
   'knowledge-retrieval': 'knowledge-retrieval',
 }
 
@@ -1290,6 +1296,81 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         }
         break
       }
+      case 'variable-aggregator': {
+        const convertRefs = (rawList: unknown, label: string): string[] => {
+          if (!Array.isArray(rawList)) return []
+          const refs: string[] = []
+          for (const raw of rawList.slice(0, 50)) {
+            if (!Array.isArray(raw)) {
+              warnings.push(`${label}的变量选择器不是数组，已跳过`)
+              continue
+            }
+            const selector = raw.filter((part): part is string => typeof part === 'string')
+            if (selector.length === 0) {
+              warnings.push(`${label}存在空的变量选择器，已跳过`)
+              continue
+            }
+            const ref = selectorToRef(selector, ctx)
+            if (ref === '') {
+              warnings.push(`${label}的变量选择器 ${JSON.stringify(selector)} 无法映射，已跳过`)
+              continue
+            }
+            refs.push(ref)
+          }
+          return refs
+        }
+        const rawAdvanced = isRecord(entry.data.advanced_settings) ? entry.data.advanced_settings : undefined
+        const groupEnabled = rawAdvanced?.group_enabled === true
+        const rawOutputType = (asString(entry.data.output_type) ?? 'any').trim()
+        const outputType: StudioAggregatorValueType = (STUDIO_AGGREGATOR_VALUE_TYPES as readonly string[]).includes(rawOutputType)
+          ? rawOutputType as StudioAggregatorValueType
+          : 'any'
+        if (rawOutputType !== outputType) {
+          warnings.push(`变量聚合器输出类型 ${rawOutputType || '(空)'} 不支持，已改为 any`)
+        }
+        nodeData.outputType = outputType
+        nodeData.variables = convertRefs(entry.data.variables, '变量聚合器')
+        const groups: StudioAggregatorGroup[] = []
+        const usedGroupIds = new Set<string>()
+        const rawGroups = Array.isArray(rawAdvanced?.groups) ? rawAdvanced?.groups : []
+        if (rawGroups.length > 20) warnings.push(`变量聚合器有 ${rawGroups.length} 个分组，超过上限 20，多余的已忽略`)
+        for (const [index, rawGroup] of rawGroups.slice(0, 20).entries()) {
+          if (!isRecord(rawGroup)) {
+            warnings.push(`变量聚合器第 ${index + 1} 个分组不是对象，已跳过`)
+            continue
+          }
+          const rawName = (asString(rawGroup.group_name) ?? '').trim()
+          const groupName = rawName !== '' ? rawName : `Group${index + 1}`
+          if (rawName === '') warnings.push(`变量聚合器第 ${index + 1} 个分组缺少 group_name，已用 ${groupName}`)
+          let groupId = (asString(rawGroup.groupId) ?? asString(rawGroup.group_id) ?? '').trim()
+          if (groupId === '' || usedGroupIds.has(groupId)) {
+            let suffix = index + 1
+            while (usedGroupIds.has(`group_${suffix}`)) suffix += 1
+            groupId = `group_${suffix}`
+          }
+          usedGroupIds.add(groupId)
+          const rawGroupType = (asString(rawGroup.output_type) ?? 'any').trim()
+          const groupOutputType: StudioAggregatorValueType = (STUDIO_AGGREGATOR_VALUE_TYPES as readonly string[]).includes(rawGroupType)
+            ? rawGroupType as StudioAggregatorValueType
+            : 'any'
+          if (rawGroupType !== groupOutputType) {
+            warnings.push(`变量聚合器分组「${groupName}」输出类型 ${rawGroupType || '(空)'} 不支持，已改为 any`)
+          }
+          const groupVariables = convertRefs(rawGroup.variables, `变量聚合器分组「${groupName}」`)
+          if (groupVariables.length === 0) {
+            warnings.push(`变量聚合器分组「${groupName}」没有可用变量，已跳过`)
+            continue
+          }
+          groups.push({ groupId, groupName, outputType: groupOutputType, variables: groupVariables })
+        }
+        if (rawAdvanced !== undefined || groupEnabled || groups.length > 0) {
+          nodeData.advancedSettings = { groupEnabled, groups }
+        }
+        if (groupEnabled && groups.length === 0) {
+          warnings.push('变量聚合器启用了聚合分组，但没有可用分组')
+        }
+        break
+      }
       case 'agent': {
         const { system, user } = convertLlmPromptTemplate(entry.data.prompt_template, warnings)
         if (system.length > 0) nodeData.systemPrompt = convertImportText(system.join('\n\n'), ctx)
@@ -2157,6 +2238,45 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         }
         break
       }
+      case 'variable-aggregator': {
+        const toSelectors = (refs: readonly string[], label: string): string[][] => {
+          const selectors: string[][] = []
+          for (const ref of refs) {
+            const selector = refToSelector(ref)
+            if (!selector) {
+              warnings.push(`${label}的变量「${ref}」不是单一引用，无法导出，已忽略`)
+              continue
+            }
+            selectors.push(selector)
+          }
+          return selectors
+        }
+        const label = `变量聚合器「${data.title || node.id}」`
+        const advanced = data.advancedSettings
+        const advancedData: Record<string, unknown> | undefined = advanced === undefined
+          ? undefined
+          : {
+              group_enabled: advanced.groupEnabled === true,
+              groups: advanced.groups.map((group) => ({
+                output_type: group.outputType,
+                variables: toSelectors(group.variables, `${label}分组「${group.groupName}」`),
+                group_name: group.groupName,
+                groupId: group.groupId,
+              })),
+            }
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            output_type: data.outputType ?? 'any',
+            variables: toSelectors(data.variables ?? [], label),
+            ...(advancedData !== undefined ? { advanced_settings: advancedData } : {}),
+          },
+        })
+        break
+      }
       case 'knowledge-retrieval': {
         const topK = typeof data.topK === 'number' ? data.topK : 3
         const scoreThreshold = typeof data.scoreThreshold === 'number' ? data.scoreThreshold : 0
@@ -2205,6 +2325,6 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       graph: { nodes, edges },
     },
   }
-  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier 与 parameter-extractor 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
+  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier、parameter-extractor 与 variable-aggregator 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
   return { dsl, warnings }
 }

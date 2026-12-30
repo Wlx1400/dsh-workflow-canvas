@@ -21,6 +21,7 @@ export type StudioNodeKind =
   | 'agent'
   | 'question-classifier'
   | 'parameter-extractor'
+  | 'variable-aggregator'
   | 'knowledge-retrieval'
 
 export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
@@ -36,6 +37,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'agent',
   'question-classifier',
   'parameter-extractor',
+  'variable-aggregator',
   'knowledge-retrieval',
 ]
 
@@ -146,6 +148,41 @@ export interface StudioParameterExtractorParameter {
 }
 
 export const STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS = 30
+
+export const STUDIO_AGGREGATOR_VALUE_TYPES = [
+  'any',
+  'string',
+  'number',
+  'integer',
+  'secret',
+  'boolean',
+  'object',
+  'file',
+  'array',
+  'array[string]',
+  'array[number]',
+  'array[object]',
+  'array[boolean]',
+  'array[file]',
+  'array[any]',
+] as const
+
+export type StudioAggregatorValueType = (typeof STUDIO_AGGREGATOR_VALUE_TYPES)[number]
+
+export const STUDIO_AGGREGATOR_MAX_VARIABLES = 50
+export const STUDIO_AGGREGATOR_MAX_GROUPS = 20
+
+export interface StudioAggregatorGroup {
+  groupId: string
+  groupName: string
+  outputType: StudioAggregatorValueType
+  variables: string[]
+}
+
+export interface StudioVariableAggregatorAdvancedSettings {
+  groupEnabled: boolean
+  groups: StudioAggregatorGroup[]
+}
 
 /** Node kinds that expose Dify-style error handling in the editor. */
 export const ERROR_HANDLING_NODE_KINDS: readonly StudioNodeKind[] = ['llm', 'http', 'code', 'agent']
@@ -278,6 +315,11 @@ export interface StudioNodeData {
   classes?: StudioQuestionClassifierClass[]
   /** Parameter extractor: ordered parameters to extract from the input. */
   parameters?: StudioParameterExtractorParameter[]
+  /** Variable aggregator: output type hint (Dify VarType) and ordered candidate references. */
+  outputType?: StudioAggregatorValueType
+  variables?: string[]
+  /** Variable aggregator: optional grouped outputs. */
+  advancedSettings?: StudioVariableAggregatorAdvancedSettings
   /** LLM node: optional explicit route override; otherwise the DSH default model is used. */
   provider?: string
   model?: string
@@ -465,6 +507,7 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   agent: 'Agent',
   'question-classifier': '问题分类器',
   'parameter-extractor': '参数提取器',
+  'variable-aggregator': '变量聚合器',
   'knowledge-retrieval': '知识检索',
 }
 
@@ -862,6 +905,85 @@ export function normalizeExtractorParameters(value: unknown): StudioParameterExt
   return out
 }
 
+const AGGREGATOR_REF = /^\{\{\s*(?:input|#[^{}]+#)\s*\}\}$/
+
+function normalizeAggregatorType(value: unknown): StudioAggregatorValueType {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  return (STUDIO_AGGREGATOR_VALUE_TYPES as readonly string[]).includes(raw)
+    ? raw as StudioAggregatorValueType
+    : 'any'
+}
+
+function normalizeAggregatorVariables(
+  value: unknown,
+  label: string,
+  allowEmpty: boolean,
+): string[] {
+  if (value === undefined || value === null) {
+    if (allowEmpty) return []
+    throw new StudioValidationError(`${label}至少需要一个变量`)
+  }
+  if (!Array.isArray(value)) throw new StudioValidationError(`${label}的变量必须是数组`)
+  if (value.length > STUDIO_AGGREGATOR_MAX_VARIABLES) {
+    throw new StudioValidationError(`${label}变量过多（上限 ${STUDIO_AGGREGATOR_MAX_VARIABLES}）`)
+  }
+  const out: string[] = []
+  for (const raw of value) {
+    const ref = (boundedString(raw, 32_000) ?? '').trim()
+    if (ref === '') throw new StudioValidationError(`${label}存在空变量`)
+    if (!AGGREGATOR_REF.test(ref)) {
+      throw new StudioValidationError(`${label}的变量必须是单个引用：${ref}（例如 {{input}} 或 {{#nodes.<id>.<field>#}}）`)
+    }
+    out.push(ref)
+  }
+  if (!allowEmpty && out.length === 0) throw new StudioValidationError(`${label}至少需要一个变量`)
+  return out
+}
+
+function normalizeAggregatorGroups(
+  value: unknown,
+  groupEnabled: boolean,
+): StudioAggregatorGroup[] {
+  if (value === undefined || value === null) {
+    if (groupEnabled) throw new StudioValidationError('变量聚合器启用了聚合分组，但至少需要一个分组')
+    return []
+  }
+  if (!Array.isArray(value)) throw new StudioValidationError('变量聚合器的聚合分组必须是数组')
+  if (groupEnabled && value.length === 0) {
+    throw new StudioValidationError('变量聚合器启用了聚合分组，但至少需要一个分组')
+  }
+  if (value.length > STUDIO_AGGREGATOR_MAX_GROUPS) {
+    throw new StudioValidationError(`变量聚合器分组过多（上限 ${STUDIO_AGGREGATOR_MAX_GROUPS}）`)
+  }
+  const out: StudioAggregatorGroup[] = []
+  const names = new Set<string>()
+  const ids = new Set<string>()
+  for (const [index, raw] of value.entries()) {
+    if (!isRecord(raw)) throw new StudioValidationError(`变量聚合器第 ${index + 1} 个分组必须是对象`)
+    const name = (boundedString(raw.groupName ?? raw.group_name, 200) ?? '').trim()
+    if (name.length > 30 || !VARIABLE_NAME.test(name)) {
+      throw new StudioValidationError(`变量聚合器分组名不合法：${name || '（空）'}（需以字母/下划线开头，仅含字母、数字、下划线，最长 30 字符）`)
+    }
+    if (names.has(name)) throw new StudioValidationError(`变量聚合器分组名重复：${name}`)
+    names.add(name)
+    let groupId = (boundedString(raw.groupId ?? raw.group_id, 100) ?? '').trim()
+    if (groupId === '' || ids.has(groupId)) {
+      let suffix = index + 1
+      while (ids.has(`group_${suffix}`)) suffix += 1
+      groupId = `group_${suffix}`
+    }
+    ids.add(groupId)
+    const variables = normalizeAggregatorVariables(raw.variables, `变量聚合器分组「${name}」`, false)
+    out.push({
+      groupId,
+      groupName: name,
+      outputType: normalizeAggregatorType(raw.outputType ?? raw.output_type),
+      variables,
+    })
+  }
+  return out
+}
+
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
 function normalizeHeaders(value: unknown): VariableAssignment[] {
@@ -1155,6 +1277,30 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
             ...(detail ? { detail } : {}),
           }
         }
+      }
+    }
+    if (nodeKind === 'variable-aggregator') {
+      const rawAdvanced = isRecord(data.advancedSettings)
+        ? data.advancedSettings
+        : isRecord(data.advanced_settings)
+          ? data.advanced_settings
+          : undefined
+      const groupEnabled = rawAdvanced?.groupEnabled === true || rawAdvanced?.group_enabled === true
+      nodeData.outputType = normalizeAggregatorType(data.outputType ?? data.output_type)
+      nodeData.variables = normalizeAggregatorVariables(data.variables, '变量聚合器', groupEnabled)
+      // Disabled groups are kept only when well-formed; they do not participate
+      // in execution and must not block saving an otherwise valid ungrouped node.
+      const groups = groupEnabled
+        ? normalizeAggregatorGroups(rawAdvanced?.groups, true)
+        : (() => {
+            try {
+              return normalizeAggregatorGroups(rawAdvanced?.groups, false)
+            } catch {
+              return []
+            }
+          })()
+      if (rawAdvanced !== undefined || groupEnabled || groups.length > 0) {
+        nodeData.advancedSettings = { groupEnabled, groups }
       }
     }
     if ((ERROR_HANDLING_NODE_KINDS as readonly string[]).includes(nodeKind)) {

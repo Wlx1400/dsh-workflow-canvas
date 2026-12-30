@@ -126,7 +126,7 @@ Block C 已完成（见 §7）。按剩余功能对 LLM 节点实用性的影响
 2. **Block E：跨节点共享模型配置** —— 已完成（见 §9）。
 3. **Block F 剩余：文件变量/上传** —— Jinja2 见 §10、视觉见 §12；Dify 启动文件变量、运行前上传与通用文件内容块仍待实现；记忆（Chatflow）在本插件 workflow 模式下暂不适用。
 4. **Block B 后续**：可视化嵌套对象/数组编辑、原生结构化输出（需 DSH 适配器提供 response_format）。
-5. **后续 Dify 对齐**：Question Classifier、Parameter Extractor、Tool、Iteration、Loop、Human-Input、Schedule Trigger、Integration Trigger、Document Extractor、List Operator 等节点均已实现（见各节点文档）；Webhook 触发器与 Chatflow 专属记忆/对话变量仍待实现。
+5. **后续 Dify 对齐**：Question Classifier、Parameter Extractor、Tool、Iteration、Loop、Human-Input、Schedule Trigger、Integration Trigger、Webhook Trigger、Document Extractor、List Operator 等节点均已实现（见各节点文档）；Chatflow 专属记忆/对话变量仍待实现。
 
 ## 5. 给后续开发的约束
 

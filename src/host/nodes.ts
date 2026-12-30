@@ -11,6 +11,7 @@ import { executeIterationNode } from './iteration'
 import { executeLoopNode } from './loop'
 import { createKnowledgeStore } from './knowledge'
 import { buildIntegrationManualFields } from '../shared/integration'
+import { buildWebhookManualFields } from '../shared/webhook'
 import { compareValues, resolveTemplate, type TemplateContext } from './template'
 import { buildJinja2Values, renderJinja2Template } from './jinja2'
 import {
@@ -526,6 +527,24 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
       fields: {
         ...payload,
         trigger_type: 'integration',
+        trigger_source: trigger?.source ?? 'manual',
+        triggered_at: trigger?.firedAt ?? new Date().toISOString(),
+      },
+    }
+  },
+
+  async 'trigger-webhook'(exec) {
+    const trigger = exec.trigger
+    // Manual runs have no HTTP request; expose configured output fields so
+    // downstream references can still be tested.
+    const payload = trigger?.source === 'manual'
+      ? buildWebhookManualFields(exec.node.data)
+      : trigger?.payload ?? {}
+    return {
+      text: JSON.stringify(payload),
+      fields: {
+        ...payload,
+        trigger_type: 'webhook',
         trigger_source: trigger?.source ?? 'manual',
         triggered_at: trigger?.firedAt ?? new Date().toISOString(),
       },

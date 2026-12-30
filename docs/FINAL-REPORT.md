@@ -3,7 +3,7 @@
 > 日期：2026-12-30 · 环境：DSH Desktop `0.4.0-rc.1`（Windows）· 仓库：`F:\分区2\dsh-plugins\dsh-workflow-canvas`
 > 约束：从零新建独立插件；**不依赖 Docker / 外部数据库 / 额外 Python 服务**；与 `dsh-visual-workflow` 零代码/零数据/零运行态共享（旧插件与 `~/.dsh/visual-workflow` 全程未修改）。
 
-> **后续更新（2026-12-30）**：本报告 §1–§8 为阶段交付快照。此后已继续交付输出命名变量、问题分类器、参数提取器、变量聚合器、文档提取器、列表操作符、工具、迭代、循环、人工介入节点、定时触发器与集成触发器；工具节点已通过 DSH Agent 桥接实现（见 [TOOL-NODE.md](./TOOL-NODE.md)），迭代节点见 [ITERATION-NODE.md](./ITERATION-NODE.md)，循环节点见 [LOOP-NODE.md](./LOOP-NODE.md)，人工介入节点见 [HUMAN-INPUT.md](./HUMAN-INPUT.md)，定时触发器见 [SCHEDULE-TRIGGER.md](./SCHEDULE-TRIGGER.md)，集成触发器见 [INTEGRATION-TRIGGER.md](./INTEGRATION-TRIGGER.md)，文中“Tool 节点未实现”等说明仅代表快照时点。当前节点/测试数量与限制以 [README](../README.md) 和各节点文档为准。
+> **后续更新（2026-12-30）**：本报告 §1–§8 为阶段交付快照。此后已继续交付输出命名变量、问题分类器、参数提取器、变量聚合器、文档提取器、列表操作符、工具、迭代、循环、人工介入节点、定时触发器、集成触发器与 Webhook 触发器；工具节点已通过 DSH Agent 桥接实现（见 [TOOL-NODE.md](./TOOL-NODE.md)），迭代节点见 [ITERATION-NODE.md](./ITERATION-NODE.md)，循环节点见 [LOOP-NODE.md](./LOOP-NODE.md)，人工介入节点见 [HUMAN-INPUT.md](./HUMAN-INPUT.md)，定时触发器见 [SCHEDULE-TRIGGER.md](./SCHEDULE-TRIGGER.md)，集成触发器见 [INTEGRATION-TRIGGER.md](./INTEGRATION-TRIGGER.md)，Webhook 触发器见 [WEBHOOK-TRIGGER.md](./WEBHOOK-TRIGGER.md)，文中“Tool 节点未实现”等说明仅代表快照时点。当前节点/测试数量与限制以 [README](../README.md) 和各节点文档为准。
 
 ## 1. 交付结论
 

@@ -63,6 +63,7 @@ dsh-workflow-canvas 的 Host 侧为每个工作流维护一份**最近运行历�
 - **人工介入暂停不写历史**：`/run` 返回 `result.paused` 或 `/run-stream` 发出 `run-paused` 时，本次调用不记录运行；暂停状态持久化在 `pauses/`。提交后由 `human-resume`/`human-resume-stream` 在到达终端或失败时写一条记录，`source` 和 `startedAt` 沿用暂停前的值，因此 `ms` 包含人工等待时间。提交校验失败（动作/字段错误）和过期响应不写历史；暂停被成功认领后的运行失败会写 `status:'error'`。放弃等待不写历史。
 - **定时触发历史**：Host 调度器通过 `runWorkflow` 从 `trigger-schedule` 根节点执行后，以 `source:'schedule'` 记录成功/失败（输入为空）；计划状态另存于 `schedules/state.json`。若计划运行停在人工介入节点，则按上一条不写历史，计划状态标记为 `paused`；恢复后仍以 `source:'schedule'` 写入。手动点击「运行」从触发器根节点执行时按 `/run` 或 `/run-stream` 记为 `run`/`stream`。
 - **集成触发历史**：`/integration-event` 通过 `executeIntegrationEvent` 从 `trigger-integration` 根节点执行后，以 `source:'integration'` 记录成功/失败；输入为事件字段 JSON（事件负载与静态参数合并后的字段）。Schema/事件名/节点校验失败发生在执行前，不写历史；运行失败会记录 `status:'error'`。若运行停在人工介入节点则返回暂停且不写历史，暂停记录的 `source` 为 `integration`，恢复后仍以 `source:'integration'` 写入。手动点击「运行」从集成触发器根节点执行时按 `/run` 或 `/run-stream` 记为 `run`/`stream`。
+- **Webhook 触发历史**：`/workflow-canvas/webhook/<appId>/<nodeId>` 校验通过并进入执行后，Webhook 运行以 `source:'webhook'` 记录成功/失败；输入为输出字段 JSON。方法/Content-Type/Header/查询/请求体校验失败发生在执行前，不写历史；异步模式下运行失败发生在 HTTP 响应之后，仍记录 `status:'error'`。若运行停在人工介入节点则不写历史，暂停记录的 `source` 为 `webhook`，恢复后仍以 `source:'webhook'` 写入。手动点击「运行」从 Webhook 触发器根节点执行时按 `/run` 或 `/run-stream` 记为 `run`/`stream`。
 - `appId` 解析：`args.id` 存在则用之（不校验格式，非法时记录静默失败）；否则用已加载/active app 的 id。`appName` 取已解析 workflow 的 `app.name`。
 - `input` 记录引擎实际使用的输入：请求未提供 `input` 时取 start 节点默认输入。
 - `startedAt` 在 `runWorkflow` 调用前取值，`finishedAt` 在完成/失败时取值。
@@ -77,7 +78,7 @@ dsh-workflow-canvas 的 Host 侧为每个工作流维护一份**最近运行历�
 
 - 读取时文件不存在（ENOENT）→ 返回 `[]`。
 - JSON 损坏或结构非法 → 返回 `[]`，并尽力把坏文件重命名为 `runs/<appId>.invalid-<时间戳>.json` 隔离；历史 API 不会因此失败。
-- 读取时会过滤明显非法的记录（缺 id、status/source 非法、时间戳非字符串等）。`source` 可为 `run`/`stream`/`schedule`/`integration`，并为后续 Webhook 触发器保留 `webhook`。
+- 读取时会过滤明显非法的记录（缺 id、status/source 非法、时间戳非字符串等）。`source` 可为 `run`/`stream`/`schedule`/`webhook`/`integration`。
 
 ## Client 集成（lead，2026-12-29）
 

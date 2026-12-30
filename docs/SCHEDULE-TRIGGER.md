@@ -11,7 +11,7 @@
   - `{{#nodes.<触发ID>.scheduled_at#}}` = 本次计划时间（UTC ISO；手动运行时为 `""`）
   - `{{#nodes.<触发ID>.triggered_at#}}` = 实际触发时间（UTC ISO）
 - 触发节点没有主文本输出（`text` 为空）；下游可引用上述字段，或使用固定文本。
-- 这里只描述定时触发器；集成触发器见 [INTEGRATION-TRIGGER.md](./INTEGRATION-TRIGGER.md)，Webhook 触发器尚未实现；编辑器和服务端只接受一个定时触发器。
+- 这里只描述定时触发器；集成触发器见 [INTEGRATION-TRIGGER.md](./INTEGRATION-TRIGGER.md)，Webhook 触发器见 [WEBHOOK-TRIGGER.md](./WEBHOOK-TRIGGER.md)；编辑器和服务端只接受一个定时触发器。
 
 ## 2. 界面与配置
 
@@ -100,7 +100,7 @@
   - `schedule-status`、从触发器根节点手动运行（`trigger_source=manual`）。
   - 用可注入时钟直接驱动调度器：首次同步计划、到期触发、`nextRunAt` 推进、成功/失败/暂停三种结果、停用计划不触发、历史 `source:'schedule'`、暂停文件来源 `schedule`。
 - `tests/dify-dsl-smoke.mjs`：`trigger-schedule` 导入/导出/往返、可视化与 Cron 模式、根连线、启用开关 warning。
-- 当前 `npm run check` 为 **33 个 smoke + 客户端 smoke**。
+- 当前 `npm run check` 为 **34 个 smoke + 客户端 smoke**。
 
 ## 9. 真实 DSH 验证（2026-12-30）
 
@@ -119,7 +119,7 @@
 
 ## 10. 已知限制
 
-- Webhook 触发器尚未实现；一个工作流只能有一个定时触发器，且不能和 Start 共存。
+- 一个工作流只能有一个定时触发器，且不能和 Start 共存。
 - 没有发布/草稿分离；保存即激活（默认 `scheduleEnabled=true`）。如果不希望保存后自动运行，请先关闭启用开关。
 - 调度器依赖 DSH Host 运行；应用离线期间不执行，重启后最多补触发一次已到期计划，不逐个补跑。
 - 无分布式锁/多 Host 协调、配额、权限、工作空间或 trigger log；同机单 Host 内用内存 `running` 集合防重入。

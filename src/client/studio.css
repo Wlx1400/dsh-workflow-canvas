@@ -3203,6 +3203,36 @@
   white-space: pre;
 }
 
+.wfc-webhook-response {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--wfc-border);
+  border-radius: 6px;
+  background: var(--wfc-surface-2);
+  color: var(--wfc-text);
+  font-size: 10px;
+}
+
+.wfc-webhook-response strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.wfc-webhook-response pre {
+  margin: 0;
+  max-height: 150px;
+  overflow: auto;
+  color: var(--wfc-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 @media (max-width: 720px) {
   .wfc-env-body {
     grid-template-columns: 1fr;

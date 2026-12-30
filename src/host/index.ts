@@ -70,4 +70,15 @@ export {
   integrationSamplePayload,
   parseIntegrationOutputSchema,
 } from '../shared/integration'
+export {
+  buildWebhookManualFields,
+  normalizeWebhookBodyParams,
+  normalizeWebhookContentType,
+  normalizeWebhookHeaders,
+  normalizeWebhookMethod,
+  normalizeWebhookQueryParams,
+  normalizeWebhookStatusCode,
+  webhookOutputFieldNames,
+  webhookSampleRequest,
+} from '../shared/webhook'
 export { registerWorkflowTool, TOOL_NAME } from './tool'

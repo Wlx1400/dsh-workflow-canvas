@@ -95,7 +95,7 @@ Content-Type: application/json
   - HTTP：保存/重载、事件入口成功、`runId`、历史 `source:'integration'`、手动运行 `trigger_source=manual` 与字段暴露、`eventName` 不匹配、未知节点/应用、坏负载不入历史。
   - 暂停：`integration-event` 停在人工介入节点不写历史、暂停记录 `source:'integration'`、`human-resume` 后历史来源仍为 `integration`、无残留待处理暂停。
 - `tests/dify-dsl-smoke.mjs` 增加 `trigger-plugin` 导入/导出/往返用例：provider/事件/订阅/插件元数据、常量参数与非 `constant` 类型 warning、输出 Schema/事件配置、根出线映射、无 Start 校验、导出参数常量包装与迁移 warning。
-- 两个套件均已加入 `npm run check`；当前完整回归为 **33 个 smoke + 客户端 smoke + 类型检查 + 构建**。
+- 两个套件均已加入 `npm run check`；当前完整回归为 **34 个 smoke + 客户端 smoke + 类型检查 + 构建**。
 
 ## 8. 真实 DSH 验证（2026-12-31）
 
@@ -115,7 +115,7 @@ Content-Type: application/json
 
 ## 9. 当前限制
 
-- 不是公开 Webhook：没有公网/外部回调端点、请求签名、验签密钥、IP 白名单、事件订阅管理或供应商 SDK；外部接入需要先通过 DSH 的本地认证边界。真正的 HTTP Webhook 由后续 Webhook 触发器实现。
+- 不是公开 Webhook：没有公网/外部回调端点、请求签名、验签密钥、IP 白名单、事件订阅管理或供应商 SDK；外部接入需要先通过 DSH 的本地认证边界。真正的 HTTP Webhook 由 [Webhook 触发器](./WEBHOOK-TRIGGER.md) 实现，同样受 DSH 本地认证边界保护。
 - 没有持久化事件队列、投递重试、死信、去重/幂等或每个事件的投递日志；每次调用直接执行一次。
 - 事件名只做配置与请求的一致性检查，不是认证或签名；事件名留空时接受任意调用。
 - Schema 只做顶层字段形状校验；不限制额外负载键，不支持文件上传/二进制事件、嵌套对象字段级校验、条件 Schema 或完整 JSON Schema 语义。

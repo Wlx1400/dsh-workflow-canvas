@@ -13,9 +13,11 @@
  *   variable-aggregator, document-extractor (local paths instead of files) and
  *   list-operator (JSON array text instead of typed arrays), plus iteration,
  *   loop (linear body steps only; nested/branching bodies are lossy),
- *   trigger-schedule (root scheduling node) and human-input (local form plus
- *   action branches; external delivery channels and file uploads are not
- *   migrated).
+ *   trigger-schedule (root scheduling node), trigger-plugin (local event
+ *   injection; provider subscriptions are not migrated), trigger-webhook
+ *   (local authenticated HTTP entry; public webhook URLs are not migrated)
+ *   and human-input (local form plus action branches; external delivery
+ *   channels and file uploads are not migrated).
  *
  * Every other Dify node type (tool, agent-v2, other trigger-*, ...) is skipped:
  * the node is dropped, edges touching it are
@@ -361,6 +363,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   start: 'start',
   'trigger-schedule': 'trigger-schedule',
   'trigger-plugin': 'trigger-integration',
+  'trigger-webhook': 'trigger-webhook',
   end: 'end',
   answer: 'answer',
   llm: 'llm',
@@ -389,6 +392,7 @@ const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   start: 'start',
   'trigger-schedule': 'trigger-schedule',
   'trigger-integration': 'trigger-plugin',
+  'trigger-webhook': 'trigger-webhook',
   end: 'end',
   answer: 'answer',
   llm: 'llm',
@@ -1971,6 +1975,34 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         warnings.push(`集成触发器「${entry.data.title || entry.id}」导入为 Studio 本地事件触发器：Dify 插件订阅/provider 回调不迁移，本地通过 /integration-event 注入事件；请核对事件参数与输出 Schema`)
         break
       }
+      case 'trigger-webhook': {
+        const method = (asString(entry.data.method) ?? 'POST').trim().toUpperCase()
+        const contentType = (asString(entry.data.content_type) ?? 'application/json').trim().toLowerCase()
+        nodeData.webhookMethod = method as StudioNodeData['webhookMethod']
+        nodeData.webhookContentType = contentType as StudioNodeData['webhookContentType']
+        nodeData.webhookHeaders = (Array.isArray(entry.data.headers)
+          ? entry.data.headers
+          : []) as StudioNodeData['webhookHeaders']
+        nodeData.webhookParams = (Array.isArray(entry.data.params)
+          ? entry.data.params
+          : []) as StudioNodeData['webhookParams']
+        nodeData.webhookBody = (Array.isArray(entry.data.body)
+          ? entry.data.body
+          : []) as StudioNodeData['webhookBody']
+        nodeData.webhookAsyncMode = entry.data.async_mode !== false
+        const statusCode = entry.data.status_code
+        nodeData.webhookStatusCode = typeof statusCode === 'number'
+          ? statusCode
+          : typeof statusCode === 'string' && statusCode.trim() !== ''
+            ? Number(statusCode)
+            : 200
+        nodeData.webhookResponseBody = asString(entry.data.response_body) ?? ''
+        if (entry.data.async_mode === false) {
+          warnings.push(`Webhook 触发器「${entry.data.title || entry.id}」在 Dify 中 async_mode=false；本地将等待运行结束后再返回，Dify 侧仍可能按异步执行`)
+        }
+        warnings.push(`Webhook 触发器「${entry.data.title || entry.id}」导入为 Studio 本地 Webhook 入口：Dify 的 webhook_url/webhook_debug_url 不迁移，本地地址由应用与节点生成，调用受 DSH 本地认证边界保护；请核对请求参数与响应设置`)
+        break
+      }
       case 'human-input': {
         nodeData.formContent = convertImportText(asString(entry.data.form_content) ?? '', ctx)
         nodeData.humanInputs = convertDifyHumanInputFields(entry.data.inputs, ctx)
@@ -2481,7 +2513,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
   const starts = workflow.workflow.graph.nodes.filter((node) => isRootNodeKind(node.type))
   const terminals = workflow.workflow.graph.nodes.filter((node) => node.type === 'end' || node.type === 'answer')
   if (starts.length === 0) {
-    throw new DifyDslError('导入后没有根节点：Dify DSL 缺少 start、trigger-schedule 或 trigger-plugin 节点，或它们被跳过', 'DIFY_DSL_NO_START')
+    throw new DifyDslError('导入后没有根节点：Dify DSL 缺少 start、trigger-schedule、trigger-plugin 或 trigger-webhook 节点，或它们被跳过', 'DIFY_DSL_NO_START')
   }
   if (terminals.length === 0) {
     throw new DifyDslError('导入后没有「结束」或「回答」节点：Dify DSL 缺少 end/answer 节点或它们被跳过', 'DIFY_DSL_NO_END')
@@ -2951,6 +2983,37 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
           },
         })
         warnings.push(`集成触发器「${data.title || node.id}」导出为 Dify trigger-plugin 元数据：Dify 插件订阅/provider 回调与投递不迁移，需在 Dify 侧重新选择插件订阅；Studio 的本地 /integration-event 不会迁移，event_parameters 在 Studio 中作为静态字段默认值`)
+        break
+      }
+      case 'trigger-webhook': {
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            method: data.webhookMethod ?? 'POST',
+            content_type: data.webhookContentType ?? 'application/json',
+            headers: (data.webhookHeaders ?? []).map((header) => ({
+              name: header.name,
+              required: header.required,
+            })),
+            params: (data.webhookParams ?? []).map((param) => ({
+              name: param.name,
+              type: param.type,
+              required: param.required,
+            })),
+            body: (data.webhookBody ?? []).map((param) => ({
+              name: param.name,
+              type: param.type,
+              required: param.required,
+            })),
+            async_mode: data.webhookAsyncMode !== false,
+            status_code: data.webhookStatusCode ?? 200,
+            response_body: data.webhookResponseBody ?? '',
+          },
+        })
+        warnings.push(`Webhook 触发器「${data.title || node.id}」导出为 Dify trigger-webhook：本地认证入口与 Dify webhook_url/webhook_debug_url 不迁移，需在 Dify 侧重新生成/发布；async_mode、状态码与响应体按 Studio 配置导出`)
         break
       }
       case 'trigger-schedule': {

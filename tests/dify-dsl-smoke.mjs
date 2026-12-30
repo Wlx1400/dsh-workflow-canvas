@@ -2117,5 +2117,129 @@ assert.deepEqual(byId(roundTrippedLoop.workflow, 'assign_1').data.assignments, [
   assert.equal(roundTrippedIntegration.workflow.workflow.graph.edges.find((edge) => edge.source === 'plugin_1').sourceHandle, 'out')
 }
 
+// ---------------------------------------------------------------------------
+// Webhook Trigger root: Dify trigger-webhook method/content-type/parameter and
+// response fields, imported async_mode, root-edge mapping and roundtrip.
+// ---------------------------------------------------------------------------
+{
+  const webhookDsl = {
+    version: '0.7.0',
+    kind: 'app',
+    app: { name: 'webhook' },
+    workflow: {
+      graph: {
+        nodes: [
+          {
+            id: 'webhook_1',
+            type: 'custom',
+            position: { x: 0, y: 0 },
+            data: {
+              type: 'trigger-webhook',
+              title: '订单 Webhook',
+              webhook_url: 'https://dify.example.com/trigger/webhook/abc',
+              webhook_debug_url: 'https://dify.example.com/trigger/webhook-debug/abc',
+              method: 'post',
+              content_type: 'application/json',
+              headers: [{ name: 'X-Token', required: true }],
+              params: [
+                { name: 'page', type: 'number', required: true },
+                { name: 'trace', type: 'string', required: false },
+              ],
+              body: [
+                { name: 'message', type: 'string', required: true },
+                { name: 'amount', type: 'number', required: false },
+                { name: 'meta', type: 'object', required: false },
+              ],
+              async_mode: true,
+              status_code: 202,
+              response_body: '{"ok":true,"queued":true}',
+            },
+          },
+          { id: 'end_1', type: 'custom', position: { x: 320, y: 0 }, data: { type: 'end', title: '结束' } },
+        ],
+        edges: [
+          { id: 'e-webhook-end', source: 'webhook_1', target: 'end_1', sourceHandle: 'source', targetHandle: 'target' },
+        ],
+      },
+    },
+  }
+  const importedWebhook = importDifyDsl(webhookDsl)
+  assert.ok(!(importedWebhook.skippedNodes ?? []).some((item) => item.id === 'webhook_1'), 'trigger-webhook must not be skipped')
+  const importedWebhookNode = byId(importedWebhook.workflow, 'webhook_1')
+  assert.equal(importedWebhookNode.type, 'trigger-webhook')
+  assert.equal(importedWebhookNode.data.webhookMethod, 'POST')
+  assert.equal(importedWebhookNode.data.webhookContentType, 'application/json')
+  assert.deepEqual(importedWebhookNode.data.webhookHeaders, [{ name: 'X-Token', required: true }])
+  assert.deepEqual(importedWebhookNode.data.webhookParams, [
+    { name: 'page', type: 'number', required: true },
+    { name: 'trace', type: 'string', required: false },
+  ])
+  assert.deepEqual(importedWebhookNode.data.webhookBody, [
+    { name: 'message', type: 'string', required: true },
+    { name: 'amount', type: 'number', required: false },
+    { name: 'meta', type: 'object', required: false },
+  ])
+  assert.equal(importedWebhookNode.data.webhookAsyncMode, true)
+  assert.equal(importedWebhookNode.data.webhookStatusCode, 202)
+  assert.equal(importedWebhookNode.data.webhookResponseBody, '{"ok":true,"queued":true}')
+  assert.ok(warningIncluded(importedWebhook.warnings, /Webhook 触发器「订单 Webhook」导入为 Studio 本地 Webhook 入口/))
+  assert.ok(warningIncluded(importedWebhook.warnings, /webhook_url\/webhook_debug_url 不迁移/))
+  assert.ok(warningIncluded(importedWebhook.warnings, /DSH 本地认证边界/))
+  assert.equal(importedWebhook.workflow.workflow.graph.nodes.some((node) => node.type === 'start'), false)
+  assert.equal(importedWebhook.workflow.workflow.graph.edges.find((edge) => edge.source === 'webhook_1').sourceHandle, 'out')
+  assert.equal(warningIncluded(importedWebhook.warnings, /出线句柄 "source"/), false)
+
+  const exportedWebhook = exportDifyDsl(importedWebhook.workflow)
+  const exportedWebhookNode = exportedWebhook.dsl.workflow.graph.nodes.find((node) => node.id === 'webhook_1')
+  assert.equal(exportedWebhookNode.type, 'custom')
+  assert.equal(exportedWebhookNode.data.type, 'trigger-webhook')
+  assert.equal(exportedWebhookNode.data.method, 'POST')
+  assert.equal(exportedWebhookNode.data.content_type, 'application/json')
+  assert.deepEqual(exportedWebhookNode.data.headers, [{ name: 'X-Token', required: true }])
+  assert.deepEqual(exportedWebhookNode.data.params, [
+    { name: 'page', type: 'number', required: true },
+    { name: 'trace', type: 'string', required: false },
+  ])
+  assert.deepEqual(exportedWebhookNode.data.body, [
+    { name: 'message', type: 'string', required: true },
+    { name: 'amount', type: 'number', required: false },
+    { name: 'meta', type: 'object', required: false },
+  ])
+  assert.equal(exportedWebhookNode.data.async_mode, true)
+  assert.equal(exportedWebhookNode.data.status_code, 202)
+  assert.equal(exportedWebhookNode.data.response_body, '{"ok":true,"queued":true}')
+  assert.equal(exportedWebhookNode.data.webhook_url, undefined)
+  assert.ok(warningIncluded(exportedWebhook.warnings, /导出为 Dify trigger-webhook/))
+  assert.ok(warningIncluded(exportedWebhook.warnings, /本地认证入口与 Dify webhook_url\/webhook_debug_url 不迁移/))
+
+  const roundTrippedWebhook = importDifyDsl(exportedWebhook.dsl)
+  const roundTrippedWebhookNode = byId(roundTrippedWebhook.workflow, 'webhook_1')
+  assert.equal(roundTrippedWebhookNode.type, 'trigger-webhook')
+  assert.deepEqual(roundTrippedWebhookNode.data.webhookHeaders, [{ name: 'X-Token', required: true }])
+  assert.deepEqual(roundTrippedWebhookNode.data.webhookParams, importedWebhookNode.data.webhookParams)
+  assert.deepEqual(roundTrippedWebhookNode.data.webhookBody, importedWebhookNode.data.webhookBody)
+  assert.equal(roundTrippedWebhookNode.data.webhookStatusCode, 202)
+  assert.equal(roundTrippedWebhookNode.data.webhookResponseBody, '{"ok":true,"queued":true}')
+
+  // Dify only runs webhooks asynchronously; async_mode=false is preserved with
+  // a warning so the local synchronous debugging mode is not silent.
+  const syncDsl = JSON.parse(JSON.stringify(webhookDsl))
+  syncDsl.workflow.graph.nodes[0].data.async_mode = false
+  syncDsl.workflow.graph.nodes[0].data.content_type = 'multipart/form-data'
+  syncDsl.workflow.graph.nodes[0].data.method = 'PUT'
+  syncDsl.workflow.graph.nodes[0].data.body = [{ name: 'upload', type: 'file', required: true }]
+  const importedSync = importDifyDsl(syncDsl)
+  const importedSyncNode = byId(importedSync.workflow, 'webhook_1')
+  assert.equal(importedSyncNode.data.webhookAsyncMode, false)
+  assert.equal(importedSyncNode.data.webhookMethod, 'PUT')
+  assert.deepEqual(importedSyncNode.data.webhookBody, [{ name: 'upload', type: 'file', required: true }])
+  assert.ok(warningIncluded(importedSync.warnings, /async_mode=false/))
+  const exportedSync = exportDifyDsl(importedSync.workflow)
+  const exportedSyncNode = exportedSync.dsl.workflow.graph.nodes.find((node) => node.id === 'webhook_1')
+  assert.equal(exportedSyncNode.data.async_mode, false)
+  assert.equal(exportedSyncNode.data.method, 'PUT')
+  assert.deepEqual(exportedSyncNode.data.body, [{ name: 'upload', type: 'file', required: true }])
+}
+
 await rm(tmpDir, { recursive: true, force: true })
-console.log('[dify-dsl-smoke] OK: import (all supported node types + iteration/loop bodies + human-input + trigger-schedule + trigger-plugin + tool skip), export structure, tool placeholder, iteration body, loop variables/break, human-input fields/actions, trigger-schedule root/roundtrip, trigger-plugin metadata/roundtrip, multi-case/legacy/error paths verified')
+console.log('[dify-dsl-smoke] OK: import (all supported node types + iteration/loop bodies + human-input + trigger-schedule + trigger-plugin + trigger-webhook + tool skip), export structure, tool placeholder, iteration body, loop variables/break, human-input fields/actions, trigger-schedule root/roundtrip, trigger-plugin metadata/roundtrip, trigger-webhook config/roundtrip, multi-case/legacy/error paths verified')

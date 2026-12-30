@@ -9,6 +9,7 @@ import { createHumanPauseStore, type HumanPauseRecord } from './human-pause-stor
 import { createHumanPauseCallback } from './human-pause-service'
 import { submitHumanInput } from './human-input'
 import { executeIntegrationEvent } from './integration-trigger'
+import { dispatchWebhookRequest, formatWebhookError } from './webhook-trigger'
 import { createKnowledgeStore } from './knowledge'
 import { modelSummary } from './llm'
 import { generateSchema } from './schema-generation'
@@ -127,6 +128,39 @@ function readBody(req: StudioRequest, limit: number): Promise<string> {
   })
 }
 
+function readBodyBuffer(req: StudioRequest, limit: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    let settled = false
+    const fail = (error: Error): void => {
+      if (settled) return
+      settled = true
+      reject(error)
+    }
+    req.on('data', (chunk) => {
+      if (settled) return
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk ?? ''))
+      size += buffer.length
+      if (size > limit) {
+        fail(new StudioError('请求体过大', 'BODY_TOO_LARGE', 413))
+        req.destroy?.()
+        return
+      }
+      chunks.push(buffer)
+    })
+    req.on('end', () => {
+      if (settled) return
+      settled = true
+      resolve(Buffer.concat(chunks))
+    })
+    req.on('error', (error) => {
+      fail(error instanceof Error ? error : new Error(String(error)))
+    })
+    req.on('aborted', () => fail(new StudioError('请求在读取完成前中断', 'REQUEST_ABORTED', 400)))
+  })
+}
+
 function sendJson(res: StudioResponse, status: number, payload: unknown): void {
   const body = JSON.stringify(payload)
   res.writeHead(status, {
@@ -134,6 +168,50 @@ function sendJson(res: StudioResponse, status: number, payload: unknown): void {
     'Cache-Control': 'no-store',
   })
   res.end(body)
+}
+
+interface WebhookHttpResult {
+  statusCode: number
+  body: string
+  headOnly: boolean
+}
+
+/**
+ * Webhook requests are actual HTTP requests under the plugin prefix. They must
+ * be intercepted before the JSON-envelope API's POST-only / args parser, then
+ * answered with the trigger's configured status/body (Dify-style errors on
+ * validation failures).
+ */
+function sendWebhookResponse(res: StudioResponse, result: WebhookHttpResult): void {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  }
+  if (result.headOnly) {
+    headers['Content-Length'] = String(Buffer.byteLength(result.body))
+    res.writeHead(result.statusCode, headers)
+    res.end()
+    return
+  }
+  res.writeHead(result.statusCode, headers)
+  res.end(result.body)
+}
+
+type WebhookRoute = { appId: string; nodeId: string } | 'invalid'
+
+/** Parse `/…/workflow-canvas/webhook/<appId>/<nodeId>` from URL path segments. */
+function webhookRouteOf(segments: string[]): WebhookRoute | null {
+  const root = segments.lastIndexOf('workflow-canvas')
+  if (root < 0 || segments[root + 1] !== 'webhook') return null
+  if (segments.length !== root + 4) return 'invalid'
+  try {
+    const appId = decodeURIComponent(segments[root + 2] ?? '')
+    const nodeId = decodeURIComponent(segments[root + 3] ?? '')
+    if (appId === '' || nodeId === '') return 'invalid'
+    return { appId, nodeId }
+  } catch {
+    return 'invalid'
+  }
 }
 
 function webServerOf(ctx: { get(name: string): unknown }): WebServerLike | null {
@@ -395,14 +473,70 @@ export function registerStudioRoutes(
       let responseFinished = false
       let detachStreamClose: (() => void) | undefined
       try {
-        if (req.method !== 'POST') {
+        const requestMethod = String(req.method ?? '').toUpperCase()
+        const url = new URL(String(req.url ?? '/'), 'http://localhost')
+        const segments = url.pathname.split('/').filter(Boolean)
+        const webhookRoute = webhookRouteOf(segments)
+        if (webhookRoute !== null) {
+          const headOnly = requestMethod === 'HEAD'
+          const trust = requestTrusted(req.headers)
+          if (!trust.ok) {
+            sendWebhookResponse(res, formatWebhookError(
+              new StudioError(trust.reason, 'CROSS_SITE_REJECTED', 403),
+              headOnly,
+            ))
+            return
+          }
+          if (webhookRoute === 'invalid') {
+            sendWebhookResponse(res, formatWebhookError(
+              new StudioError(
+                'Webhook 路径无效：需要 /workflow-canvas/webhook/<appId>/<nodeId>',
+                'WEBHOOK_NOT_FOUND',
+                404,
+              ),
+              headOnly,
+            ))
+            return
+          }
+          let webhookBody: Buffer
+          try {
+            webhookBody = await readBodyBuffer(req, BODY_LIMIT)
+          } catch (error) {
+            sendWebhookResponse(res, formatWebhookError(error, headOnly))
+            return
+          }
+          const headers: Record<string, string> = {}
+          for (const [name, value] of Object.entries(req.headers ?? {})) {
+            if (value === undefined) continue
+            headers[name.toLowerCase()] = Array.isArray(value) ? value.join(', ') : String(value)
+          }
+          const query: Record<string, string> = {}
+          for (const [name, value] of url.searchParams) {
+            if (!Object.prototype.hasOwnProperty.call(query, name)) query[name] = value
+          }
+          let webhookResult
+          try {
+            webhookResult = await dispatchWebhookRequest(ctx, config, store, {
+              appId: webhookRoute.appId,
+              nodeId: webhookRoute.nodeId,
+              method: requestMethod,
+              headers,
+              query,
+              contentTypeHeader: headers['content-type'] ?? '',
+              body: webhookBody,
+            })
+          } catch (error) {
+            webhookResult = formatWebhookError(error, headOnly)
+          }
+          sendWebhookResponse(res, webhookResult)
+          return
+        }
+        if (requestMethod !== 'POST') {
           sendJson(res, 405, { ok: false, error: { message: '仅支持 POST', code: 'METHOD_NOT_ALLOWED' } })
           return
         }
         const trust = requestTrusted(req.headers)
         if (!trust.ok) throw new StudioError(trust.reason, 'CROSS_SITE_REJECTED', 403)
-        const url = new URL(String(req.url ?? '/'), 'http://localhost')
-        const segments = url.pathname.split('/').filter(Boolean)
         const endpoint = segments[segments.length - 1] ?? ''
         const rawBody = await readBody(req, BODY_LIMIT)
         let args: Record<string, unknown> = {}

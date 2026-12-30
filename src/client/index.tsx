@@ -104,6 +104,26 @@ import {
   integrationSamplePayload,
   parseIntegrationOutputSchema,
 } from '../shared/integration'
+import {
+  STUDIO_WEBHOOK_CONTENT_TYPES,
+  STUDIO_WEBHOOK_METHODS,
+  STUDIO_WEBHOOK_QUERY_TYPES,
+  STUDIO_WEBHOOK_STATUS_MAX,
+  STUDIO_WEBHOOK_STATUS_MIN,
+  STUDIO_WEBHOOK_MAX_BODY_PARAMS,
+  STUDIO_WEBHOOK_MAX_HEADERS,
+  STUDIO_WEBHOOK_MAX_PARAMS,
+  webhookBodyTypesForContentType,
+  webhookOutputFieldNames,
+  webhookSampleRequest,
+  type StudioWebhookBodyParam,
+  type StudioWebhookBodyType,
+  type StudioWebhookContentType,
+  type StudioWebhookHeader,
+  type StudioWebhookMethod,
+  type StudioWebhookQueryParam,
+  type StudioWebhookQueryType,
+} from '../shared/webhook'
 import type { StudioRunEvent } from '../shared/run-events'
 import type { RunHistoryPayload, StudioRunRecord } from '../shared/run-history'
 import type { MonitorStats } from '../shared/monitor'
@@ -501,6 +521,7 @@ const zh = {
   'run.nodeWaiting': '等待输入',
   'run.humanSnapshot': '暂停快照',
   'run.integrationFired': '集成事件已触发',
+  'run.webhookFired': 'Webhook 请求已处理',
   'monitor.title': '运行监控',
   'monitor.subtitle': '基于保留的运行历史',
   'monitor.retention': '每工作流保留最近 20 次运行',
@@ -591,6 +612,7 @@ const zh = {
   'status.running': '正在运行…',
   'status.resumingHuman': '正在恢复人工输入…',
   'status.integrationTesting': '正在触发集成事件…',
+  'status.webhookTesting': '正在发送 Webhook 请求…',
   'status.runningTo': '正在运行到节点',
   'status.runningSingle': '正在单独运行节点',
   'status.done': '运行完成',
@@ -603,6 +625,8 @@ const zh = {
   'palette.triggerScheduleDesc': '按 Cron 或可视化计划自动运行工作流',
   'palette.triggerIntegration': '集成触发器',
   'palette.triggerIntegrationDesc': '接收本地事件并按输出 Schema 注入工作流',
+  'palette.triggerWebhook': 'Webhook 触发器',
+  'palette.triggerWebhookDesc': '通过本地 Webhook 入口接收 HTTP 请求',
   'palette.section.model': '模型',
   'palette.section.logic': '逻辑与数据',
   'palette.template': '模板',
@@ -901,6 +925,37 @@ const zh = {
   'inspector.integrationTesting': '正在触发…',
   'inspector.integrationHint': '保存后可通过本地事件入口或「模拟事件」触发。集成触发器与「开始」节点互斥；Dify 插件订阅/provider 回调不迁移，仅保留 provider/订阅元数据用于 DSL 往返。',
   'inspector.integrationMetadataHint': '已保留 Dify 插件订阅/provider 元数据（仅用于 DSL 往返，不会在本地调用 provider）。',
+  'inspector.webhookHint': 'Webhook 触发器按请求方法、Content-Type、Header、查询参数和请求体配置校验后运行工作流；入口受 DSH 本地认证边界保护。',
+  'inspector.webhookMethod': '请求方法',
+  'inspector.webhookContentType': 'Content-Type',
+  'inspector.webhookStatusCode': '响应状态码',
+  'inspector.webhookStatusCodeHint': '自定义响应的 HTTP 状态码（200–399）。',
+  'inspector.webhookResponseBody': '响应体',
+  'inspector.webhookResponseBodyHint': '留空返回 {"status":"success",...}；JSON 对象/数组文本原样返回；其他文本包装为 {"message":...}。',
+  'inspector.webhookAsyncMode': '异步响应（立即返回）',
+  'inspector.webhookAsyncHint': '默认开启：先返回自定义响应，再在后台运行工作流；关闭时等待运行结束再返回（便于本地测试）。',
+  'inspector.webhookHeaders': '请求头',
+  'inspector.webhookHeadersHint': '必填请求头缺失会返回 400。输出字段名会把 "-" 替换为 "_"（例如 X-Token → X_Token）。',
+  'inspector.webhookParams': '查询参数',
+  'inspector.webhookParamsHint': '查询参数按字符串传入并转换为 string / number / boolean。',
+  'inspector.webhookBody': '请求体参数',
+  'inspector.webhookBodyHint': '类型随 Content-Type 变化；文本/二进制文件参数以含 base64 的 JSON 元数据作为输出值。',
+  'inspector.webhookName': '名称',
+  'inspector.webhookType': '类型',
+  'inspector.webhookRequired': '必填',
+  'inspector.webhookAddHeader': '添加请求头',
+  'inspector.webhookAddParam': '添加查询参数',
+  'inspector.webhookAddBody': '添加请求体参数',
+  'inspector.webhookRemove': '移除',
+  'inspector.webhookOutputFields': '输出字段',
+  'inspector.webhookOutputHint': '_webhook_raw 为原始请求 JSON；trigger_* 为保留字段。',
+  'inspector.webhookEndpoint': '本地 Webhook 地址',
+  'inspector.webhookEndpointHint': '该路径由应用与节点生成，需在 DSH 本地 Web 地址后使用并携带 DSH 认证；没有 Dify 的公网 webhook_url。',
+  'inspector.webhookRequestPreview': '模拟请求预览',
+  'inspector.webhookTest': '模拟请求',
+  'inspector.webhookTesting': '正在请求…',
+  'inspector.webhookTestResult': 'Webhook 响应',
+  'inspector.webhookNoResult': '尚未发送请求。',
   'env.title': '模型变量（环境变量 LLM 类型）',
   'env.subtitle': '多个 LLM 节点可引用同一个变量；修改变量后引用节点共享新模型。当前仅支持 LLM 类型。',
   'env.empty': '还没有模型变量',
@@ -1198,6 +1253,7 @@ const en: Record<keyof typeof zh, string> = {
   'run.nodeWaiting': 'Waiting for input',
   'run.humanSnapshot': 'Paused snapshot',
   'run.integrationFired': 'Integration event fired',
+  'run.webhookFired': 'Webhook request processed',
   'monitor.title': 'Run monitoring',
   'monitor.subtitle': 'Based on retained run history',
   'monitor.retention': 'Most recent 20 runs per workflow',
@@ -1288,6 +1344,7 @@ const en: Record<keyof typeof zh, string> = {
   'status.running': 'Running…',
   'status.resumingHuman': 'Resuming human input…',
   'status.integrationTesting': 'Triggering integration event…',
+  'status.webhookTesting': 'Sending webhook request…',
   'status.runningTo': 'Running to',
   'status.runningSingle': 'Running node only',
   'status.done': 'Run finished',
@@ -1300,6 +1357,8 @@ const en: Record<keyof typeof zh, string> = {
   'palette.triggerScheduleDesc': 'Run the workflow automatically on a cron or visual schedule',
   'palette.triggerIntegration': 'Integration Trigger',
   'palette.triggerIntegrationDesc': 'Receive local events and inject them using an output schema',
+  'palette.triggerWebhook': 'Webhook Trigger',
+  'palette.triggerWebhookDesc': 'Receive HTTP requests through a local webhook endpoint',
   'palette.section.model': 'Model',
   'palette.section.logic': 'Logic & data',
   'palette.template': 'Template',
@@ -1598,6 +1657,37 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.integrationTesting': 'Triggering…',
   'inspector.integrationHint': 'After saving, trigger through the local event endpoint or Test event. An integration trigger cannot coexist with Start; Dify plugin subscriptions/provider callbacks are not migrated, only provider/subscription metadata is preserved for DSL roundtrip.',
   'inspector.integrationMetadataHint': 'Dify plugin subscription/provider metadata is preserved for DSL roundtrip only; no provider is invoked locally.',
+  'inspector.webhookHint': 'The Webhook trigger validates method, Content-Type, headers, query and body parameters before running the workflow. The endpoint is protected by the DSH local auth boundary.',
+  'inspector.webhookMethod': 'Request method',
+  'inspector.webhookContentType': 'Content-Type',
+  'inspector.webhookStatusCode': 'Response status code',
+  'inspector.webhookStatusCodeHint': 'HTTP status for the custom response (200–399).',
+  'inspector.webhookResponseBody': 'Response body',
+  'inspector.webhookResponseBodyHint': 'Empty returns {"status":"success",...}; JSON object/array text is returned as-is; other text is wrapped as {"message":...}.',
+  'inspector.webhookAsyncMode': 'Async response (return immediately)',
+  'inspector.webhookAsyncHint': 'On by default: respond first and run the workflow in the background. Turn off to wait for completion before responding (useful for local testing).',
+  'inspector.webhookHeaders': 'Request headers',
+  'inspector.webhookHeadersHint': 'Missing required headers return 400. Output names replace "-" with "_" (for example X-Token → X_Token).',
+  'inspector.webhookParams': 'Query parameters',
+  'inspector.webhookParamsHint': 'Query values are strings converted to string / number / boolean.',
+  'inspector.webhookBody': 'Request body parameters',
+  'inspector.webhookBodyHint': 'Types follow Content-Type; text/binary file parameters become JSON metadata with base64 as their output value.',
+  'inspector.webhookName': 'Name',
+  'inspector.webhookType': 'Type',
+  'inspector.webhookRequired': 'Required',
+  'inspector.webhookAddHeader': 'Add header',
+  'inspector.webhookAddParam': 'Add query parameter',
+  'inspector.webhookAddBody': 'Add body parameter',
+  'inspector.webhookRemove': 'Remove',
+  'inspector.webhookOutputFields': 'Output fields',
+  'inspector.webhookOutputHint': '_webhook_raw is the raw request JSON; trigger_* are reserved fields.',
+  'inspector.webhookEndpoint': 'Local webhook URL',
+  'inspector.webhookEndpointHint': 'This path is generated from the app and node; use it under the DSH local web URL with DSH authentication. Dify public webhook_url is not migrated.',
+  'inspector.webhookRequestPreview': 'Sample request preview',
+  'inspector.webhookTest': 'Send sample request',
+  'inspector.webhookTesting': 'Sending…',
+  'inspector.webhookTestResult': 'Webhook response',
+  'inspector.webhookNoResult': 'No request sent yet.',
   'env.title': 'Model variables (LLM environment variables)',
   'env.subtitle': 'Several LLM nodes can reference the same variable; editing it updates all referencing nodes. Only the LLM type is supported for now.',
   'env.empty': 'No model variables yet',
@@ -1774,6 +1864,105 @@ async function callStudio<T>(endpoint: string, args: Record<string, unknown> = {
   }
 }
 
+interface WebhookTestResult {
+  status: number
+  statusText: string
+  body: string
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length))
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return bytes
+}
+
+/**
+ * Send the Inspector's sample request to the real local Webhook endpoint using
+ * the browser's authenticated same-origin fetch (never a bypass route).
+ */
+async function sendWebhookSample(appId: string, nodeId: string, data: StudioNodeData): Promise<WebhookTestResult> {
+  const method = (data.webhookMethod ?? 'POST') as StudioWebhookMethod
+  const contentType = (data.webhookContentType ?? 'application/json') as StudioWebhookContentType
+  const sample = webhookSampleRequest(data)
+  const requestPath = studioPath(`webhook/${encodeURIComponent(appId)}/${encodeURIComponent(nodeId)}`)
+  const search = new URLSearchParams()
+  for (const [name, value] of Object.entries(sample.query)) search.append(name, String(value))
+  const requestUrl = search.toString() === '' ? requestPath : `${requestPath}?${search.toString()}`
+
+  const headers = new Headers()
+  for (const [name, value] of Object.entries(sample.headers)) {
+    if (['content-type', 'content-length', 'host', 'connection'].includes(name.toLowerCase())) continue
+    headers.set(name, value)
+  }
+  const hasBody = method !== 'GET' && method !== 'HEAD'
+  let body: BodyInit | undefined
+  if (hasBody) {
+    if (contentType === 'multipart/form-data') {
+      const form = new FormData()
+      if (isJsonObject(sample.body)) {
+        for (const [name, value] of Object.entries(sample.body)) {
+          const param = (data.webhookBody ?? []).find((item) => item.name === name)
+          const fileLike = param?.type === 'file'
+            || (isJsonObject(value) && typeof value.filename === 'string' && typeof value.base64 === 'string')
+          if (fileLike && isJsonObject(value)) {
+            const bytes = base64ToBytes(typeof value.base64 === 'string' ? value.base64 : '')
+            form.append(
+              name,
+              new File(
+                [bytes],
+                typeof value.filename === 'string' ? value.filename : 'sample.bin',
+                { type: typeof value.contentType === 'string' ? value.contentType : 'application/octet-stream' },
+              ),
+            )
+          } else {
+            form.append(name, typeof value === 'string' ? value : JSON.stringify(value))
+          }
+        }
+      }
+      body = form
+    } else {
+      headers.set('Content-Type', contentType)
+      if (contentType === 'application/json') {
+        body = JSON.stringify(sample.body)
+      } else if (contentType === 'application/x-www-form-urlencoded') {
+        const params = new URLSearchParams()
+        if (isJsonObject(sample.body)) {
+          for (const [name, value] of Object.entries(sample.body)) {
+            params.append(name, typeof value === 'string' ? value : JSON.stringify(value))
+          }
+        }
+        body = params
+      } else if (contentType === 'text/plain') {
+        body = String(sample.body)
+      } else if (contentType === 'application/octet-stream') {
+        if (isJsonObject(sample.body) && typeof sample.body.base64 === 'string') {
+          body = base64ToBytes(sample.body.base64)
+          if (typeof sample.body.filename === 'string') headers.set('x-filename', sample.body.filename)
+        } else {
+          body = String(sample.body)
+        }
+      } else {
+        body = JSON.stringify(sample.body)
+      }
+    }
+  } else if (contentType !== 'multipart/form-data') {
+    headers.set('Content-Type', contentType)
+  }
+  const response = await fetch(requestUrl, {
+    method,
+    headers,
+    body,
+    credentials: 'same-origin',
+  })
+  const text = await response.text()
+  return { status: response.status, statusText: response.statusText, body: text }
+}
+
 /**
  * Consume the Host NDJSON run stream. Every line is one StudioRunEvent; a
  * run-error event is surfaced as StudioApiError so callers can reuse errorText.
@@ -1913,6 +2102,7 @@ interface NodeLabels {
   start: string
   triggerSchedule: string
   triggerIntegration: string
+  triggerWebhook: string
   llm: string
   end: string
   answer: string
@@ -1940,7 +2130,8 @@ interface NodeLabels {
 const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   start: 'var(--dsw-alias-state-success-primary, #3aa675)',
   'trigger-schedule': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
-  'trigger-integration': 'var(--dsw-alias-button-info-fill, #4d7cff)',
+    'trigger-integration': 'var(--dsw-alias-button-info-fill, #4d7cff)',
+    'trigger-webhook': 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #7a5cff)',
   end: 'var(--dsw-alias-state-idle-primary, #8b93a7)',
   answer: 'var(--dsw-alias-state-success-primary, #3aa675)',
   llm: 'var(--dsw-alias-button-info-fill, #4d7cff)',
@@ -1966,7 +2157,8 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
 const NODE_TAGS: Record<StudioNodeKind, string> = {
   start: 'START',
   'trigger-schedule': 'SCHED',
-  'trigger-integration': 'INTEG',
+    'trigger-integration': 'INTEG',
+    'trigger-webhook': 'HOOK',
   end: 'OUT',
   answer: 'ANSWER',
   llm: 'LLM',
@@ -2026,6 +2218,20 @@ function makeNode(
       }, null, 2),
       integrationEventParameters: '{}',
       integrationEventConfigurations: '{}',
+    }
+  }
+  else if (kind === 'trigger-webhook') {
+    data = {
+      kind,
+      title: labels.triggerWebhook,
+      webhookMethod: 'POST',
+      webhookContentType: 'application/json',
+      webhookHeaders: [],
+      webhookParams: [],
+      webhookBody: [],
+      webhookAsyncMode: true,
+      webhookStatusCode: 200,
+      webhookResponseBody: '',
     }
   }
   else if (kind === 'llm') data = { kind, title: labels.llm, promptMessages: [{ role: 'user', text: '{{input}}' }] }
@@ -2207,6 +2413,10 @@ function nodePreview(data: StudioNodeData): string {
   if (data.kind === 'trigger-integration') {
     const fields = integrationOutputFieldNames(data.integrationOutputSchema)
     return `集成 · ${data.integrationEventName?.trim() || '未命名事件'}\n${fields.length > 0 ? `输出 ${fields.join(' / ')}` : '未声明输出字段'}`
+  }
+  if (data.kind === 'trigger-webhook') {
+    const fields = webhookOutputFieldNames(data)
+    return `Webhook · ${data.webhookMethod ?? 'POST'} · ${data.webhookContentType ?? 'application/json'}\n字段 ${fields.join(' / ')}`
   }
   if (data.kind === 'end') {
     const outputs = data.outputs ?? []
@@ -2760,10 +2970,11 @@ function StudioNodeView({ id, data, selected }: NodeProps) {
 }
 
 const nodeTypes = {
-  start: StudioNodeView,
-  'trigger-schedule': StudioNodeView,
-  'trigger-integration': StudioNodeView,
-  llm: StudioNodeView,
+    start: StudioNodeView,
+    'trigger-schedule': StudioNodeView,
+    'trigger-integration': StudioNodeView,
+    'trigger-webhook': StudioNodeView,
+    llm: StudioNodeView,
   end: StudioNodeView,
   answer: StudioNodeView,
   'template-transform': StudioNodeView,
@@ -2841,6 +3052,8 @@ function StudioPage({ locale }: StudioPageProps) {
   const [humanPendingCount, setHumanPendingCount] = useState(0)
   const [humanSubmitting, setHumanSubmitting] = useState(false)
   const [integrationBusy, setIntegrationBusy] = useState(false)
+  const [webhookBusy, setWebhookBusy] = useState(false)
+  const [webhookTestResult, setWebhookTestResult] = useState<WebhookTestResult | null>(null)
   const [history, setHistory] = useState<StudioRunRecord[]>([])
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyBusy, setHistoryBusy] = useState(false)
@@ -3015,6 +3228,7 @@ function StudioPage({ locale }: StudioPageProps) {
       start: t('palette.start'),
       triggerSchedule: t('palette.triggerSchedule'),
       triggerIntegration: t('palette.triggerIntegration'),
+      triggerWebhook: t('palette.triggerWebhook'),
       llm: t('palette.llm'),
       end: t('palette.end'),
       answer: t('palette.answer'),
@@ -3193,6 +3407,11 @@ function StudioPage({ locale }: StudioPageProps) {
           refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
         }
         for (const field of ['trigger_type', 'trigger_source', 'triggered_at']) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
+        }
+      }
+      if (data.kind === 'trigger-webhook') {
+        for (const field of webhookOutputFieldNames(data)) {
           refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
         }
       }
@@ -5245,6 +5464,336 @@ function StudioPage({ locale }: StudioPageProps) {
     )
   }
 
+  const renderWebhookTriggerEditor = () => {
+    if (!selectedData || selectedData.kind !== 'trigger-webhook' || !selectedId) return null
+    const method = selectedData.webhookMethod ?? 'POST'
+    const contentType = selectedData.webhookContentType ?? 'application/json'
+    const headers = selectedData.webhookHeaders ?? []
+    const params = selectedData.webhookParams ?? []
+    const bodyParams = selectedData.webhookBody ?? []
+    const allowedBodyTypes = webhookBodyTypesForContentType(contentType)
+    const updateHeaders = (next: StudioWebhookHeader[]): void => updateSelectedData({ webhookHeaders: next })
+    const updateParams = (next: StudioWebhookQueryParam[]): void => updateSelectedData({ webhookParams: next })
+    const updateBodyParams = (next: StudioWebhookBodyParam[]): void => updateSelectedData({ webhookBody: next })
+    const uniqueName = (prefix: string, used: Set<string>): string => {
+      let index = 1
+      while (used.has(`${prefix}${index}`)) index += 1
+      return `${prefix}${index}`
+    }
+    const addHeader = (): void => {
+      if (headers.length >= STUDIO_WEBHOOK_MAX_HEADERS) return
+      const name = uniqueName('X-Custom-', new Set(headers.map((header) => header.name)))
+      updateHeaders([...headers, { name, required: false }])
+    }
+    const addParam = (): void => {
+      if (params.length >= STUDIO_WEBHOOK_MAX_PARAMS) return
+      const name = uniqueName('param_', new Set(params.map((param) => param.name)))
+      updateParams([...params, { name, type: 'string', required: false }])
+    }
+    const addBodyParam = (): void => {
+      if (bodyParams.length >= STUDIO_WEBHOOK_MAX_BODY_PARAMS) return
+      const name = uniqueName('field_', new Set(bodyParams.map((param) => param.name)))
+      const type = allowedBodyTypes[0] ?? 'string'
+      updateBodyParams([...bodyParams, { name, type, required: false }])
+    }
+    const changeContentType = (next: StudioWebhookContentType): void => {
+      const nextAllowed = webhookBodyTypesForContentType(next)
+      updateSelectedData({
+        webhookContentType: next,
+        webhookBody: bodyParams.map((param) => (
+          nextAllowed.includes(param.type) ? param : { ...param, type: nextAllowed[0] ?? 'string' }
+        )),
+      })
+    }
+    const outputFields = webhookOutputFieldNames(selectedData)
+    const sample = webhookSampleRequest(selectedData)
+    const endpointUrl = studioPath(
+      `webhook/${encodeURIComponent(currentId)}/${encodeURIComponent(selectedId)}`,
+    )
+    const preview = JSON.stringify({
+      method: sample.method,
+      headers: sample.headers,
+      query: sample.query,
+      body: method === 'GET' || method === 'HEAD' ? null : sample.body,
+    }, null, 2)
+    return (
+      <div className="wfc-loop-editor wfc-webhook-editor">
+        <p className="wfc-inspector-hint">{t('inspector.webhookHint')}</p>
+        <div className="wfc-loop-variable-grid">
+          <label className="wfc-field">
+            <span>{t('inspector.webhookMethod')}</span>
+            <select
+              value={method}
+              onChange={(event) => updateSelectedData({ webhookMethod: event.target.value as StudioWebhookMethod })}
+            >
+              {STUDIO_WEBHOOK_METHODS.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
+          <label className="wfc-field">
+            <span>{t('inspector.webhookContentType')}</span>
+            <select
+              value={contentType}
+              onChange={(event) => changeContentType(event.target.value as StudioWebhookContentType)}
+            >
+              {STUDIO_WEBHOOK_CONTENT_TYPES.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="wfc-loop-variable-grid">
+          <label className="wfc-field">
+            <span>{t('inspector.webhookStatusCode')}</span>
+            <input
+              type="number"
+              min={STUDIO_WEBHOOK_STATUS_MIN}
+              max={STUDIO_WEBHOOK_STATUS_MAX}
+              value={selectedData.webhookStatusCode ?? 200}
+              onChange={(event) => updateSelectedData({ webhookStatusCode: Number(event.target.value) })}
+            />
+          </label>
+          <label className="wfc-field wfc-check">
+            <input
+              type="checkbox"
+              checked={selectedData.webhookAsyncMode !== false}
+              onChange={(event) => updateSelectedData({ webhookAsyncMode: event.target.checked })}
+            />
+            <span>{t('inspector.webhookAsyncMode')}</span>
+          </label>
+        </div>
+        <small>{t('inspector.webhookStatusCodeHint')} {t('inspector.webhookAsyncHint')}</small>
+        <label className="wfc-field">
+          <span>{t('inspector.webhookResponseBody')}</span>
+          <textarea
+            rows={3}
+            value={selectedData.webhookResponseBody ?? ''}
+            onChange={(event) => updateSelectedData({ webhookResponseBody: event.target.value })}
+            placeholder={'{"ok": true}'}
+            spellCheck={false}
+          />
+          <small>{t('inspector.webhookResponseBodyHint')}</small>
+        </label>
+
+        <div className="wfc-field">
+          <span>{t('inspector.webhookHeaders')}</span>
+          <div className="wfc-loop-variables">
+            {headers.map((header, index) => (
+              <div className="wfc-loop-variable" key={index}>
+                <div className="wfc-loop-variable-head">
+                  <span>#{index + 1}</span>
+                  <button
+                    className="wfc-link-danger"
+                    type="button"
+                    onClick={() => updateHeaders(headers.filter((_, currentIndex) => currentIndex !== index))}
+                  >
+                    {t('inspector.webhookRemove')}
+                  </button>
+                </div>
+                <div className="wfc-loop-variable-grid">
+                  <label className="wfc-field">
+                    <span>{t('inspector.webhookName')}</span>
+                    <input
+                      value={header.name}
+                      onChange={(event) => updateHeaders(headers.map((item, currentIndex) => (
+                        currentIndex === index ? { ...item, name: event.target.value } : item
+                      )))}
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="wfc-field wfc-check">
+                    <input
+                      type="checkbox"
+                      checked={header.required}
+                      onChange={(event) => updateHeaders(headers.map((item, currentIndex) => (
+                        currentIndex === index ? { ...item, required: event.target.checked } : item
+                      )))}
+                    />
+                    <span>{t('inspector.webhookRequired')}</span>
+                  </label>
+                </div>
+              </div>
+            ))}
+          </div>
+          <button
+            className="wfc-btn"
+            type="button"
+            onClick={addHeader}
+            disabled={headers.length >= STUDIO_WEBHOOK_MAX_HEADERS}
+          >
+            {t('inspector.webhookAddHeader')}
+          </button>
+          <small>{t('inspector.webhookHeadersHint')}</small>
+        </div>
+
+        <div className="wfc-field">
+          <span>{t('inspector.webhookParams')}</span>
+          <div className="wfc-loop-variables">
+            {params.map((param, index) => (
+              <div className="wfc-loop-variable" key={index}>
+                <div className="wfc-loop-variable-head">
+                  <span>#{index + 1}</span>
+                  <button
+                    className="wfc-link-danger"
+                    type="button"
+                    onClick={() => updateParams(params.filter((_, currentIndex) => currentIndex !== index))}
+                  >
+                    {t('inspector.webhookRemove')}
+                  </button>
+                </div>
+                <div className="wfc-loop-variable-grid">
+                  <label className="wfc-field">
+                    <span>{t('inspector.webhookName')}</span>
+                    <input
+                      value={param.name}
+                      onChange={(event) => updateParams(params.map((item, currentIndex) => (
+                        currentIndex === index ? { ...item, name: event.target.value } : item
+                      )))}
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="wfc-field">
+                    <span>{t('inspector.webhookType')}</span>
+                    <select
+                      value={param.type}
+                      onChange={(event) => updateParams(params.map((item, currentIndex) => (
+                        currentIndex === index
+                          ? { ...item, type: event.target.value as StudioWebhookQueryType }
+                          : item
+                      )))}
+                    >
+                      {STUDIO_WEBHOOK_QUERY_TYPES.map((item) => <option key={item} value={item}>{item}</option>)}
+                    </select>
+                  </label>
+                  <label className="wfc-field wfc-check">
+                    <input
+                      type="checkbox"
+                      checked={param.required}
+                      onChange={(event) => updateParams(params.map((item, currentIndex) => (
+                        currentIndex === index ? { ...item, required: event.target.checked } : item
+                      )))}
+                    />
+                    <span>{t('inspector.webhookRequired')}</span>
+                  </label>
+                </div>
+              </div>
+            ))}
+          </div>
+          <button
+            className="wfc-btn"
+            type="button"
+            onClick={addParam}
+            disabled={params.length >= STUDIO_WEBHOOK_MAX_PARAMS}
+          >
+            {t('inspector.webhookAddParam')}
+          </button>
+          <small>{t('inspector.webhookParamsHint')}</small>
+        </div>
+
+        <div className="wfc-field">
+          <span>{t('inspector.webhookBody')}</span>
+          <div className="wfc-loop-variables">
+            {bodyParams.map((param, index) => {
+              const typeOptions = allowedBodyTypes.includes(param.type)
+                ? allowedBodyTypes
+                : [...allowedBodyTypes, param.type]
+              return (
+                <div className="wfc-loop-variable" key={index}>
+                  <div className="wfc-loop-variable-head">
+                    <span>#{index + 1}</span>
+                    <button
+                      className="wfc-link-danger"
+                      type="button"
+                      onClick={() => updateBodyParams(bodyParams.filter((_, currentIndex) => currentIndex !== index))}
+                    >
+                      {t('inspector.webhookRemove')}
+                    </button>
+                  </div>
+                  <div className="wfc-loop-variable-grid">
+                    <label className="wfc-field">
+                      <span>{t('inspector.webhookName')}</span>
+                      <input
+                        value={param.name}
+                        onChange={(event) => updateBodyParams(bodyParams.map((item, currentIndex) => (
+                          currentIndex === index ? { ...item, name: event.target.value } : item
+                        )))}
+                        spellCheck={false}
+                      />
+                    </label>
+                    <label className="wfc-field">
+                      <span>{t('inspector.webhookType')}</span>
+                      <select
+                        value={param.type}
+                        onChange={(event) => updateBodyParams(bodyParams.map((item, currentIndex) => (
+                          currentIndex === index
+                            ? { ...item, type: event.target.value as StudioWebhookBodyType }
+                            : item
+                        )))}
+                      >
+                        {typeOptions.map((item) => <option key={item} value={item}>{item}</option>)}
+                      </select>
+                    </label>
+                    <label className="wfc-field wfc-check">
+                      <input
+                        type="checkbox"
+                        checked={param.required}
+                        onChange={(event) => updateBodyParams(bodyParams.map((item, currentIndex) => (
+                          currentIndex === index ? { ...item, required: event.target.checked } : item
+                        )))}
+                      />
+                      <span>{t('inspector.webhookRequired')}</span>
+                    </label>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          <button
+            className="wfc-btn"
+            type="button"
+            onClick={addBodyParam}
+            disabled={bodyParams.length >= STUDIO_WEBHOOK_MAX_BODY_PARAMS}
+          >
+            {t('inspector.webhookAddBody')}
+          </button>
+          <small>{t('inspector.webhookBodyHint')}</small>
+        </div>
+
+        <div className="wfc-field">
+          <span>{t('inspector.webhookOutputFields')}</span>
+          <div className="wfc-integration-fields">
+            {outputFields.map((field) => <code key={field}>{field}</code>)}
+          </div>
+          <small>{t('inspector.webhookOutputHint')}</small>
+        </div>
+
+        <div className="wfc-field">
+          <span>{t('inspector.webhookEndpoint')}</span>
+          <code className="wfc-integration-endpoint">{endpointUrl}</code>
+          <small>{t('inspector.webhookEndpointHint')}</small>
+        </div>
+        <div className="wfc-field">
+          <span>{t('inspector.webhookRequestPreview')}</span>
+          <pre className="wfc-integration-request">{preview}</pre>
+        </div>
+        <button
+          className="wfc-btn wfc-human-action is-primary"
+          type="button"
+          onClick={() => { void handleWebhookTest() }}
+          disabled={busy !== null || webhookBusy}
+        >
+          {webhookBusy ? t('inspector.webhookTesting') : `▶ ${t('inspector.webhookTest')}`}
+        </button>
+        <div className="wfc-field">
+          <span>{t('inspector.webhookTestResult')}</span>
+          {webhookTestResult ? (
+            <div className="wfc-webhook-response">
+              <strong>{`HTTP ${webhookTestResult.status} ${webhookTestResult.statusText}`}</strong>
+              <pre>{webhookTestResult.body || '—'}</pre>
+            </div>
+          ) : <small>{t('inspector.webhookNoResult')}</small>}
+        </div>
+      </div>
+    )
+  }
+
   const renderScheduleTriggerEditor = () => {
     if (!selectedData || selectedData.kind !== 'trigger-schedule') return null
     const defaults = defaultScheduleSpec()
@@ -6569,6 +7118,7 @@ function StudioPage({ locale }: StudioPageProps) {
       start: t('palette.start'),
       triggerSchedule: t('palette.triggerSchedule'),
       triggerIntegration: t('palette.triggerIntegration'),
+      triggerWebhook: t('palette.triggerWebhook'),
       llm: t('palette.llm'),
       end: t('palette.end'),
       answer: t('palette.answer'),
@@ -6777,6 +7327,7 @@ function StudioPage({ locale }: StudioPageProps) {
     setLlmAiDescription('')
     setLlmAiError(null)
     setLlmAiBusy(false)
+    setWebhookTestResult(null)
   }, [selectedId])
 
   useEffect(() => () => {
@@ -7063,6 +7614,43 @@ function StudioPage({ locale }: StudioPageProps) {
       setIntegrationBusy(false)
     }
   }, [busy, currentId, errorText, integrationBusy, refreshHistory, selectedData, selectedId, showHumanPrompt, t])
+
+  const handleWebhookTest = useCallback(async () => {
+    if (!selectedId || !selectedData || selectedData.kind !== 'trigger-webhook' || busy !== null || webhookBusy) return
+    setWebhookBusy(true)
+    setError(null)
+    setStatus(t('status.webhookTesting'))
+    setWebhookTestResult(null)
+    setHistoryOpen(false)
+    setViewingHistoryId(null)
+    setPreviewTarget(null)
+    setRunMarks({})
+    setRunResult(null)
+    setLiveRun(null)
+    setHumanPause(null)
+    setHumanValues({})
+    try {
+      const result = await sendWebhookSample(currentId, selectedId, selectedData)
+      setWebhookTestResult(result)
+      if (result.status >= 200 && result.status < 400) setStatus(t('run.webhookFired'))
+      else setStatus('')
+      void refreshHistory()
+      void refreshPending()
+      if (selectedData.webhookAsyncMode !== false) {
+        for (const delay of [400, 1200, 3000, 6000, 12000, 30000]) {
+          window.setTimeout(() => {
+            void refreshHistory()
+            void refreshPending()
+          }, delay)
+        }
+      }
+    } catch (reason) {
+      setError(errorText(reason))
+      setStatus('')
+    } finally {
+      setWebhookBusy(false)
+    }
+  }, [busy, currentId, errorText, refreshHistory, refreshPending, selectedData, selectedId, t, webhookBusy])
 
   const handleRunToSelected = useCallback(() => {
     if (!selectedNode || !selectedData || busy !== null) return
@@ -7773,6 +8361,7 @@ function StudioPage({ locale }: StudioPageProps) {
       items: [
         { kind: 'trigger-schedule' as const, label: t('palette.triggerSchedule'), desc: t('palette.triggerScheduleDesc'), glyph: 'SCHED' },
         { kind: 'trigger-integration' as const, label: t('palette.triggerIntegration'), desc: t('palette.triggerIntegrationDesc'), glyph: 'INTEG' },
+        { kind: 'trigger-webhook' as const, label: t('palette.triggerWebhook'), desc: t('palette.triggerWebhookDesc'), glyph: 'HOOK' },
       ],
     },
     {
@@ -8163,6 +8752,7 @@ function StudioPage({ locale }: StudioPageProps) {
               {selectedData.kind === 'human-input' && renderHumanInputEditor()}
               {selectedData.kind === 'trigger-schedule' && renderScheduleTriggerEditor()}
               {selectedData.kind === 'trigger-integration' && renderIntegrationTriggerEditor()}
+              {selectedData.kind === 'trigger-webhook' && renderWebhookTriggerEditor()}
               {selectedData.kind === 'loop-end' && (
                 <p className="wfc-inspector-hint">{t('inspector.loopEndHint')}</p>
               )}

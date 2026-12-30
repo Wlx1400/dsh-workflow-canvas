@@ -29,11 +29,27 @@ import {
   parseIntegrationEventParameters,
   parseIntegrationOutputSchema,
 } from './integration'
+import {
+  WebhookSchemaError,
+  normalizeWebhookAsyncMode,
+  normalizeWebhookBodyParams,
+  normalizeWebhookContentType,
+  normalizeWebhookHeaders,
+  normalizeWebhookMethod,
+  normalizeWebhookQueryParams,
+  normalizeWebhookStatusCode,
+  type StudioWebhookBodyParam,
+  type StudioWebhookContentType,
+  type StudioWebhookHeader,
+  type StudioWebhookMethod,
+  type StudioWebhookQueryParam,
+} from './webhook'
 
 export type StudioNodeKind =
   | 'start'
   | 'trigger-schedule'
   | 'trigger-integration'
+  | 'trigger-webhook'
   | 'end'
   | 'answer'
   | 'llm'
@@ -59,6 +75,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'start',
   'trigger-schedule',
   'trigger-integration',
+  'trigger-webhook',
   'end',
   'answer',
   'llm',
@@ -82,7 +99,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
 ]
 
 /** Trigger root nodes. They replace a Start node in trigger-driven workflows. */
-export const STUDIO_TRIGGER_NODE_KINDS = ['trigger-schedule', 'trigger-integration'] as const
+export const STUDIO_TRIGGER_NODE_KINDS = ['trigger-schedule', 'trigger-integration', 'trigger-webhook'] as const
 export type StudioTriggerNodeKind = (typeof STUDIO_TRIGGER_NODE_KINDS)[number]
 
 export function isTriggerNodeKind(kind: StudioNodeKind | string): kind is StudioTriggerNodeKind {
@@ -93,8 +110,9 @@ export function isRootNodeKind(kind: StudioNodeKind | string): boolean {
   return kind === 'start' || isTriggerNodeKind(kind)
 }
 
-export function triggerTypeOfKind(kind: StudioNodeKind | string): 'schedule' | 'integration' | undefined {
+export function triggerTypeOfKind(kind: StudioNodeKind | string): 'schedule' | 'webhook' | 'integration' | undefined {
   if (kind === 'trigger-schedule') return 'schedule'
+  if (kind === 'trigger-webhook') return 'webhook'
   if (kind === 'trigger-integration') return 'integration'
   return undefined
 }
@@ -572,6 +590,22 @@ export interface StudioNodeData {
   integrationEventParameters?: string
   /** trigger-integration: provider event configuration as a JSON object text. */
   integrationEventConfigurations?: string
+  /** trigger-webhook: HTTP method; Dify default POST. */
+  webhookMethod?: StudioWebhookMethod
+  /** trigger-webhook: expected request Content-Type (media type only). */
+  webhookContentType?: StudioWebhookContentType
+  /** trigger-webhook: required/optional request header names (output names use "_" for "-"). */
+  webhookHeaders?: StudioWebhookHeader[]
+  /** trigger-webhook: query string parameters with scalar types. */
+  webhookParams?: StudioWebhookQueryParam[]
+  /** trigger-webhook: request body parameters for the configured content type. */
+  webhookBody?: StudioWebhookBodyParam[]
+  /** trigger-webhook: true (Dify default) responds before the workflow; false waits locally. */
+  webhookAsyncMode?: boolean
+  /** trigger-webhook: custom JSON response status (200–399). */
+  webhookStatusCode?: number
+  /** trigger-webhook: custom response body (JSON object/array text or a plain message). */
+  webhookResponseBody?: string
   /** Answer node: reply template; `{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}`. Defaults to `'{{input}}'`. */
   answer?: string
   /**
@@ -849,6 +883,7 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   start: '开始',
   'trigger-schedule': '定时触发器',
   'trigger-integration': '集成触发器',
+  'trigger-webhook': 'Webhook 触发器',
   end: '结束',
   answer: '回答',
   llm: 'LLM',
@@ -1863,6 +1898,21 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
         data.integrationEventConfigurations,
         '集成触发器的事件配置',
       )
+    }
+    if (nodeKind === 'trigger-webhook') {
+      try {
+        nodeData.webhookMethod = normalizeWebhookMethod(data.webhookMethod ?? 'POST')
+        nodeData.webhookContentType = normalizeWebhookContentType(data.webhookContentType ?? 'application/json')
+        nodeData.webhookHeaders = normalizeWebhookHeaders(data.webhookHeaders)
+        nodeData.webhookParams = normalizeWebhookQueryParams(data.webhookParams)
+        nodeData.webhookBody = normalizeWebhookBodyParams(data.webhookBody)
+        nodeData.webhookAsyncMode = normalizeWebhookAsyncMode(data.webhookAsyncMode)
+        nodeData.webhookStatusCode = normalizeWebhookStatusCode(data.webhookStatusCode)
+        nodeData.webhookResponseBody = boundedString(data.webhookResponseBody, 32_000) ?? ''
+      } catch (error) {
+        if (error instanceof WebhookSchemaError) throw new StudioValidationError(error.message)
+        throw error
+      }
     }
     if (nodeKind === 'answer') {
       const answer = boundedString(data.answer, 32_000)

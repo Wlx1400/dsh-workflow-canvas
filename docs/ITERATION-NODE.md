@@ -103,7 +103,7 @@
 
 - `tests/iteration-node-smoke.mjs`（纳入 `npm run check`）：归一化/保存/加载、容器关系校验、顺序执行、item/index 作用域、输入传递、输出节点选择、空/空白/非数组/超量输入、flatten 开关、缺失输出字段、变量写回、Agent 子步骤用量、子节点默认值回退、顺序三档错误模式、并行并发窗口与输出顺序、并行 continue-on-error、预览内部子步骤拒绝与运行到迭代节点、子步骤连线拒绝、嵌套/分支/fail-branch 保存拒绝。
 - `tests/dify-dsl-smoke.mjs`：Dify iteration 导入（含 `iteration-start`、parentId 子节点、body 边消费）、字段映射、导出占位/合成 start/顺序边、warning、导入导出往返。
-- 当前 `npm run check` 为 **33 个 smoke + 客户端 smoke**。
+- 当前 `npm run check` 为 **34 个 smoke + 客户端 smoke**。
 
 ## 8. 真实 DSH 验证（2026-12-30）
 

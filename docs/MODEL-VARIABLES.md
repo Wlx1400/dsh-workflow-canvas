@@ -143,4 +143,4 @@ LLM Inspector 的模型区新增 **使用工作流环境变量模型（共享）
 
 - **Block D：上下文与引用** —— 已完成（见 [CONTEXT-CITATIONS.md](./CONTEXT-CITATIONS.md)）。
 - **Block F 剩余：Dify 文件变量/运行前上传与通用文件内容块**（Jinja2 见 [JINJA2.md](./JINJA2.md)，视觉见 [VISION.md](./VISION.md)，均已完成）。
-- 其他 Dify 工作流功能：Question Classifier、Parameter Extractor、Tool、Iteration/Loop、Document Extractor、List Operator 等。
+- 其他 Dify 工作流功能：Question Classifier、Parameter Extractor、Tool、Iteration、Loop、Document Extractor、List Operator 等均已实现；Human-Input、Trigger 与 Chatflow 专属记忆/对话变量仍待实现。

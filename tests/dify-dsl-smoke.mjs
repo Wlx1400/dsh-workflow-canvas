@@ -1592,5 +1592,170 @@ assert.equal(roundTrippedNode.data.errorHandleMode, 'continue-on-error')
 assert.equal(roundTrippedNode.data.flattenOutput, false)
 assert.equal(byId(roundTrippedIteration.workflow, 't1').containerId, 'it1')
 
+{
+// ---------------------------------------------------------------------------
+// Loop node: loop variables, break conditions, loop-start/loop-end children,
+// loop-variable target of variable-assigner, export and roundtrip.
+// ---------------------------------------------------------------------------
+const loopDifyDsl = {
+  version: '0.6.0',
+  kind: 'app',
+  app: { name: 'loop' },
+  workflow: {
+    graph: {
+      nodes: [
+        {
+          id: 's1', type: 'custom', position: { x: 0, y: 0 },
+          data: {
+            type: 'start', title: '开始',
+            variables: [{ variable: 'seed', label: 'seed', type: 'text-input', required: false, default: 'seedval' }],
+          },
+        },
+        {
+          id: 'lp1', type: 'custom', position: { x: 200, y: 0 },
+          data: {
+            type: 'loop', title: '循环', start_node_id: 'lpstart',
+            loop_count: 3, logical_operator: 'or',
+            loop_variables: [
+              { id: 'v1', label: 'n', var_type: 'number', value_type: 'constant', value: 0 },
+              { id: 'v2', label: 'seed', var_type: 'string', value_type: 'variable', value: ['s1', 'seed'] },
+              { id: 'v3', label: 'items', var_type: 'array[string]', value_type: 'constant', value: ['x', 'y'] },
+            ],
+            break_conditions: [
+              { id: 'c1', varType: 'number', variable_selector: ['lp1', 'n'], comparison_operator: '≥', value: '2' },
+              {
+                id: 'c2', varType: 'string', variable_selector: ['mark_1', 'text'],
+                comparison_operator: 'contains', value: 'round=2',
+                sub_variable_condition: { logical_operator: 'and', conditions: [] },
+              },
+            ],
+            error_handle_mode: 'terminated',
+          },
+        },
+        {
+          id: 'lpstart', type: 'custom-loop-start', position: { x: 220, y: 60 }, parentId: 'lp1',
+          data: { type: 'loop-start', title: '', loop_id: 'lp1', isInLoop: true },
+        },
+        {
+          id: 'assign_1', type: 'custom', position: { x: 260, y: 60 }, parentId: 'lp1',
+          data: {
+            type: 'variable-assigner', title: '更新计数', isInLoop: true, loop_id: 'lp1',
+            items: [{ variable_selector: ['lp1', 'n'], input_type: 'constant', value: 7, value_type: 'number' }],
+          },
+        },
+        {
+          id: 'mark_1', type: 'custom', position: { x: 400, y: 60 }, parentId: 'lp1',
+          data: { type: 'template-transform', title: '标记', template: 'round={{#lp1.n#}}', isInLoop: true, loop_id: 'lp1' },
+        },
+        {
+          id: 'break_1', type: 'custom-simple', position: { x: 540, y: 60 }, parentId: 'lp1',
+          data: { type: 'loop-end', title: '退出循环', loop_id: 'lp1', isInLoop: true },
+        },
+        {
+          id: 'e1', type: 'custom', position: { x: 700, y: 0 },
+          data: { type: 'end', title: '结束' },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 's1', target: 'lp1' },
+        { id: 'e2', source: 'lp1', target: 'e1' },
+        { id: 'e3', source: 'lpstart', target: 'assign_1', sourceHandle: 'source', targetHandle: 'target' },
+        { id: 'e4', source: 'assign_1', target: 'mark_1', sourceHandle: 'source', targetHandle: 'target' },
+        { id: 'e5', source: 'mark_1', target: 'break_1', sourceHandle: 'source', targetHandle: 'target' },
+      ],
+    },
+  },
+}
+const importedLoop = importDifyDsl(loopDifyDsl)
+const loopWorkflow = importedLoop.workflow
+assert.equal(importedLoop.skippedNodes, undefined, 'loop-start is synthetic and loop-end is imported')
+const importedLoopNode = byId(loopWorkflow, 'lp1')
+assert.equal(importedLoopNode.type, 'loop')
+assert.equal(importedLoopNode.data.loopCount, 3)
+assert.equal(importedLoopNode.data.breakLogic, 'or')
+assert.deepEqual(importedLoopNode.data.loopVariables, [
+  { label: 'n', varType: 'number', valueType: 'constant', value: '0' },
+  { label: 'seed', varType: 'string', valueType: 'variable', value: '{{input}}' },
+  { label: 'items', varType: 'array[string]', valueType: 'constant', value: '["x","y"]' },
+])
+assert.deepEqual(importedLoopNode.data.breakConditions, [
+  { left: '{{#lp1.n#}}', operator: 'gte', right: '2' },
+  { left: '{{#mark_1.text#}}', operator: 'contains', right: 'round=2' },
+])
+assert.deepEqual(importedLoopNode.data.bodyOrder, ['assign_1', 'mark_1', 'break_1'])
+assert.equal(byId(loopWorkflow, 'assign_1').containerId, 'lp1')
+assert.equal(byId(loopWorkflow, 'mark_1').containerId, 'lp1')
+assert.equal(byId(loopWorkflow, 'break_1').type, 'loop-end')
+assert.equal(byId(loopWorkflow, 'break_1').containerId, 'lp1')
+assert.deepEqual(byId(loopWorkflow, 'assign_1').data.assignments, [{ name: 'n', value: '7' }])
+assert.equal(byId(loopWorkflow, 'mark_1').data.template, 'round={{#lp1.n#}}')
+assert.equal(byId(loopWorkflow, 's1').data.input, 'seedval')
+assert.ok(!loopWorkflow.workflow.graph.edges.some((edge) => edge.source === 'lpstart' || edge.target === 'lpstart'))
+assert.ok(!loopWorkflow.workflow.graph.edges.some((edge) => edge.source === 'mark_1' && edge.target === 'break_1'))
+assert.ok(warningIncluded(importedLoop.warnings, /循环节点「循环」仅迁移线性子步骤/))
+assert.ok(warningIncluded(importedLoop.warnings, /error_handle_mode 不受支持/))
+assert.ok(warningIncluded(importedLoop.warnings, /sub_variable_condition 暂不支持/))
+
+const exportedLoop = exportDifyDsl(loopWorkflow)
+const exportedLoopNodes = exportedLoop.dsl.workflow.graph.nodes
+const exportedLoopNode = exportedLoopNodes.find((node) => node.id === 'lp1')
+const exportedLoopStart = exportedLoopNodes.find((node) => node.id === 'loop_start_lp1')
+const exportedAssign = exportedLoopNodes.find((node) => node.id === 'assign_1')
+const exportedMark = exportedLoopNodes.find((node) => node.id === 'mark_1')
+const exportedBreak = exportedLoopNodes.find((node) => node.id === 'break_1')
+assert.equal(exportedLoopNode.data.type, 'loop')
+assert.equal(exportedLoopNode.data.start_node_id, 'loop_start_lp1')
+assert.equal(exportedLoopNode.data.loop_count, 3)
+assert.equal(exportedLoopNode.data.logical_operator, 'or')
+assert.deepEqual(exportedLoopNode.data.loop_variables, [
+  { id: 'loop-var-lp1-1', label: 'n', var_type: 'number', value_type: 'constant', value: 0 },
+  { id: 'loop-var-lp1-2', label: 'seed', var_type: 'string', value_type: 'variable', value: ['sys', 'query'] },
+  { id: 'loop-var-lp1-3', label: 'items', var_type: 'array[string]', value_type: 'constant', value: ['x', 'y'] },
+])
+assert.deepEqual(exportedLoopNode.data.break_conditions, [
+  { id: 'loop-break-lp1-1', varType: 'string', variable_selector: ['lp1', 'n'], comparison_operator: '≥', value: '2' },
+  { id: 'loop-break-lp1-2', varType: 'string', variable_selector: ['mark_1', 'text'], comparison_operator: 'contains', value: 'round=2' },
+])
+assert.ok(exportedLoopStart, 'synthetic loop-start node exported')
+assert.equal(exportedLoopStart.type, 'custom-loop-start')
+assert.equal(exportedLoopStart.parentId, 'lp1')
+assert.equal(exportedLoopStart.data.type, 'loop-start')
+assert.equal(exportedLoopStart.data.loop_id, 'lp1')
+assert.equal(exportedLoopStart.data.isInLoop, true)
+assert.equal(exportedAssign.parentId, 'lp1')
+assert.equal(exportedAssign.data.loop_id, 'lp1')
+assert.equal(exportedAssign.data.isInLoop, true)
+assert.equal(exportedAssign.data.isInIteration, false)
+assert.deepEqual(exportedAssign.data.items[0].variable_selector, ['lp1', 'n'])
+assert.equal(exportedMark.parentId, 'lp1')
+assert.equal(exportedBreak.type, 'custom-simple')
+assert.equal(exportedBreak.parentId, 'lp1')
+assert.equal(exportedBreak.data.type, 'loop-end')
+assert.equal(exportedBreak.data.loop_id, 'lp1')
+assert.equal(exportedBreak.data.isInLoop, true)
+const exportedLoopEdges = exportedLoop.dsl.workflow.graph.edges
+assert.ok(exportedLoopEdges.some((edge) => edge.source === 'loop_start_lp1' && edge.target === 'assign_1' && edge.sourceHandle === 'source'))
+assert.ok(exportedLoopEdges.some((edge) => edge.source === 'assign_1' && edge.target === 'mark_1'))
+assert.ok(exportedLoopEdges.some((edge) => edge.source === 'mark_1' && edge.target === 'break_1'))
+assert.ok(warningIncluded(exportedLoop.warnings, /导出为 Dify loop/))
+assert.ok(warningIncluded(exportedLoop.warnings, /工作流变量使用 sys\.\*，循环变量使用循环节点选择器/))
+
+const roundTrippedLoop = importDifyDsl(exportedLoop.dsl)
+const roundTrippedLoopNode = byId(roundTrippedLoop.workflow, 'lp1')
+assert.equal(roundTrippedLoopNode.type, 'loop')
+assert.equal(roundTrippedLoopNode.data.loopCount, 3)
+assert.equal(roundTrippedLoopNode.data.breakLogic, 'or')
+assert.deepEqual(roundTrippedLoopNode.data.bodyOrder, ['assign_1', 'mark_1', 'break_1'])
+assert.equal(roundTrippedLoopNode.data.loopVariables[0].label, 'n')
+assert.equal(roundTrippedLoopNode.data.loopVariables[0].value, '0')
+assert.equal(roundTrippedLoopNode.data.loopVariables[1].value, '{{input}}')
+assert.deepEqual(roundTrippedLoopNode.data.breakConditions, [
+  { left: '{{#lp1.n#}}', operator: 'gte', right: '2' },
+  { left: '{{#mark_1.text#}}', operator: 'contains', right: 'round=2' },
+])
+assert.equal(byId(roundTrippedLoop.workflow, 'break_1').type, 'loop-end')
+assert.deepEqual(byId(roundTrippedLoop.workflow, 'assign_1').data.assignments, [{ name: 'n', value: '7' }])
+}
+
 await rm(tmpDir, { recursive: true, force: true })
-console.log('[dify-dsl-smoke] OK: import (all supported node types + iteration body + tool skip), export structure, tool placeholder, iteration body, roundtrip, multi-case/legacy/error paths verified')
+console.log('[dify-dsl-smoke] OK: import (all supported node types + iteration/loop bodies + tool skip), export structure, tool placeholder, iteration body, loop variables/break/roundtrip, multi-case/legacy/error paths verified')

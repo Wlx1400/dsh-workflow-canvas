@@ -92,7 +92,7 @@
 
 - **导入**：识别 Dify `iteration` 节点与其 `iteration-start` 子节点。`parentId`/`data.iteration_id` 等被归一为 `containerId`；`iteration-start` 合成节点不导入 Studio 节点，而是用于确定线性步骤起点；子节点之间的 Dify 连线被消费为 `bodyOrder`，顶层仅保留迭代节点自己的入/出线。
   - 字段：`iterator_selector` → `iteratorSource`（`sys.query` / 开始变量 → `{{input}}`）；`output_selector` → `outputNodeId` + `outputField`；`is_parallel`、`parallel_nums`、`error_handle_mode`、`flatten_output` 直接映射；`iterator_input_type`/`output_type` 保存在节点数据中。
-  - 仅支持**线性**子步骤。若子节点间出现分支/多后继，会按首条出线/节点顺序线性化并 warning；但若迭代体内含 `if-else`、`question-classifier`、嵌套迭代或其它不受支持的子节点，导入会因关系校验失败而返回 `DIFY_DSL_INVALID`。Dify 的循环节点/循环子图仍不支持。
+  - 仅支持**线性**子步骤。若子节点间出现分支/多后继，会按首条出线/节点顺序线性化并 warning；但若迭代体内含 `if-else`、`question-classifier`、嵌套迭代/循环或其它不受支持的子节点，导入会因关系校验失败而返回 `DIFY_DSL_INVALID`。Dify 的顶层循环节点另见 [LOOP-NODE.md](./LOOP-NODE.md)。
   - 缺少 `start_node_id` 或 start 连线的迭代体，会回退到首个无内部入线的子节点，再回退到节点顺序，并 warning。
 - **导出**：Studio 迭代节点导出为 Dify `iteration`，写入 `start_node_id`（新生成的 `iter_start_<id>`）、`iterator_selector`、`output_selector`、`iterator_input_type`/`output_type`、`is_parallel`、`parallel_nums`、`error_handle_mode`、`flatten_output`。
   - 每个子步骤按普通节点导出，并附加 `parentId`、`data.iteration_id`、`data.isInIteration`；另生成 `iteration-start` 子节点及 `iteration-start → 第一步 → …` 的顺序边（`sourceHandle: source`、`targetHandle: target`）。
@@ -103,7 +103,7 @@
 
 - `tests/iteration-node-smoke.mjs`（纳入 `npm run check`）：归一化/保存/加载、容器关系校验、顺序执行、item/index 作用域、输入传递、输出节点选择、空/空白/非数组/超量输入、flatten 开关、缺失输出字段、变量写回、Agent 子步骤用量、子节点默认值回退、顺序三档错误模式、并行并发窗口与输出顺序、并行 continue-on-error、预览内部子步骤拒绝与运行到迭代节点、子步骤连线拒绝、嵌套/分支/fail-branch 保存拒绝。
 - `tests/dify-dsl-smoke.mjs`：Dify iteration 导入（含 `iteration-start`、parentId 子节点、body 边消费）、字段映射、导出占位/合成 start/顺序边、warning、导入导出往返。
-- 当前 `npm run check` 为 **29 个 smoke + 客户端 smoke**。
+- 当前 `npm run check` 为 **30 个 smoke + 客户端 smoke**。
 
 ## 8. 真实 DSH 验证（2026-12-30）
 

@@ -23,6 +23,7 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
   - `文档提取器`（document-extractor）：从本地路径或 JSON 路径数组提取文档文本；文本/代码/JSON/YAML/CSV/TSV 在 Node 内处理，PDF/DOCX/XLSX/PPTX 通过 DSH Python 辅助提取；输出 text 及 count/filenames/extractor 字段。详见 [DOCUMENT-EXTRACTOR.md](./DOCUMENT-EXTRACTOR.md)。
   - `列表操作符`（list-operator）：对 JSON 数组文本执行过滤、取第 N 项、排序、取前 N 项；按元素类型（string/number/boolean/file）严格校验，支持多过滤条件、文件字段过滤/排序、模板值与错误码。详见 [LIST-OPERATOR.md](./LIST-OPERATOR.md)。
   - `迭代`（iteration）：对 JSON 数组逐项执行线性子步骤；支持串行/受限并行（1–100）、`terminated`/`continue-on-error`/`remove-abnormal-output`、输出字段选择与数组拍平、`item`/`index` 变量；子步骤保存在同一节点列表的隐藏子节点中，可在 Inspector 增删/排序/编辑，步骤带迭代索引标记。当前仅支持线性普通节点，不含分支、嵌套迭代/循环；详见 [ITERATION-NODE.md](./ITERATION-NODE.md)。
+  - `循环`（loop）：按 `loopCount`（1–100）串行重复线性子步骤；支持循环变量（8 种类型、常量/变量引用初始化、后声明引用前序变量）、同名 `variable-assigner` 写回、AND/OR 终止条件与显式 `loop-end` 步骤；输出最终循环变量与 `loop_round`，子步骤带循环索引标记；循环体内的 `loop-end` 只作为步骤使用，不属于面板节点。当前仅支持线性普通节点/loop-end，不支持条件分支、嵌套循环/迭代；详见 [LOOP-NODE.md](./LOOP-NODE.md)。
   - `输出`（内部类型仍为 `end`，兼容旧工作流）：配置命名输出变量并映射到 11 种值类型，写入运行结果 `outputs`；未配置变量时透传上游文本。详见 [OUTPUT-NODE.md](./OUTPUT-NODE.md)。
   - `回答`（answer）：Chatflow 风格终端节点，用回答模板（默认 `{{input}}`，支持变量）渲染输出；可替代 End，允许多个回答分支；没有出线。
   - `知识检索`（knowledge-retrieval）：对本地知识库执行 BM25 检索；选择知识库、查询模板（默认 `{{input}}`）、Top K（1–10）、得分阈值；输出格式化的命中块文本（`[n] 标题 (chunk, score)` + 正文），fields 含 kbId/kbName/count/totalChunks/topK/tookMs/sources；可接 LLM/Answer 下游；详见 [KNOWLEDGE-NODE.md](./KNOWLEDGE-NODE.md)。
@@ -62,7 +63,7 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
 
 ## 操作
 
-1. 从左侧面板**点击或拖拽**节点到画布（基础：开始/输出/回答；模型：LLM/Agent/工具；逻辑与数据：模板/条件分支/迭代/变量赋值；知识库：知识检索；代码与网络：代码/HTTP）；点击会把节点添加到画布中心附近并选中；
+1. 从左侧面板**点击或拖拽**节点到画布（基础：开始/输出/回答；模型：LLM/Agent/工具；逻辑与数据：模板/条件分支/迭代/循环/变量赋值；知识库：知识检索；代码与网络：代码/HTTP）；点击会把节点添加到画布中心附近并选中；
 2. 普通节点从其右侧圆点拖到下一个节点左侧圆点；条件分支从 `true` / `false` 出口分别连线；启用「走异常分支」的节点底部有橙色 `error` 出口，需连接到处理节点；
 3. 选中节点，在右侧编辑：
 - LLM：提示消息列表（角色、内容、增删/排序、Jinja2 切换与输入变量映射）、上下文（开关、变量、占位符插入）、视觉（开关、本地图片路径、detail）、模型来源（节点模型或共享模型变量）、模型参数（温度、最大输出 Token、推理强度、推理标签分离）、结构化输出（开关、字段/JSON Schema 编辑器、AI 生成）、异常处理（重试/退避、默认值、异常分支）；
@@ -92,12 +93,14 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
 24. 选中列表操作符，输入 JSON 数组文本来源并选择元素类型；按需启用过滤、取第 N 项、排序和取前 N 项。过滤条件按顺序全部应用（可添加多条），操作固定按 filter → extract → order → limit 执行；`result` 为 JSON 数组文本，`first_record`/`last_record`/`count` 可直接引用。
 25. 选中工具节点，填写任务 Prompt（默认 `{{input}}`）并按需配置 System Prompt、preset、工作目录、超时、最大步数、模型覆盖与工具提示；工具提示仅拼入任务说明，不强制限制工具范围。运行时由 DSH Agent 的工具循环决定是否调用工具，工具调用要求审批时会挂起；输出字段包含 sessionId、steps、toolCalls、turnEndReason 与 usage。Inspector 的“当前宿主作用域可见工具”来自插件作用域的 `ctx.tools.getAll()`，可能不含 preset 运行时注入的内置工具（如 `pwsh`），可手动输入提示。
 26. 选中迭代节点，填写 JSON 数组来源（默认 `{{input}}`），按需开启并行模式并配置失败处理、拍平输出、输出节点/字段；在“迭代体（顺序步骤）”中添加、排序和编辑子步骤。点击“编辑”进入子步骤普通编辑器（顶部有“返回迭代”），可用 `{{#nodes.<迭代ID>.item#}}` 与 `.index#`；子步骤不显示在顶层画布，随迭代一起保存与删除。当前迭代体仅支持线性普通节点，不支持条件分支、问题分类器、嵌套迭代/循环或显式子步骤连线。
+27. 选中循环节点，配置最大循环次数、循环变量（名称/类型/常量或变量引用初值）与终止条件（AND/OR），在“循环体（顺序步骤）”中添加步骤，并可加入“跳出循环”步骤。循环体内通过同名 `variable-assigner` 更新循环变量；`{{#nodes.<循环ID>.<变量名>#}}` 取变量，`loop_round`（1 基）/`loop_index`（0 基）表示当前轮。终止条件每轮结束后检查；`loop-end` 之后的步骤不执行。Dify Loop 的线性子步骤、循环变量与终止条件可导入导出，branch/嵌套不支持。
 
 ## 当前限制（后续阶段补充）
 
-- 仅支持上述 18 种节点（含 Answer、问题分类器、参数提取器、变量聚合器、文档提取器、列表操作符、工具、迭代、知识检索）；循环、Human-Input、Trigger 等尚未实现；
+- 仅支持上述 19 种节点（含 Answer、问题分类器、参数提取器、变量聚合器、文档提取器、列表操作符、工具、迭代、循环、知识检索；另含循环内部的 loop-end 步骤）；Human-Input、Trigger 等尚未实现；
 - 工具节点：是 DSH Agent 桥接，不是按 provider/tool_name 调用指定工具；`allowedTools`/工具提示不具强制力；不迁移 Dify 工具市场、凭据与参数 Schema，不支持 Dify 的 `files`/`json` 工具输出绑定；每次运行会创建真实 DSH Agent 会话并可能产生真实工具副作用，需关注 Prompt、preset、cwd 与权限设置；审批调用会挂起；插件作用域工具清单可能不含 preset/运行时注入的内置工具；Dify `tool` 导入跳过，Studio 工具节点导出为不可运行占位；
 - 迭代节点：迭代体仅支持线性普通子步骤，不支持条件分支、问题分类器、嵌套迭代/循环与显式子步骤连线；输入需为 JSON 数组文本（最多 1000 项），输出字段以字符串/JSON 文本读取，类型元数据不参与运行；并行上限 100；子步骤不逐条推送实时流式事件，完成后才出现在步骤列表；不可“运行到此”内部子步骤；迭代节点本身不支持通用错误处理/重试（仅三档 `errorHandleMode`，子步骤保留自己的重试/默认值）；Dify 迭代 DSL 仅线性迁移（分支/嵌套结构不完整保留，含不支持子节点时会失败）；取消信号传给子节点但未单独做循环迭代取消的真实 UI 验证；
+- 循环节点：循环体仅支持线性普通子步骤/`loop-end`，不支持条件分支、嵌套循环/迭代与显式 body 连线；`loopCount` 上限 100；`loop-end` 之后的步骤不执行；循环变量以文本保存，类型仅用于常量校验与 DSL 元数据，同名变量在外层会被循环内变量遮蔽；不做首轮前 break 预检；无并行与错误继续模式，子步骤失败即循环失败；子步骤不逐条推送实时流式事件；取消信号转发但未单独做循环取消 UI 验证；Dify Loop DSL 仅线性迁移，分支/嵌套结构不完整保留，`sub_variable_condition`/`error_handle_mode` 忽略；`loop_round`/`completed_reason` 为插件扩展输出；
 - 问题分类器：模型响应无法解析或无法匹配分类时回退到第一个分类；不提供节点级重试/默认值/异常分支、memory 与 reasoning_content；视觉仅支持本地图片路径；每个分类最多一条出线，未连接出线的分类命中时会报错；
 - 参数提取器：模型响应必须为 JSON 对象且键数等于参数数量，否则 `__is_success=0` 并回退空值（仍输出已提取的可用值）；不提供函数/工具调用模式、节点级重试/默认值/异常分支、memory；参数改名不会自动改写下游引用；视觉仅支持本地图片路径；
 - 变量聚合器：只沿当前单路径执行，依赖候选引用软解析模拟多路汇合；全部候选不可用时节点成功但输出为空（不写 output 字段），空字符串仍视为命中；输出类型仅作 DSL/编辑器提示，不做类型转换；分组改名/关闭分组不会自动改写下游引用；不提供节点级异常处理；
@@ -114,7 +117,7 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
 - Code 节点运行在 DSH 只读文件沙箱中（不能写文件；不阻断网络）；HTTP 节点不跟随重定向；SSRF 仍存在 DNS rebinding 残余风险；
 - Agent 节点是单轮任务；需要审批的工具调用会挂起等待，须在超时前到对应会话批准；取消与 `timeoutMs` 超时真实路径均已验证（停止/超时会中止 Agent 工具循环并 kill 正在运行的子进程，会话以 aborted(hook) 收敛，见 AGENT-NODE §11/§12）；审批挂起/批准与 preset 错误仍未真实验证；未指定 cwd 时工具运行在 DSH 默认目录（编程任务请填目标仓库）；模型覆盖为自由选择目录中的 provider/model，不校验组合可用性，实际路由错误由运行时报出；
 - 条件分支为单层 if/else（多条件 AND/OR），不是 Dify 的多 case + else 表单；
-- Dify DSL 支持 17 类 Dify 节点导入映射与 18 类 Studio 节点导出（Agent/工具为占位导出；Dify tool 导入跳过；迭代仅支持线性子步骤；知识检索为占位导出、需重绑数据集），存在有损项（多 case、LLM 模型、Dify Code 契约、HTTP 重定向/私网限制、迭代分支、知识检索 datasets/query 选择器等），详见 DIFY-DSL.md；
+- Dify DSL 支持 19 类 Dify 节点导入映射与 20 类 Studio 节点导出（含内部 loop-end；Agent/工具为占位导出；Dify tool 导入跳过；迭代/循环仅支持线性子步骤；知识检索为占位导出、需重绑数据集），存在有损项（多 case、LLM 模型、Dify Code 契约、HTTP 重定向/私网限制、迭代/循环分支与嵌套、知识检索 datasets/query 选择器等），详见 DIFY-DSL.md；
 - 已通过真实 DSH 0.4.0-rc.1 验证 P0、P1 分支流程与撤销/重做；窄面板（约 175% 界面缩放）已做响应式适配并实测，浅色主题仍需继续检查。
 
 ## 设计说明

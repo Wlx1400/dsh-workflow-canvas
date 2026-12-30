@@ -21,6 +21,8 @@ export type StudioNodeKind =
   | 'agent'
   | 'tool'
   | 'iteration'
+  | 'loop'
+  | 'loop-end'
   | 'question-classifier'
   | 'parameter-extractor'
   | 'variable-aggregator'
@@ -41,6 +43,8 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'agent',
   'tool',
   'iteration',
+  'loop',
+  'loop-end',
   'question-classifier',
   'parameter-extractor',
   'variable-aggregator',
@@ -263,6 +267,36 @@ export const STUDIO_ITERATION_BODY_KINDS = [
   'knowledge-retrieval',
 ] as const satisfies readonly StudioNodeKind[]
 
+/** Loop bodies additionally accept the internal `loop-end` (break) step. */
+export const STUDIO_LOOP_BODY_KINDS = [
+  ...STUDIO_ITERATION_BODY_KINDS,
+  'loop-end',
+] as const satisfies readonly StudioNodeKind[]
+
+export const STUDIO_LOOP_VARIABLE_TYPES = [
+  'string',
+  'number',
+  'boolean',
+  'object',
+  'array[string]',
+  'array[number]',
+  'array[object]',
+  'array[boolean]',
+] as const
+export type StudioLoopVariableType = (typeof STUDIO_LOOP_VARIABLE_TYPES)[number]
+export type StudioLoopVariableValueType = 'constant' | 'variable'
+
+export interface StudioLoopVariable {
+  label: string
+  varType: StudioLoopVariableType
+  valueType: StudioLoopVariableValueType
+  /** Constant: canonical string/typed JSON text. Variable: a single reference template. */
+  value: string
+}
+
+/** Upper bound for loop_count protection. */
+export const STUDIO_LOOP_MAX_COUNT = 100
+
 export const STUDIO_ITERATION_ERROR_MODES = [
   'terminated',
   'continue-on-error',
@@ -481,6 +515,14 @@ export interface StudioNodeData {
   iteratorInputType?: string
   /** iteration node: Dify output-array type metadata preserved for DSL round-tripping. */
   iteratorOutputType?: string
+  /** loop node: maximum number of rounds (1..100). */
+  loopCount?: number
+  /** loop node: initialized loop variables; updated by name by body variable-assigners. */
+  loopVariables?: StudioLoopVariable[]
+  /** loop node: conditions evaluated after each round; any/all per breakLogic. */
+  breakConditions?: IfElseCondition[]
+  /** loop node: whether breakConditions are combined with AND or OR. */
+  breakLogic?: 'and' | 'or'
   /** knowledge-retrieval node: local knowledge base id (required at run time). */
   knowledgeBaseId?: string
   /** knowledge-retrieval / question-classifier / parameter-extractor: query template; defaults to `'{{input}}'`. */
@@ -563,6 +605,12 @@ export interface StudioRunStep {
   iterationIndex?: number
   /** Number of input items in the iteration run. */
   iterationLength?: number
+  /** Loop node that produced this child step. */
+  loopId?: string
+  /** 0-based round index for a loop child step. */
+  loopIndex?: number
+  /** Configured loopCount for this loop run. */
+  loopLength?: number
 }
 
 export interface StudioRunResult {
@@ -638,6 +686,8 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   agent: 'Agent',
   tool: '工具',
   iteration: '迭代',
+  loop: '循环',
+  'loop-end': '跳出循环',
   'question-classifier': '问题分类器',
   'parameter-extractor': '参数提取器',
   'variable-aggregator': '变量聚合器',
@@ -1155,6 +1205,129 @@ function normalizeListFilter(value: unknown): StudioListFilter {
 
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
+const LOOP_VARIABLE_REF = /^\{\{\s*(?:input|#[^{}]+#)\s*\}\}$/
+const LOOP_VAR_TYPE_ALIASES: Readonly<Record<string, StudioLoopVariableType>> = {
+  string: 'string',
+  number: 'number',
+  boolean: 'boolean',
+  object: 'object',
+  'array[string]': 'array[string]',
+  'array[number]': 'array[number]',
+  'array[object]': 'array[object]',
+  'array[boolean]': 'array[boolean]',
+  array_string: 'array[string]',
+  array_number: 'array[number]',
+  array_object: 'array[object]',
+  array_boolean: 'array[boolean]',
+}
+
+function canonicalizeLoopConstant(label: string, type: StudioLoopVariableType, raw: unknown): string {
+  const text = typeof raw === 'string'
+    ? raw
+    : raw === undefined || raw === null
+      ? ''
+      : typeof raw === 'object'
+        ? JSON.stringify(raw)
+        : String(raw)
+  if (type === 'string') return text
+  if (type === 'number') {
+    const parsed = typeof raw === 'number' ? raw : Number(text.trim())
+    if (text.trim() === '' || !Number.isFinite(parsed)) {
+      throw new StudioValidationError(`循环变量「${label}」的常量不是合法数字`)
+    }
+    return String(parsed)
+  }
+  if (type === 'boolean') {
+    if (typeof raw === 'boolean') return raw ? 'true' : 'false'
+    const normalized = text.trim().toLowerCase()
+    if (normalized === 'true' || normalized === 'false') return normalized
+    throw new StudioValidationError(`循环变量「${label}」的常量不是合法布尔值（true/false）`)
+  }
+  let parsed: unknown
+  try {
+    parsed = typeof raw === 'object' && raw !== null ? raw : JSON.parse(text)
+  } catch {
+    throw new StudioValidationError(`循环变量「${label}」的常量不是合法 JSON（${type}）`)
+  }
+  if (type === 'object') {
+    if (!isRecord(parsed)) throw new StudioValidationError(`循环变量「${label}」的常量必须是 JSON 对象`)
+    return JSON.stringify(parsed)
+  }
+  if (!Array.isArray(parsed)) throw new StudioValidationError(`循环变量「${label}」的常量必须是 JSON 数组（${type}）`)
+  if (type === 'array[string]' && !parsed.every((item) => typeof item === 'string')) {
+    throw new StudioValidationError(`循环变量「${label}」的数组元素必须都是字符串`)
+  }
+  if (type === 'array[number]' && !parsed.every((item) => typeof item === 'number' && Number.isFinite(item))) {
+    throw new StudioValidationError(`循环变量「${label}」的数组元素必须都是数字`)
+  }
+  if (type === 'array[boolean]' && !parsed.every((item) => typeof item === 'boolean')) {
+    throw new StudioValidationError(`循环变量「${label}」的数组元素必须都是布尔值`)
+  }
+  if (type === 'array[object]' && !parsed.every((item) => isRecord(item))) {
+    throw new StudioValidationError(`循环变量「${label}」的数组元素必须都是对象`)
+  }
+  return JSON.stringify(parsed)
+}
+
+function normalizeLoopVariables(raw: unknown): StudioLoopVariable[] {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) throw new StudioValidationError('循环变量必须是数组')
+  if (raw.length > 20) throw new StudioValidationError('循环变量过多（上限 20）')
+  const out: StudioLoopVariable[] = []
+  const labels = new Set<string>()
+  for (const item of raw) {
+    if (!isRecord(item)) throw new StudioValidationError('循环变量必须是对象')
+    const label = (boundedString(item.label ?? item.name, 80) ?? '').trim()
+    if (!VARIABLE_NAME.test(label)) {
+      throw new StudioValidationError(`循环变量名不合法：${label || '（空）'}（需以字母/下划线开头，仅含字母、数字、下划线）`)
+    }
+    if (labels.has(label)) throw new StudioValidationError(`循环变量名重复：${label}`)
+    labels.add(label)
+    const typeRaw = boundedString(item.varType ?? item.var_type ?? 'string', 30)?.trim().toLowerCase() ?? 'string'
+    const varType = LOOP_VAR_TYPE_ALIASES[typeRaw]
+    if (!varType) throw new StudioValidationError(`循环变量「${label}」的类型不受支持：${typeRaw || '（空）'}`)
+    const valueTypeRaw = boundedString(item.valueType ?? item.value_type ?? 'constant', 20)?.trim().toLowerCase() ?? 'constant'
+    if (valueTypeRaw !== 'constant' && valueTypeRaw !== 'variable') {
+      throw new StudioValidationError(`循环变量「${label}」的取值方式必须是 constant 或 variable`)
+    }
+    let value: string
+    if (valueTypeRaw === 'variable') {
+      value = (boundedString(item.value, 4000) ?? '').trim()
+      if (!LOOP_VARIABLE_REF.test(value)) {
+        throw new StudioValidationError(`循环变量「${label}」使用变量模式时，初值必须是单个变量引用（如 {{input}} 或 {{#nodes.<id>.<field>#}}）`)
+      }
+    } else {
+      value = canonicalizeLoopConstant(label, varType, item.value)
+    }
+    out.push({ label, varType, valueType: valueTypeRaw, value })
+  }
+  return out
+}
+
+function normalizeLoopBreakConditions(raw: unknown): IfElseCondition[] {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) throw new StudioValidationError('循环终止条件必须是数组')
+  if (raw.length > 20) throw new StudioValidationError('循环终止条件过多（上限 20）')
+  const out: IfElseCondition[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) throw new StudioValidationError('循环终止条件必须是对象')
+    const left = (boundedString(item.left, 4000) ?? '').trim()
+    if (left === '') throw new StudioValidationError('循环终止条件缺少左值变量引用')
+    const operatorRaw = boundedString(item.operator, 40)?.trim() ?? ''
+    if (!(COMPARISON_OPERATORS as readonly string[]).includes(operatorRaw)) {
+      throw new StudioValidationError(`循环终止条件的不支持运算符：${operatorRaw || '（空）'}`)
+    }
+    const rightRaw = item.right
+    const right = typeof rightRaw === 'string'
+      ? rightRaw
+      : rightRaw === undefined || rightRaw === null
+        ? ''
+        : String(rightRaw)
+    out.push({ left, operator: operatorRaw as ComparisonOperator, right })
+  }
+  return out
+}
+
 function normalizeHeaders(value: unknown): VariableAssignment[] {
   if (!Array.isArray(value)) return []
   const out: VariableAssignment[] = []
@@ -1409,6 +1582,39 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
         nodeData.iteratorOutputType = iteratorOutputType.trim()
       }
     }
+    if (nodeKind === 'loop') {
+      const rawCount = data.loopCount ?? data.loop_count
+      let loopCount = 10
+      if (rawCount !== undefined) {
+        if (
+          typeof rawCount !== 'number'
+          || !Number.isFinite(rawCount)
+          || !Number.isInteger(rawCount)
+          || rawCount < 1
+          || rawCount > STUDIO_LOOP_MAX_COUNT
+        ) {
+          throw new StudioValidationError(`循环次数必须为 1–${STUDIO_LOOP_MAX_COUNT} 的整数`)
+        }
+        loopCount = rawCount
+      }
+      nodeData.loopCount = loopCount
+      nodeData.loopVariables = normalizeLoopVariables(data.loopVariables ?? data.loop_variables)
+      nodeData.breakConditions = normalizeLoopBreakConditions(data.breakConditions ?? data.break_conditions)
+      const logicRaw = data.breakLogic ?? data.break_logic ?? data.logical_operator ?? data.logicalOperator
+      nodeData.breakLogic = logicRaw === 'or' ? 'or' : 'and'
+      const orderRaw = data.bodyOrder ?? data.body_order
+      if (Array.isArray(orderRaw)) {
+        const order: string[] = []
+        const seen = new Set<string>()
+        for (const rawId of orderRaw.slice(0, 200)) {
+          const id = boundedString(rawId, 160)?.trim() ?? ''
+          if (id === '' || seen.has(id)) continue
+          seen.add(id)
+          order.push(id)
+        }
+        nodeData.bodyOrder = order
+      }
+    }
     if (nodeKind === 'knowledge-retrieval') {
       // Empty string is kept (the executor reports KNOWLEDGE_BASE_REQUIRED);
       // a missing value stays absent.
@@ -1603,8 +1809,8 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
     })
   }
 
-  // Iteration bodies: body nodes live in the same node list, owned by one
-  // top-level iteration container. The current body model is a linear sequence
+  // Iteration/Loop bodies: body nodes live in the same node list, owned by one
+  // top-level container. The current body model is a linear sequence
   // (bodyOrder); branching children and nested containers are rejected.
   const nodeById = new Map(nodes.map((node) => [node.id, node]))
   const containerChildren = new Map<string, StudioNode[]>()
@@ -1614,24 +1820,33 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
     if (!container) {
       throw new StudioValidationError(`子节点「${node.id}」属于不存在的容器「${node.containerId}」`)
     }
-    if (container.type !== 'iteration') {
-      throw new StudioValidationError(`子节点「${node.id}」只能属于迭代节点`)
+    if (container.type !== 'iteration' && container.type !== 'loop') {
+      throw new StudioValidationError(`子节点「${node.id}」只能属于迭代或循环节点`)
     }
     if (container.containerId) {
-      throw new StudioValidationError('暂不支持嵌套迭代体（迭代节点不能作为其它容器的子节点）')
+      throw new StudioValidationError('暂不支持嵌套容器（迭代/循环节点不能作为其它容器的子节点）')
     }
-    if (!(STUDIO_ITERATION_BODY_KINDS as readonly string[]).includes(node.type)) {
-      throw new StudioValidationError(`迭代体暂不支持「${node.data.title}」节点（${node.type}）；仅支持顺序执行的普通节点`)
+    const allowedBodyKinds: readonly string[] = container.type === 'loop'
+      ? STUDIO_LOOP_BODY_KINDS
+      : STUDIO_ITERATION_BODY_KINDS
+    if (!allowedBodyKinds.includes(node.type)) {
+      throw new StudioValidationError(`${container.type === 'loop' ? '循环体' : '迭代体'}暂不支持「${node.data.title}」节点（${node.type}）；仅支持线性步骤`)
     }
     if (node.data.errorStrategy === 'fail-branch') {
-      throw new StudioValidationError(`迭代体子节点「${node.data.title}」暂不支持异常分支；请改用默认值或移除异常处理`)
+      throw new StudioValidationError(`容器子节点「${node.data.title}」暂不支持异常分支；请改用默认值或移除异常处理`)
     }
     const children = containerChildren.get(container.id) ?? []
     children.push(node)
     containerChildren.set(container.id, children)
   }
   for (const node of nodes) {
-    if (node.type !== 'iteration') continue
+    if (node.type === 'loop-end') {
+      if (!node.containerId) {
+        throw new StudioValidationError('「跳出循环」节点只能作为循环节点的子步骤')
+      }
+      continue
+    }
+    if (node.type !== 'iteration' && node.type !== 'loop') continue
     const children = containerChildren.get(node.id) ?? []
     const childIds = new Set(children.map((child) => child.id))
     const order: string[] = []
@@ -1649,7 +1864,11 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       }
     }
     node.data.bodyOrder = order
-    if (order.length > 0 && (node.data.outputNodeId === undefined || node.data.outputNodeId === '')) {
+    if (
+      node.type === 'iteration'
+      && order.length > 0
+      && (node.data.outputNodeId === undefined || node.data.outputNodeId === '')
+    ) {
       node.data.outputNodeId = order[order.length - 1]
     }
   }

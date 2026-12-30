@@ -89,7 +89,7 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
   const incoming = new Map<string, StudioEdge[]>()
   for (const edge of edges) {
     if (childIds.has(edge.source) || childIds.has(edge.target)) {
-      throw invalid('迭代体子节点暂不支持显式连线；请在迭代节点中配置顺序步骤')
+      throw invalid('迭代/循环体内子节点暂不支持显式连线；请在容器节点中配置顺序步骤')
     }
     const source = byId.get(edge.source)
     const target = byId.get(edge.target)
@@ -225,7 +225,7 @@ export async function runWorkflow(
     const child = workflow.workflow.graph.nodes.find((node) => node.id === stopAtNodeId)
     if (child?.containerId) {
       throw new StudioError(
-        `目标节点「${child.data.title}」位于迭代体内，暂不支持运行到此子步骤`,
+        `目标节点「${child.data.title}」位于迭代/循环体内，暂不支持运行到此子步骤`,
         'PREVIEW_TARGET_NOT_REACHED',
         400,
       )

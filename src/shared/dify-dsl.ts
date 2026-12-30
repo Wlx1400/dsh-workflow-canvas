@@ -11,10 +11,10 @@
  *   (lossy: local knowledge bases cannot be derived from Dify dataset_ids),
  *   question-classifier (classes map to branch handles), parameter-extractor
  *   variable-aggregator, document-extractor (local paths instead of files) and
- *   list-operator (JSON array text instead of typed arrays), plus iteration
- *   (linear body steps only; nested/branching loop bodies are lossy).
+ *   list-operator (JSON array text instead of typed arrays), plus iteration and
+ *   loop (linear body steps only; nested/branching bodies are lossy).
  *
- * Every other Dify node type (tool, agent-v2, loop, human-input,
+ * Every other Dify node type (tool, agent-v2, human-input,
  * trigger-*, ...) is skipped: the node is dropped, edges touching it are
  * removed, and a warning plus a `skippedNodes` entry explains why. Studio's
  * Tool node (a DSH Agent bridge) has no Dify import counterpart, but exports
@@ -34,6 +34,8 @@ import {
   HTTP_METHODS,
   STUDIO_ITERATION_ERROR_MODES,
   STUDIO_ITERATION_MAX_PARALLEL,
+  STUDIO_LOOP_MAX_COUNT,
+  STUDIO_LOOP_VARIABLE_TYPES,
   STUDIO_LIST_ITEM_TYPES,
   STUDIO_LIST_OPERATORS,
   STUDIO_AGGREGATOR_VALUE_TYPES,
@@ -60,6 +62,8 @@ import type {
   StudioEdge,
   StudioEnvironmentVariable,
   StudioIterationErrorMode,
+  StudioLoopVariable,
+  StudioLoopVariableType,
   StudioAggregatorGroup,
   StudioAggregatorValueType,
   StudioListFilterCondition,
@@ -345,6 +349,8 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   'variable-assigner': 'variable-assigner',
   agent: 'agent',
   iteration: 'iteration',
+  loop: 'loop',
+  'loop-end': 'loop-end',
   'question-classifier': 'question-classifier',
   'parameter-extractor': 'parameter-extractor',
   'variable-aggregator': 'variable-aggregator',
@@ -368,6 +374,8 @@ const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   agent: 'agent',
   tool: 'tool',
   iteration: 'iteration',
+  loop: 'loop',
+  'loop-end': 'loop-end',
   'question-classifier': 'question-classifier',
   'parameter-extractor': 'parameter-extractor',
   'variable-aggregator': 'variable-aggregator',
@@ -805,6 +813,7 @@ function convertDifyJinja2Variables(
 function convertDifyCondition(
   raw: unknown,
   ctx: ImportRefContext,
+  label = 'if-else',
 ): IfElseCondition | undefined {
   if (!isRecord(raw)) return undefined
   const selector = Array.isArray(raw.variable_selector) ? raw.variable_selector.filter((part): part is string => typeof part === 'string') : []
@@ -812,14 +821,14 @@ function convertDifyCondition(
   if (selector.length > 0) {
     left = selectorToRef(selector, ctx)
   } else {
-    ctx.warnings.push('if-else 条件缺少 variable_selector，left 置空')
+    ctx.warnings.push(`${label} 条件缺少 variable_selector，left 置空`)
   }
   const operatorRaw = asString(raw.comparison_operator)
   let operator: ComparisonOperator = 'equals'
   if (operatorRaw !== undefined) {
     const mapped = DIFY_OPERATOR_TO_STUDIO[operatorRaw]
     if (mapped !== undefined) operator = mapped
-    else ctx.warnings.push(`if-else 比较运算符 "${operatorRaw}" 不支持，按 equals 处理`)
+    else ctx.warnings.push(`${label} 比较运算符 "${operatorRaw}" 不支持，按 equals 处理`)
   }
   const value = raw.value
   let right = ''
@@ -829,7 +838,99 @@ function convertDifyCondition(
   return { left, operator, right: convertImportText(right, ctx) }
 }
 
-function convertAssignerItems(items: unknown, ctx: ImportRefContext): VariableAssignment[] {
+const LOOP_TYPE_ALIASES: Readonly<Record<string, StudioLoopVariableType>> = {
+  string: 'string',
+  number: 'number',
+  boolean: 'boolean',
+  object: 'object',
+  'array[string]': 'array[string]',
+  'array[number]': 'array[number]',
+  'array[object]': 'array[object]',
+  'array[boolean]': 'array[boolean]',
+  array_string: 'array[string]',
+  array_number: 'array[number]',
+  array_object: 'array[object]',
+  array_boolean: 'array[boolean]',
+}
+
+function convertDifyLoopVariables(raw: unknown, ctx: ImportRefContext): StudioLoopVariable[] {
+  if (!Array.isArray(raw)) return []
+  const out: StudioLoopVariable[] = []
+  const labels = new Set<string>()
+  for (const item of raw.slice(0, 40)) {
+    if (!isRecord(item)) continue
+    const label = (asString(item.label) ?? asString(item.name) ?? '').trim()
+    if (!VARIABLE_NAME.test(label)) {
+      ctx.warnings.push(`循环变量名「${label || '(空)'}」不合法，已跳过`)
+      continue
+    }
+    if (labels.has(label)) {
+      ctx.warnings.push(`循环变量「${label}」重复，已跳过`)
+      continue
+    }
+    const typeRaw = (asString(item.var_type) ?? asString(item.varType) ?? 'string').trim().toLowerCase()
+    const varType = LOOP_TYPE_ALIASES[typeRaw]
+    if (!varType) {
+      ctx.warnings.push(`循环变量「${label}」的类型「${typeRaw || '(空)'}」不支持，已跳过`)
+      continue
+    }
+    const modeRaw = (asString(item.value_type) ?? asString(item.valueType) ?? 'constant').trim().toLowerCase()
+    const valueType: StudioLoopVariable['valueType'] = modeRaw === 'variable' ? 'variable' : 'constant'
+    if (modeRaw !== 'constant' && modeRaw !== 'variable') {
+      ctx.warnings.push(`循环变量「${label}」的取值方式「${modeRaw}」不支持，按 constant 导入`)
+    }
+    const rawValue = item.value ?? item.value_selector
+    let value = ''
+    if (valueType === 'variable') {
+      if (Array.isArray(rawValue)) {
+        value = selectorToRef(rawValue.filter((part): part is string => typeof part === 'string'), ctx)
+      } else if (typeof rawValue === 'string') {
+        value = convertImportText(rawValue, ctx)
+      }
+      if (value.trim() === '') {
+        ctx.warnings.push(`循环变量「${label}」缺少可映射的变量引用，已跳过`)
+        continue
+      }
+    } else if (typeof rawValue === 'string') {
+      value = rawValue
+    } else if (rawValue === undefined || rawValue === null) {
+      value = ''
+    } else if (typeof rawValue === 'object') {
+      value = JSON.stringify(rawValue)
+    } else {
+      value = String(rawValue)
+    }
+    labels.add(label)
+    out.push({ label, varType, valueType, value })
+  }
+  if (out.length > 20) {
+    ctx.warnings.push('循环变量超过 20 个，已在导入时截断')
+    return out.slice(0, 20)
+  }
+  return out
+}
+
+function convertDifyLoopBreakConditions(raw: unknown, ctx: ImportRefContext): IfElseCondition[] {
+  if (!Array.isArray(raw)) return []
+  if (raw.length > 20) ctx.warnings.push('循环终止条件超过 20 个，已在导入时截断')
+  const out: IfElseCondition[] = []
+  for (const item of raw.slice(0, 20)) {
+    if (!isRecord(item)) continue
+    if (item.sub_variable_condition !== undefined && item.sub_variable_condition !== null) {
+      ctx.warnings.push('循环终止条件的 sub_variable_condition 暂不支持，已忽略子条件')
+    }
+    const condition = convertDifyCondition(item, ctx, 'loop')
+    if (!condition || condition.left === '') continue
+    out.push(condition)
+  }
+  return out
+}
+
+function convertAssignerItems(
+  items: unknown,
+  ctx: ImportRefContext,
+  loopRawId?: string,
+): VariableAssignment[] {
   const assignments: VariableAssignment[] = []
   const names = new Set<string>()
   if (!Array.isArray(items)) return assignments
@@ -838,8 +939,10 @@ function convertAssignerItems(items: unknown, ctx: ImportRefContext): VariableAs
     const selector = Array.isArray(item.variable_selector)
       ? item.variable_selector.filter((part): part is string => typeof part === 'string')
       : []
-    if (selector[0] !== 'sys' || selector.length !== 2) {
-      ctx.warnings.push(`variable-assigner 目标 ${JSON.stringify(selector)} 不是 sys.* 工作流变量，已跳过`)
+    const loopTarget = loopRawId !== undefined && selector.length === 2 && selector[0] === loopRawId
+    const sysTarget = selector[0] === 'sys' && selector.length === 2
+    if (!loopTarget && !sysTarget) {
+      ctx.warnings.push(`variable-assigner 目标 ${JSON.stringify(selector)} 不是 sys.* 工作流变量或当前循环变量，已跳过`)
       continue
     }
     const name = selector[1]
@@ -902,7 +1005,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
   const idMap = new Map<string, string>()
   const usedIds = new Set<string>()
   const startIds = new Set<string>()
-  const iterationStartRawIds = new Set<string>()
+  const containerStartRawIds = new Set<string>()
   const ctx: ImportRefContext = { idMap, startIds, warnings }
   const environmentVariables = convertDifyEnvironmentVariables(workflowRoot?.environment_variables, warnings)
 
@@ -921,8 +1024,13 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
       ?? asString(data.iteration_id)
       ?? asString(data.loop_id)
       ?? ''
-    if (difyType === 'iteration-start' || difyType === 'custom-iteration-start') {
-      if (rawId !== '') iterationStartRawIds.add(rawId)
+    if (
+      difyType === 'iteration-start'
+      || difyType === 'custom-iteration-start'
+      || difyType === 'loop-start'
+      || difyType === 'custom-loop-start'
+    ) {
+      if (rawId !== '') containerStartRawIds.add(rawId)
       continue
     }
     const kind = DIFY_TYPE_TO_KIND[difyType]
@@ -946,6 +1054,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
   if (parsed.length === 0) {
     throw new DifyDslError('Dify DSL 中没有本插件支持的节点', 'DIFY_DSL_NO_SUPPORTED_NODES')
   }
+  const loopRawIds = new Set(parsed.filter((entry) => entry.kind === 'loop').map((entry) => entry.rawId))
 
   // Iteration bodies: Dify stores body children in the same node list with a
   // parentId (plus legacy iteration_id); edges from the synthetic
@@ -958,12 +1067,14 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
     children.push(entry)
     childrenByRawParent.set(entry.rawParentId, children)
   }
-  const iterationBodyOrders = new Map<string, string[]>()
+  const containerBodyOrders = new Map<string, string[]>()
   for (const entry of parsed) {
-    if (entry.kind !== 'iteration') continue
+    if (entry.kind !== 'iteration' && entry.kind !== 'loop') continue
+    const containerLabel = entry.kind === 'loop' ? '循环' : '迭代'
+    const startLabel = entry.kind === 'loop' ? 'loop-start' : 'iteration-start'
     const children = childrenByRawParent.get(entry.rawId) ?? []
     if (children.length === 0) {
-      warnings.push(`迭代节点「${entry.data.title || entry.id}」没有子步骤；导入后需在 Studio 添加步骤`)
+      warnings.push(`${containerLabel}节点「${entry.data.title || entry.id}」没有子步骤；导入后需在 Studio 添加步骤`)
       continue
     }
     const childRole = new Set(children.map((child) => child.rawId))
@@ -989,7 +1100,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
     if (startTargets.size === 1) {
       first = [...startTargets][0]
     } else if (startTargets.size > 1) {
-      warnings.push(`迭代节点「${entry.data.title || entry.id}」的 iteration-start 有多个后继；分支迭代体不保留，按节点顺序导入线性子步骤`)
+      warnings.push(`${containerLabel}节点「${entry.data.title || entry.id}」的 ${startLabel} 有多个后继；分支${containerLabel}体不保留，按节点顺序导入线性子步骤`)
     }
     if (!first) {
       first = children.find((child) => (incoming.get(child.rawId) ?? []).length === 0)?.rawId
@@ -1005,7 +1116,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
       const next = [...new Set(outgoing.get(current) ?? [])]
       if (next.length > 1) {
         branched = true
-        warnings.push(`迭代节点「${entry.data.title || entry.id}」的子步骤存在分支；仅按第一条出线顺序导入，请检查`)
+        warnings.push(`${containerLabel}节点「${entry.data.title || entry.id}」的子步骤存在分支；仅按第一条出线顺序导入，请检查`)
         current = next[0]
       } else {
         current = next[0]
@@ -1014,11 +1125,11 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
     const unreachable = children.filter((child) => !visited.has(child.rawId))
     if (unreachable.length > 0) {
       if (!branched) {
-        warnings.push(`迭代节点「${entry.data.title || entry.id}」有 ${unreachable.length} 个子步骤不在主链路上；已按节点顺序追加为线性步骤`)
+        warnings.push(`${containerLabel}节点「${entry.data.title || entry.id}」有 ${unreachable.length} 个子步骤不在主链路上；已按节点顺序追加为线性步骤`)
       }
       for (const child of unreachable) order.push(child.rawId)
     }
-    iterationBodyOrders.set(entry.rawId, order.map((rawId) => idMap.get(rawId) ?? rawId))
+    containerBodyOrders.set(entry.rawId, order.map((rawId) => idMap.get(rawId) ?? rawId))
   }
 
   // Pass 2: convert each node's data (references need the full id/start map).
@@ -1591,6 +1702,33 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         }
         break
       }
+      case 'loop': {
+        const rawCount = asFiniteNumber(entry.data.loop_count)
+        let loopCount = 10
+        if (rawCount === undefined) {
+          if (entry.data.loop_count !== undefined) {
+            warnings.push(`循环节点「${entry.data.title || entry.id}」的 loop_count 不是数字，已按 10 导入`)
+          }
+        } else {
+          if (!Number.isInteger(rawCount) || rawCount < 1 || rawCount > STUDIO_LOOP_MAX_COUNT) {
+            warnings.push(`循环节点「${entry.data.title || entry.id}」的 loop_count=${String(rawCount)} 超出 1–${STUDIO_LOOP_MAX_COUNT} 或不是整数，已限制`)
+          }
+          loopCount = Math.min(STUDIO_LOOP_MAX_COUNT, Math.max(1, Math.floor(rawCount)))
+        }
+        nodeData.loopCount = loopCount
+        nodeData.loopVariables = convertDifyLoopVariables(entry.data.loop_variables, ctx)
+        nodeData.breakConditions = convertDifyLoopBreakConditions(entry.data.break_conditions, ctx)
+        nodeData.breakLogic = entry.data.logical_operator === 'or' ? 'or' : 'and'
+        if (entry.data.error_handle_mode !== undefined && entry.data.error_handle_mode !== null) {
+          warnings.push(`循环节点「${entry.data.title || entry.id}」的 error_handle_mode 不受支持，已忽略`)
+        }
+        nodeData.bodyOrder = containerBodyOrders.get(entry.rawId) ?? []
+        if (nodeData.bodyOrder.length === 0) {
+          warnings.push(`循环节点「${entry.data.title || entry.id}」没有子步骤；导入后需在 Studio 添加步骤`)
+        }
+        warnings.push(`循环节点「${entry.data.title || entry.id}」仅迁移线性子步骤；条件分支、嵌套循环/迭代等结构不会完整保留`)
+        break
+      }
       case 'iteration': {
         const rawSelector = Array.isArray(entry.data.iterator_selector)
           ? entry.data.iterator_selector.filter((part): part is string => typeof part === 'string')
@@ -1611,7 +1749,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         } else {
           warnings.push(`迭代节点「${entry.data.title || entry.id}」缺少 output_selector，导入后需选择输出步骤`)
         }
-        nodeData.bodyOrder = iterationBodyOrders.get(entry.rawId) ?? []
+        nodeData.bodyOrder = containerBodyOrders.get(entry.rawId) ?? []
         if (nodeData.bodyOrder.length === 0) {
           warnings.push(`迭代节点「${entry.data.title || entry.id}」没有子步骤；导入后需在 Studio 添加步骤`)
         }
@@ -1733,7 +1871,10 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
       case 'variable-assigner': {
         const items = entry.data.items
         if (Array.isArray(items)) {
-          nodeData.assignments = convertAssignerItems(items, ctx)
+          const loopParent = entry.rawParentId !== '' && loopRawIds.has(entry.rawParentId)
+            ? entry.rawParentId
+            : undefined
+          nodeData.assignments = convertAssignerItems(items, ctx, loopParent)
         } else if (isRecord(entry.data.advanced_settings)) {
           warnings.push('variable-assigner 使用新的 advanced_settings 格式，仅支持旧的 items 格式，赋值列表为空')
         }
@@ -1870,8 +2011,8 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
     if (!isRecord(rawEdge)) continue
     const rawSource = asString(rawEdge.source) ?? ''
     const rawTarget = asString(rawEdge.target) ?? ''
-    if (iterationStartRawIds.has(rawSource) || iterationStartRawIds.has(rawTarget)) {
-      // Synthetic iteration-start edges are represented by bodyOrder in Studio.
+    if (containerStartRawIds.has(rawSource) || containerStartRawIds.has(rawTarget)) {
+      // Synthetic iteration/loop-start edges are represented by bodyOrder in Studio.
       continue
     }
     const sourceParent = rawParentByRawId.get(rawSource)
@@ -2040,7 +2181,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
 
 interface DifyNodeDraft {
   id: string
-  type: 'custom' | 'custom-iteration-start'
+  type: 'custom' | 'custom-iteration-start' | 'custom-loop-start' | 'custom-simple'
   position: { x: number; y: number }
   data: Record<string, unknown>
   parentId?: string
@@ -2078,6 +2219,19 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
     usedDifyIds.add(candidate)
     iterationStartIds.set(node.id, candidate)
   }
+  const loopStartIds = new Map<string, string>()
+  for (const node of normalized.workflow.graph.nodes) {
+    if (node.type !== 'loop') continue
+    let candidate = `loop_start_${node.id}`
+    let suffix = 2
+    while (usedDifyIds.has(candidate)) {
+      candidate = `loop_start_${node.id}_${suffix}`
+      suffix += 1
+    }
+    usedDifyIds.add(candidate)
+    loopStartIds.set(node.id, candidate)
+  }
+  const exportNodeById = new Map(normalized.workflow.graph.nodes.map((node) => [node.id, node]))
   for (const node of normalized.workflow.graph.nodes) {
     const beforeCount = nodes.length
     const data = node.data
@@ -2373,13 +2527,24 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         break
       }
       case 'variable-assigner': {
+        const parentLoop = node.containerId ? exportNodeById.get(String(node.containerId)) : undefined
+        const loopLabels = new Set(
+          parentLoop?.type === 'loop'
+            ? (parentLoop.data.loopVariables ?? []).map((variable) => variable.label)
+            : [],
+        )
+        const targetOf = (name: string): string[] => (
+          parentLoop?.type === 'loop' && loopLabels.has(name)
+            ? [parentLoop.id, name]
+            : ['sys', name]
+        )
         const items = (Array.isArray(data.assignments) ? data.assignments : []).map((assignment) => {
           const value = assignment.value ?? ''
           // refToSelector only matches when the whole value is exactly one reference.
           const selector = refToSelector(value)
           if (selector) {
             return {
-              variable_selector: ['sys', assignment.name],
+              variable_selector: targetOf(assignment.name),
               input_type: 'variable',
               value: selector.join('.'),
               value_selector: selector,
@@ -2390,7 +2555,7 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
             warnings.push(`变量赋值「${assignment.name}」的值混有常量与引用；Dify 只能导出单一来源，已按常量文本导出`)
           }
           return {
-            variable_selector: ['sys', assignment.name],
+            variable_selector: targetOf(assignment.name),
             input_type: 'constant',
             value,
             value_type: 'string',
@@ -2402,7 +2567,7 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
           position: { x: node.position.x, y: node.position.y },
           data: { ...base, items },
         })
-        warnings.push(`变量赋值节点「${data.title || node.id}」导出为 sys.* 工作流变量（Dify 旧版 items 格式）`)
+        warnings.push(`变量赋值节点「${data.title || node.id}」导出为变量赋值（Dify 旧版 items 格式）：工作流变量使用 sys.*，循环变量使用循环节点选择器`)
         break
       }
       case 'tool': {
@@ -2426,6 +2591,80 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
           },
         })
         warnings.push(`工具节点「${data.title || node.id}」导出为占位 Dify tool 节点：DSH Agent 的任务 Prompt、preset、工作目录、工具提示与模型覆盖不会回写；Dify 侧需重新选择真实工具并配置参数/凭据，否则无法运行；Dify tool 节点导入仍会被跳过`)
+        break
+      }
+      case 'loop': {
+        const loopVariables = (data.loopVariables ?? []).map((variable, index) => {
+          let value: unknown = variable.value
+          if (variable.valueType === 'constant') {
+            if (variable.varType === 'number') {
+              const parsed = Number(variable.value)
+              value = Number.isFinite(parsed) ? parsed : variable.value
+            } else if (variable.varType === 'boolean') {
+              value = variable.value === 'true'
+            } else if (variable.varType === 'object' || variable.varType.startsWith('array[')) {
+              try {
+                value = JSON.parse(variable.value)
+              } catch {
+                warnings.push(`循环节点「${data.title || node.id}」的循环变量「${variable.label}」常量不是合法 JSON，已按文本导出`)
+                value = variable.value
+              }
+            }
+          } else {
+            const selector = refToSelector(variable.value)
+            if (selector) value = selector
+            else {
+              warnings.push(`循环节点「${data.title || node.id}」的循环变量「${variable.label}」不是单一引用，Dify 侧需重新绑定初值`)
+              value = []
+            }
+          }
+          return {
+            id: `loop-var-${node.id}-${index + 1}`,
+            label: variable.label,
+            var_type: variable.varType,
+            value_type: variable.valueType,
+            value,
+          }
+        })
+        const breakConditions = (data.breakConditions ?? []).map((condition, index) => {
+          const selector = refToSelector(condition.left ?? '')
+          if (!selector) {
+            warnings.push(`循环节点「${data.title || node.id}」第 ${index + 1} 个终止条件的左值不是单一引用，导出后缺少 variable_selector`)
+          }
+          if (hasReference(condition.right ?? '')) {
+            warnings.push(`循环节点「${data.title || node.id}」第 ${index + 1} 个终止条件的右值含变量引用；Dify 右值按常量文本导出`)
+          }
+          return {
+            id: `loop-break-${node.id}-${index + 1}`,
+            varType: 'string',
+            ...(selector ? { variable_selector: selector } : {}),
+            comparison_operator: STUDIO_OPERATOR_TO_DIFY[condition.operator] ?? '=',
+            value: convertExportText(condition.right ?? ''),
+          }
+        })
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            start_node_id: loopStartIds.get(node.id) ?? '',
+            loop_count: data.loopCount ?? 10,
+            logical_operator: data.breakLogic === 'or' ? 'or' : 'and',
+            loop_variables: loopVariables,
+            break_conditions: breakConditions,
+          },
+        })
+        warnings.push(`循环节点「${data.title || node.id}」导出为 Dify loop：仅支持线性子步骤；子步骤写入 parentId 并生成 loop-start 顺序连线，Dify 侧需核对循环变量类型与条件`)
+        break
+      }
+      case 'loop-end': {
+        nodes.push({
+          id: node.id,
+          type: 'custom-simple',
+          position: { x: node.position.x, y: node.position.y },
+          data: { ...base },
+        })
         break
       }
       case 'iteration': {
@@ -2786,21 +3025,30 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         }
       }
       if (node.containerId) {
+        const parent = exportNodeById.get(String(node.containerId))
         for (let index = beforeCount; index < nodes.length; index += 1) {
           const draft = nodes[index]
           draft.parentId = node.containerId
-          draft.data = {
-            ...draft.data,
-            iteration_id: node.containerId,
-            isInIteration: true,
-          }
+          draft.data = parent?.type === 'loop'
+            ? {
+                ...draft.data,
+                loop_id: node.containerId,
+                isInLoop: true,
+                isInIteration: false,
+              }
+            : {
+                ...draft.data,
+                iteration_id: node.containerId,
+                isInIteration: true,
+                isInLoop: false,
+              }
         }
       }
     }
 
-  // Synthetic iteration-start nodes and the linear body edge chain. Studio
-  // stores bodyOrder explicitly; Dify stores the same order as child edges.
-  const generatedIterationEdges: Array<{
+  // Synthetic iteration/loop-start nodes and the linear body edge chains.
+  // Studio stores bodyOrder explicitly; Dify stores the same order as child edges.
+  const generatedContainerEdges: Array<{
     id: string
     source: string
     target: string
@@ -2829,8 +3077,39 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       const childId = body[index]
       if (!iterationChildById.has(childId)) continue
       const source = index === 0 ? startId : body[index - 1]
-      generatedIterationEdges.push({
+      generatedContainerEdges.push({
         id: `iter-edge-${node.id}-${index}-${source}-${childId}`,
+        source,
+        target: childId,
+        sourceHandle: 'source',
+        targetHandle: 'target',
+      })
+    }
+  }
+  for (const node of normalized.workflow.graph.nodes) {
+    if (node.type !== 'loop') continue
+    const startId = loopStartIds.get(node.id)
+    if (!startId) continue
+    nodes.push({
+      id: startId,
+      type: 'custom-loop-start',
+      position: { x: node.position.x + 24, y: node.position.y + 24 },
+      parentId: node.id,
+      data: {
+        type: 'loop-start',
+        title: '循环开始',
+        loop_id: node.id,
+        isInLoop: true,
+        isInIteration: false,
+      },
+    })
+    const body = node.data.bodyOrder ?? []
+    for (let index = 0; index < body.length; index += 1) {
+      const childId = body[index]
+      if (!iterationChildById.has(childId)) continue
+      const source = index === 0 ? startId : body[index - 1]
+      generatedContainerEdges.push({
+        id: `loop-edge-${node.id}-${index}-${source}-${childId}`,
         source,
         target: childId,
         sourceHandle: 'source',
@@ -2847,7 +3126,7 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       sourceHandle: edge.sourceHandle ?? 'out',
       targetHandle: edge.targetHandle ?? 'in',
     })),
-    ...generatedIterationEdges,
+    ...generatedContainerEdges,
   ]
 
   const exportedEnvironmentVariables = exportDifyEnvironmentVariables(normalized.workflow.environmentVariables ?? [])
@@ -2863,6 +3142,6 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       graph: { nodes, edges },
     },
   }
-  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier、parameter-extractor、variable-aggregator、document-extractor 与 list-operator 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；Dify tool 节点导入仍跳过；Studio 工具节点导出为占位 Dify tool 节点、Studio Agent 导出为占位 Dify agent 节点（均需在 Dify 侧重新配置工具与凭据）；迭代仅导出线性子步骤（迭代体分支/嵌套不完整保留），循环等节点仍不支持；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
+  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier、parameter-extractor、variable-aggregator、document-extractor 与 list-operator 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；Dify tool 节点导入仍跳过；Studio 工具节点导出为占位 Dify tool 节点、Studio Agent 导出为占位 Dify agent 节点（均需在 Dify 侧重新配置工具与凭据）；迭代与循环仅导出线性子步骤（体分支/嵌套不完整保留）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
   return { dsl, warnings }
 }

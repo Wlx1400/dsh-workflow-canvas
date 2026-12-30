@@ -60,6 +60,7 @@ function parseItems(raw: string): unknown[] {
 
 function addUsage(total: ModelCallUsage, next: ModelCallUsage | undefined): void {
   if (!next) return
+  if (next.inputTokens === undefined && next.outputTokens === undefined && next.totalTokens === undefined) return
   total.inputTokens = (total.inputTokens ?? 0) + (next.inputTokens ?? 0)
   total.outputTokens = (total.outputTokens ?? 0) + (next.outputTokens ?? 0)
   total.totalTokens = (total.totalTokens ?? 0)

@@ -1,4 +1,4 @@
-# 文档提取器（Document Extractor）
+﻿# 文档提取器（Document Extractor）
 
 文档提取器读取本地文档并把内容转换为文本，供下游 LLM、模板或输出节点使用。本插件没有文件变量/上传模型，因此输入改为**本地路径或路径数组**的模板，而不是文件选择器。
 
@@ -97,7 +97,7 @@ PDF 与 Office 提取调用 DSH 自带 Python 运行时中的固定辅助脚本�
 
 ## 验证
 
-- 自动化：`tests/document-extractor-smoke.mjs` 覆盖文本/BOM/UTF-16/GB18030、JSON/YAML/CSV/TSV/properties、多文件数组、空输入、错误路径、PDF/DOCX/XLSX/PPTX 真实提取、默认来源和持久化。该套件已纳入 `npm run check`（29 个 smoke + 客户端 smoke）。在缺少 DSH Python 库的环境中，PDF/Office 用例会跳过并打印说明。
+- 自动化：`tests/document-extractor-smoke.mjs` 覆盖文本/BOM/UTF-16/GB18030、JSON/YAML/CSV/TSV/properties、多文件数组、空输入、错误路径、PDF/DOCX/XLSX/PPTX 真实提取、默认来源和持久化。该套件已纳入 `npm run check`（30 个 smoke + 客户端 smoke）。在缺少 DSH Python 库的环境中，PDF/Office 用例会跳过并打印说明。
 - DSL：`tests/dify-dsl-smoke.mjs` 覆盖 `variable_selector`、`is_array_file`、`sys.files` 与往返 warning。
 - 真实 DSH：临时工作流「开始（5 个路径的 JSON 数组）→ 文档提取 → 输出」：
   - 输入包含 `hello.txt`、`sample.pdf`、`sample.docx`、`sample.xlsx`、`sample.pptx`；

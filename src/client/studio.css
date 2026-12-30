@@ -1392,6 +1392,79 @@
   color: var(--wfc-accent);
 }
 
+.wfc-branch-chip.is-loop {
+  color: var(--wfc-warn);
+}
+
+.wfc-loop-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wfc-loop-editor > .wfc-inspector-hint {
+  margin: 0;
+}
+
+.wfc-loop-variables {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wfc-loop-variable {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  border: 1px solid var(--wfc-border);
+  border-radius: 7px;
+  background: var(--wfc-surface-2);
+}
+
+.wfc-loop-variable-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--wfc-muted);
+  font-size: 10px;
+}
+
+.wfc-loop-variable-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 5px;
+  align-items: end;
+}
+
+.wfc-loop-variable-grid > .wfc-field {
+  margin: 0;
+  min-width: 0;
+}
+
+.wfc-loop-variable-grid > .wfc-field > span {
+  font-size: 10px;
+}
+
+.wfc-loop-variable-grid input,
+.wfc-loop-variable-grid select {
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.wfc-loop-variable-value {
+  grid-column: 1 / -1;
+}
+
+.wfc-loop-editor > .wfc-field > small {
+  display: block;
+  color: var(--wfc-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
 .wfc-classifier-classes > small,
 .wfc-extractor-params > small {
   color: var(--wfc-muted);

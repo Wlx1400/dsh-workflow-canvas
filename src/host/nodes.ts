@@ -8,6 +8,7 @@ import { executeAgentNode } from './agent-node'
 import { executeDocumentExtractor } from './document-extractor'
 import { executeListOperator } from './list-operator'
 import { executeIterationNode } from './iteration'
+import { executeLoopNode } from './loop'
 import { createKnowledgeStore } from './knowledge'
 import { compareValues, resolveTemplate, type TemplateContext } from './template'
 import { buildJinja2Values, renderJinja2Template } from './jinja2'
@@ -675,6 +676,14 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
 
   async iteration(exec) {
     return executeIterationNode(exec)
+  },
+
+  async loop(exec) {
+    return executeLoopNode(exec)
+  },
+
+  async 'loop-end'(exec) {
+    return { text: exec.input, fields: { loop_break: '1' } }
   },
 
   async 'question-classifier'(exec) {

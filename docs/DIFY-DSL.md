@@ -45,8 +45,10 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
 | `knowledge-retrieval` | `knowledge-retrieval` | `knowledgeBaseId: ''`（Dify dataset_ids 无法映射，需重绑并 warning）；`query: '{{input}}'`（selector 非 `['sys','query']`/空时 warning）；`topK` 取 `multiple_retrieval_config.top_k` 或 `single_retrieval_config.top_k`（clamp 1–10）；`scoreThreshold` 取对应 `score_threshold`；reranking/weights 等忽略并 warning | `dataset_ids: []`、`query_variable_selector: ['sys','query']`、`retrieval_mode: 'multiple'`、`multiple_retrieval_config: {top_k, score_threshold, reranking_enable:false, reranking_mode:null, weights:null}` | 本地知识库与 Dify 数据集不互通（需重绑）；自定义查询模板不保留；reranking/weights/多知识库选择 |
 | `end` | `end` | `outputs` 映射为命名输出变量：`variable` → `name`、`value_selector` → 模板引用、`value_type` → 类型；非法变量名、重复名称、缺少或无法映射的选择器按项 warning 后跳过 | `outputs` 由输出变量生成（`variable` / `value_selector` / `value_type`）；无输出变量时为空数组；非单一引用无法导出为选择器，逐项 warning 忽略 | 非单一引用/复杂表达式的输出只能保留在 Studio 工作流中 |
 | `iteration` | `iteration` | 读取 `iteration` 字段与子节点：`parentId`/`data.iteration_id` → `containerId`；跳过合成的 `iteration-start`；子节点间边消费为 `bodyOrder`（顶层仅保留迭代节点入/出线）；`iterator_selector`→`iteratorSource`（`sys.query`/开始变量→`{{input}}`）；`output_selector`→`outputNodeId`+`outputField`；`is_parallel`/`parallel_nums`/`error_handle_mode`/`flatten_output` 直接映射；`iterator_input_type`/`output_type` 存入节点元数据 | `start_node_id`（新生成 `iter_start_<id>`）、`iterator_selector`、`output_selector`、`iterator_input_type`/`output_type`、`is_parallel`、`parallel_nums`、`error_handle_mode`、`flatten_output`；子步骤按普通节点导出并加 `parentId`、`data.iteration_id`、`data.isInIteration`；另生成 `iteration-start` 子节点与顺序子连线 | 仅线性子步骤：迭代体内的分支、问题分类器、嵌套迭代/循环及显式连线不支持；含不支持子节点时导入失败（`DIFY_DSL_INVALID`），分支子节点会被线性化并 warning；输入/输出类型元数据缺失时导出按 `array[string]` 占位；Studio 的 `{{input}}` 输入导出为 `sys.query`，Dify 侧需绑真实数组变量 |
+| `loop` | `loop` | 读取 `loop_count`（1–100，越界/非整数保留并 warning 后钳制）、`loop_variables`（名称、8 种类型、常量/变量初值）、`break_conditions`（最多 20 条，左值必须为单一引用）、`logical_operator`；跳过合成的 `loop-start`；以 `parentId`/`loop_id` 收集循环体子节点，子节点间边消费为线性 `bodyOrder`；`loop-end` 子步骤映射为内部步骤；`sub_variable_condition`、`error_handle_mode` 忽略并 warning | `start_node_id`（新生成 `loop_start_<id>`）、`loop_count`、`loop_variables`、`break_conditions`、`logical_operator`；子步骤按普通节点导出并加 `parentId`、`data.loop_id`、`data.isInLoop`、`data.isInIteration:false`；另生成 `custom-loop-start`（`data.type:'loop-start'`）子节点与顺序子连线 | 仅线性子步骤：循环体内的分支、嵌套循环/迭代及显式连线不支持，分支结构线性化并 warning，含不支持子节点时导入可能失败；`break_conditions` 仅支持左值单引用、右值按常量文本，`sub_variable_condition` 不迁移；`loop_round`/`loop_index`/`completed_reason` 为 Studio 扩展，不导出；`variable-assigner` 目标需为 `sys.*` 或当前循环变量；循环变量初值导出为单引用。详见 [LOOP-NODE.md](./LOOP-NODE.md) |
+| `loop-end`（Studio 内部步骤） | `loop-end`（不在节点面板） | 作为循环体的内部步骤导入（也可识别 Dify 数据中 `type:'loop-end'` 的 `custom` 节点）；导出为 `custom-simple` 占位节点 | `custom-simple`，保留节点 id/title/位置，`data.type:'loop-end'` 位于循环体内 | Dify 没有独立的 loop-end 语义；导出后的占位步骤需在 Dify 侧改用 `break_conditions` 或人工调整才能保持提前跳出行为；在循环体之外不合法 |
 | `tool` | `tool`（仅 Studio→Dify 占位导出） | **跳过**：Dify 工具市场/凭据/参数 Schema 无法安全迁移为 DSH Agent 桥接；删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 占位 Dify `tool`：`provider_id:'dsh-agent'`、`provider_type:'builtin'`、`provider_name:'DSH Agent'`、`tool_name:'agent'`、`tool_label:'DSH Agent (placeholder)'`、空 `tool_parameters`/`tool_configurations`、`tool_node_version:'2'`；保留已启用的错误处理；Prompt/preset/cwd/工具提示/模型覆盖不回写，Dify 侧需重配 | Dify 工具运行时、工具市场、凭据、参数 Schema、文件/JSON 输出、可运行往返 |
-| 其他（`agent-v2`/循环/人工输入/trigger…） | — | **跳过**：删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 不产生 | 整个节点语义 |
+| 其他（`agent-v2`/人工输入/trigger…） | — | **跳过**：删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 不产生 | 整个节点语义 |
 
 `assigner`（variable-assigner 的旧别名）也被接受。
 
@@ -63,6 +65,8 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
 > **工具节点**：DSH 中通过真实 Agent 工具循环运行，不是 Dify provider/tool 调用；Dify `tool` 导入跳过，Studio 工具节点导出为不可运行的 `tool` 占位。详见 [TOOL-NODE.md](./TOOL-NODE.md)。
 
 > **迭代节点**：仅迁移线性顺序子步骤；Dify 的 `iteration-start` 是合成节点（导入时跳过，导出时生成），子步骤归属与顺序通过 `parentId`、`iteration_id` 与子连线表达。分支/嵌套/循环迭代体不完整支持，详见 [ITERATION-NODE.md](./ITERATION-NODE.md)。
+
+> **循环节点**：仅迁移线性顺序子步骤；Dify 的 `loop-start` 是合成节点（导入时跳过，导出时生成），子步骤归属通过 `parentId`/`loop_id` 表达，循环变量与 break 条件双向映射；`loop-end` 是 Studio 内部步骤，导出为 `custom-simple` 占位。分支/嵌套不完整支持，详见 [LOOP-NODE.md](./LOOP-NODE.md)。
 
 > **错误处理（Block C）**：`llm`/`code`/`http-request`/`agent` 的 `retry_config`（`retry_enabled` 或旧 `enabled`、`max_retries`、`retry_interval`、`exponential_backoff`）、`error_strategy`（`default-value`/`fail-branch`）与 `default_value[]` 双向映射；Studio 工具节点导出时保留同样的错误处理字段（Dify `tool` 导入仍跳过）。HTTP 默认值键 `body`/`status_code`/`headers` ↔ 插件 `text`/`status`/`headers`，默认值类型保留、运行时按文本处理。`fail-branch` 出线保留；详见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)。
 
@@ -123,6 +127,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 13. **上下文与引用差异**：`context` 文本注入与 LLM `citations` 字段已实现（见 [CONTEXT-CITATIONS.md](./CONTEXT-CITATIONS.md)）；`citations` 来自被引用知识检索节点的 `sources`，不是 Dify 的 `retriever_resources` SSE 事件；不支持文件/图片/对象数组上下文；知识检索 `dataset_ids` 仍需重绑；Jinja2 消息不自动替换 `{{#context#}}`。
 14. **视觉差异**：LLM `vision.enabled`/`configs.detail` 双向映射；DSH 使用本地图片路径经附件服务发送图片，Dify 启动文件变量/运行前上传/文件选择器不迁移（导入 warning，导出使用 `['sys','files']` 选择器占位并 warning）；仅支持图片，不支持通用文件/文档内容块；`detail` 不影响 DSH 运行时（见 [VISION.md](./VISION.md)）。
 15. **迭代差异**：Dify iteration 的任意子图无法完整迁移，Studio 仅支持线性普通子步骤；分支迭代体导入时会线性化（含 `if-else`/问题分类器等不支持子节点时校验失败）；嵌套迭代/循环及显式 body 连线不保留；`iterator_selector` 映射为 JSON 数组文本模板，`sys.query`/开始变量导出为 `sys.query` 占位；输入/输出数组类型只作元数据，缺失时导出为 `array[string]`；子步骤以文本/JSON 读取字段，子节点实时流式事件不逐条发送；真实运行中迭代调度、错误策略与 Dify 行为可能不同。详见 [ITERATION-NODE.md](./ITERATION-NODE.md)。
+16. **循环差异**：Dify loop 的任意子图无法完整迁移，Studio 仅支持线性普通子步骤或 `loop-end`；分支循环体会被线性化，含 `if-else`/问题分类器等不支持子节点时导入可能失败；嵌套循环/迭代与显式 body 连线不保留；`sub_variable_condition`、`error_handle_mode` 不导入；循环变量初值仅支持常量或单一引用；`loop_round`/`loop_index`/`completed_reason` 与 Studio 的 `loop-end` 提前跳出属于本地扩展，导出后 Dify 侧需改用 `break_conditions` 并核对循环变量类型/条件；循环节点不做首轮前终止预检。详见 [LOOP-NODE.md](./LOOP-NODE.md)。
 
 ## 测试
 
@@ -132,7 +137,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 node tests/dify-dsl-smoke.mjs
 ```
 
-覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径；retry_config/exponential_backoff、error_strategy、default_value、fail-branch 出线、HTTP 默认值键/类型映射（Block C）；环境变量 LLM 类型与 model_selector 往返、非 LLM 类型/未知参数的 warning（Block E）；Jinja2 消息 `edition_type`/`jinja2_text` 与 `prompt_config.jinja2_variables` 往返、缺失 selector 的 warning（Block F 部分）；LLM `context.variable_selector` 与知识检索 `result` 往返、启用但缺少上下文占位符的 warning（Block D）；LLM `vision` 启用/detail 往返、文件变量选择器不迁移的 warning（Block F 视觉部分）；Studio 工具节点占位导出字段、错误处理透传与 warning；迭代节点导入（`iteration-start`/`parentId`/body 边消费）、字段映射、导出合成 start 与顺序边、warning 与往返。
+覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径；retry_config/exponential_backoff、error_strategy、default_value、fail-branch 出线、HTTP 默认值键/类型映射（Block C）；环境变量 LLM 类型与 model_selector 往返、非 LLM 类型/未知参数的 warning（Block E）；Jinja2 消息 `edition_type`/`jinja2_text` 与 `prompt_config.jinja2_variables` 往返、缺失 selector 的 warning（Block F 部分）；LLM `context.variable_selector` 与知识检索 `result` 往返、启用但缺少上下文占位符的 warning（Block D）；LLM `vision` 启用/detail 往返、文件变量选择器不迁移的 warning（Block F 视觉部分）；Studio 工具节点占位导出字段、错误处理透传与 warning；迭代节点导入（`iteration-start`/`parentId`/body 边消费）、字段映射、导出合成 start 与顺序边、warning 与往返；循环节点导入（`loop-start`/`loop_id`/body 边消费、`loop_variables`/`break_conditions`/`logical_operator`、循环目标赋值）、导出合成 loop-start 与顺序边、`loop-end` 占位导出、warning 与往返。
 
 ## Host / Client 集成（2026-12-28，lead 接入）
 
@@ -159,7 +164,15 @@ node tests/dify-dsl-smoke.mjs
 
 - Dify `iteration` → Studio `iteration`：`parentId`（兼容 `data.iteration_id`/`data.container_id`）→ `containerId`；`iteration-start` 合成子节点被跳过，其出边用于确定子步骤起点；迭代体子节点之间的边被消费为线性 `bodyOrder`，不作为 Studio 顶层边保留。`iterator_selector` → `iteratorSource`；`output_selector` → `outputNodeId` + `outputField`；并行/错误模式/拍平/类型元数据直接映射。`bodyOrder` 的主链路按迭代起始边、子节点出边顺序推导，分支/不可达子节点会 warning 后按线性顺序补齐。
 - Studio `iteration` → Dify `iteration`：写入上述字段，并新生成 `iter_start_<id>` 合成 `iteration-start` 子节点（`type: custom-iteration-start`，`data.type: iteration-start`）；每个子步骤按普通节点导出并附加 `parentId`、`data.iteration_id`、`data.isInIteration`；生成 `iteration-start → 第一子步骤 → …` 的顺序边（Dify 风格 `source`/`target` 句柄）。Studio 缺少输入/输出数组类型时按 `array[string]` 占位并 warning；`{{input}}` 来源导出为 `sys.query`，Dify 侧需绑真实数组变量。
-- 该映射仅支持线性顺序迭代体：Dify 迭代体内的 `if-else`、`question-classifier`、嵌套迭代/循环或终端子节点无法完整迁移（导入校验会失败）；分支结构不保留。Dify 的 `loop` 及其它循环结构仍跳过。详见 [ITERATION-NODE.md](./ITERATION-NODE.md)。
+- 该映射仅支持线性顺序迭代体：Dify 迭代体内的 `if-else`、`question-classifier`、嵌套迭代/循环或终端子节点无法完整迁移（导入校验会失败）；分支结构不保留。Dify 的 `loop` 节点见下一节循环节点映射。详见 [ITERATION-NODE.md](./ITERATION-NODE.md)。
+
+## 循环节点映射（2026-12-30 追加）
+
+- Dify `loop` → Studio `loop`：`parentId`（兼容 `data.loop_id`/`data.container_id`）→ `containerId`；`loop-start` 合成子节点被跳过，其出边用于确定循环体起点；循环体子节点之间的边被消费为线性 `bodyOrder`，不作为 Studio 顶层边保留。`loop_count` → `loopCount`（1–100，越界/非整数 warning 后钳制）；`loop_variables` → `loopVariables`（合法且唯一的变量名；8 种类型；常量按类型解析；变量模式仅接受单一选择器）；`break_conditions` → `breakConditions`（最多 20 条；`sub_variable_condition` 忽略并 warning）；`logical_operator` → `breakLogic`；`error_handle_mode` 忽略并 warning。
+- Studio `loop` → Dify `loop`：写入 `start_node_id`（新生成 `loop_start_<id>`）、`loop_count`、`loop_variables`、`break_conditions`、`logical_operator`；每个子步骤按普通节点导出并附加 `parentId`、`data.loop_id`、`data.isInLoop:true`、`data.isInIteration:false`；另生成 `custom-loop-start`（`data.type:'loop-start'`）合成子节点与 `loop-start → 第一子步骤 → …` 的顺序边。循环变量常量按 var_type 写回数字/布尔/JSON；变量模式写唯一 selector；非单一引用 warning 并以空数组占位。
+- Studio 内部步骤 `loop-end` 导出为 Dify `custom-simple` 占位节点，导入时仍识别为 `loop-end`；Dify 没有该步骤的原生提前跳出语义，Dify 侧需改用 `break_conditions` 或人工调整。`loop_round`/`loop_index`/`completed_reason` 属于 Studio 扩展，不导出。
+- 循环体内的 `variable-assigner`：导入时目标选择器可为 `['sys', 名称]` 或 `[父循环 id, 循环变量名]`，后者生成同名赋值；导出时若目标名匹配父循环变量，写为 `[父循环 id, 名称]`，否则写 `['sys', 名称]`。赋值值仍遵循单来源规则（常量文本或单一 selector）。
+- 该映射仅支持线性顺序循环体：Dify 循环体内的 `if-else`、`question-classifier`、嵌套迭代/循环等无法完整迁移（分支结构线性化并 warning，含不支持子节点时导入可能失败）；不支持 `sub_variable_condition`、`error_handle_mode`；不导出 Studio 扩展字段。详见 [LOOP-NODE.md](./LOOP-NODE.md)；`dify-dsl-smoke.mjs` 覆盖循环导入、循环目标赋值、loop-start/loop-end 子节点、导出与往返。
 
 ## Answer 节点映射（2026-12-29 追加）
 

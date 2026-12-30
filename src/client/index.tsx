@@ -32,6 +32,9 @@ import {
   STUDIO_ITERATION_BODY_KINDS,
   STUDIO_ITERATION_ERROR_MODES,
   STUDIO_ITERATION_MAX_PARALLEL,
+  STUDIO_LOOP_BODY_KINDS,
+  STUDIO_LOOP_MAX_COUNT,
+  STUDIO_LOOP_VARIABLE_TYPES,
   STUDIO_LIST_FILE_ENUM_KEYS,
   STUDIO_LIST_FILE_KEYS,
   STUDIO_LIST_FILE_STRING_KEYS,
@@ -59,6 +62,7 @@ import {
   type StudioEnvironmentVariable,
   type StudioErrorStrategy,
   type StudioIterationErrorMode,
+  type StudioLoopVariable,
   type StudioListFilterCondition,
   type StudioListItemType,
   type StudioListOperator,
@@ -240,6 +244,8 @@ const zh = {
   'palette.agent': 'Agent',
   'palette.tool': '工具',
   'palette.iteration': '迭代',
+  'palette.loop': '循环',
+  'palette.loopEnd': '跳出循环',
   'palette.questionClassifier': '问题分类器',
   'palette.parameterExtractor': '参数提取器',
   'palette.aggregator': '变量聚合器',
@@ -587,6 +593,7 @@ const zh = {
   'run.branchTrue': 'true 分支',
   'run.branchFalse': 'false 分支',
   'run.iterationItem': '迭代',
+  'run.loopItem': '循环',
   'palette.section.code': '代码与网络',
   'palette.code': '代码',
   'palette.codeDesc': '运行 Python / JavaScript 片段',
@@ -595,6 +602,7 @@ const zh = {
   'palette.agentDesc': '运行真实 DSH Agent（带工具循环）',
   'palette.toolDesc': '通过 DSH Agent 工具循环完成工具任务',
   'palette.iterationDesc': '对数组的每个元素执行顺序步骤',
+  'palette.loopDesc': '按上限循环执行子步骤，支持循环变量与跳出条件',
   'palette.section.knowledge': '知识库',
   'palette.knowledge': '知识检索',
   'palette.knowledgeDesc': '从本地知识库检索相关文档块',
@@ -728,6 +736,31 @@ const zh = {
   'inspector.iterationItemHint': '子步骤可用变量：{{#nodes.<迭代ID>.item#}} 当前项、{{#nodes.<迭代ID>.index#}} 0 起始索引；第一步的 {{input}} 也是当前项。',
   'inspector.iterationBack': '返回迭代',
   'inspector.iterationChildHint': '正在编辑迭代子步骤；子步骤随迭代节点一起保存，可引用当前项的 item/index。',
+  'inspector.loopBack': '返回循环',
+  'inspector.loopChildHint': '正在编辑循环子步骤；子步骤随循环节点一起保存，可引用当前循环变量与 loop_round。',
+  'inspector.loopCount': '最大循环次数（1–100）',
+  'inspector.loopCountHint': '最多执行的轮数；达到上限时以 loop_completed 结束，可通过终止条件或“跳出循环”步骤提前结束。',
+  'inspector.loopVariables': '循环变量',
+  'inspector.loopVariablesHint': '变量名需为字母/数字/下划线且唯一。常量按类型校验（数字/布尔/对象/数组请填 JSON 文本）；变量模式初值必须是单个引用（如 {{input}} 或 {{#nodes.<id>.<field>#}}）。',
+  'inspector.loopVariableName': '变量名',
+  'inspector.loopVariableType': '类型',
+  'inspector.loopVariableMode': '取值方式',
+  'inspector.loopVariableValue': '初值',
+  'inspector.loopVariableValueConstant': '常量',
+  'inspector.loopVariableValueVariable': '变量引用',
+  'inspector.loopVariableValueHint': '常量：数字/布尔或 JSON；变量引用：如 {{input}}、{{#nodes.start_1.text#}}',
+  'inspector.loopVariableAdd': '+ 添加循环变量',
+  'inspector.loopVariableRemove': '删除变量',
+  'inspector.loopVariableUpdateHint': '循环体内通过 variable-assigner 以同名变量写入新值（如 n = ...）即可更新循环变量；同轮后续步骤立即可见，下一轮继续使用。',
+  'inspector.loopBreak': '循环终止条件',
+  'inspector.loopBreakHint': '每轮结束后检查；按逻辑关系满足时立即结束循环。可用循环变量、子步骤输出或外层引用；首轮开始前不预检。',
+  'inspector.loopBreakAdd': '+ 添加终止条件',
+  'inspector.loopBody': '循环体（顺序步骤）',
+  'inspector.loopBodyHint': '子步骤每轮按顺序执行；加入“跳出循环”后，会在该步骤结束时退出循环，后续步骤不执行。当前仅支持线性普通节点（含 loop-end），不支持条件分支、嵌套循环/迭代或显式子流程连线。',
+  'inspector.loopNoBody': '还没有子步骤；请先添加至少一个步骤。',
+  'inspector.loopEndHint': '这是一个“跳出循环”步骤：执行到它时结束当前轮并跳出循环。只有循环体内可以使用；它不产生新输出，后续步骤不会执行。',
+  'inspector.loopOutputHint': '循环输出：最终循环变量与 loop_round（1 基）组成 JSON 主输出；步骤字段含各变量、loop_round、loop_count、completed_reason、output，以及可用时的 token 字段。',
+  'inspector.loopItemHint': '子步骤变量：{{#nodes.LOOPID.<变量名>#}} 取循环变量，{{#nodes.LOOPID.loop_round#}} 当前轮次（1 基）、{{#nodes.LOOPID.loop_index#}} 当前轮（0 基）。',
   'env.title': '模型变量（环境变量 LLM 类型）',
   'env.subtitle': '多个 LLM 节点可引用同一个变量；修改变量后引用节点共享新模型。当前仅支持 LLM 类型。',
   'env.empty': '还没有模型变量',
@@ -794,6 +827,8 @@ const en: Record<keyof typeof zh, string> = {
   'palette.agent': 'Agent',
   'palette.tool': 'Tool',
   'palette.iteration': 'Iteration',
+  'palette.loop': 'Loop',
+  'palette.loopEnd': 'Break loop',
   'palette.questionClassifier': 'Question Classifier',
   'palette.parameterExtractor': 'Parameter Extractor',
   'palette.aggregator': 'Variable Aggregator',
@@ -1141,6 +1176,7 @@ const en: Record<keyof typeof zh, string> = {
   'run.branchTrue': 'true branch',
   'run.branchFalse': 'false branch',
   'run.iterationItem': 'Iteration',
+  'run.loopItem': 'Loop',
   'palette.section.code': 'Code & network',
   'palette.code': 'Code',
   'palette.codeDesc': 'Run a Python / JavaScript snippet',
@@ -1149,6 +1185,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.agentDesc': 'Run a real DSH agent with a tool loop',
   'palette.toolDesc': 'Complete a tool task through a DSH agent tool loop',
   'palette.iterationDesc': 'Run ordered steps for each array item',
+  'palette.loopDesc': 'Repeat ordered steps up to a limit with loop variables and break conditions',
   'palette.section.knowledge': 'Knowledge',
   'palette.knowledge': 'Knowledge retrieval',
   'palette.knowledgeDesc': 'Retrieve relevant chunks from a local knowledge base',
@@ -1282,6 +1319,31 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.iterationItemHint': 'Child variables: {{#nodes.<iteration-id>.item#}} current item and {{#nodes.<iteration-id>.index#}} 0-based index; the first step also receives the item as {{input}}.',
   'inspector.iterationBack': 'Back to iteration',
   'inspector.iterationChildHint': 'Editing an iteration child step; it is saved with its iteration node and can reference the current item/index.',
+  'inspector.loopBack': 'Back to loop',
+  'inspector.loopChildHint': 'Editing a loop child step; it is saved with its loop node and can reference the current loop variables and loop_round.',
+  'inspector.loopCount': 'Maximum loop count (1–100)',
+  'inspector.loopCountHint': 'Maximum rounds to run. Reaching the limit ends with loop_completed; a break condition or a Break loop step can stop it earlier.',
+  'inspector.loopVariables': 'Loop variables',
+  'inspector.loopVariablesHint': 'Names must be unique identifiers (letters, digits, underscore). Constants are validated by type (number/boolean/object/array use JSON text); variable mode requires a single reference such as {{input}} or {{#nodes.<id>.<field>#}}.',
+  'inspector.loopVariableName': 'Name',
+  'inspector.loopVariableType': 'Type',
+  'inspector.loopVariableMode': 'Mode',
+  'inspector.loopVariableValue': 'Initial value',
+  'inspector.loopVariableValueConstant': 'Constant',
+  'inspector.loopVariableValueVariable': 'Variable reference',
+  'inspector.loopVariableValueHint': 'Constant: number/boolean or JSON; variable reference: e.g. {{input}} or {{#nodes.start_1.text#}}',
+  'inspector.loopVariableAdd': '+ Add loop variable',
+  'inspector.loopVariableRemove': 'Remove variable',
+  'inspector.loopVariableUpdateHint': 'Inside the loop, a variable-assigner that targets the same variable name updates the loop variable; later steps in the same round see it immediately and the next round continues with it.',
+  'inspector.loopBreak': 'Loop termination conditions',
+  'inspector.loopBreakHint': 'Checked after each round; matching the logic stops the loop. Loop variables, child outputs and outer references are available. No pre-round check is performed.',
+  'inspector.loopBreakAdd': '+ Add termination condition',
+  'inspector.loopBody': 'Loop body (ordered steps)',
+  'inspector.loopBodyHint': 'Steps run in order each round. A Break loop step exits the loop when reached; later steps are skipped. Only linear regular nodes (including loop-end) are supported; branches, nested containers and explicit body edges are not.',
+  'inspector.loopNoBody': 'No body steps yet; add at least one step.',
+  'inspector.loopEndHint': 'A Break loop step ends the current round and exits the loop when reached. It is only valid inside a loop and produces no new output; later steps do not run.',
+  'inspector.loopOutputHint': 'The loop output is a JSON object of final loop variables plus loop_round (1-based). Step fields include each variable, loop_round, loop_count, completed_reason and output, plus token fields when available.',
+  'inspector.loopItemHint': 'Child variables: {{#nodes.LOOPID.<name>#}} reads a loop variable; {{#nodes.LOOPID.loop_round#}} is the current 1-based round and {{#nodes.LOOPID.loop_index#}} the 0-based round.',
   'env.title': 'Model variables (LLM environment variables)',
   'env.subtitle': 'Several LLM nodes can reference the same variable; editing it updates all referencing nodes. Only the LLM type is supported for now.',
   'env.empty': 'No model variables yet',
@@ -1330,6 +1392,11 @@ const ITERATION_ERROR_MODE_LABEL_KEYS: Record<StudioIterationErrorMode, keyof ty
   terminated: 'inspector.iterationErrorTerminated',
   'continue-on-error': 'inspector.iterationErrorContinue',
   'remove-abnormal-output': 'inspector.iterationErrorRemove',
+}
+
+const LOOP_KIND_LABEL_KEYS: Record<(typeof STUDIO_LOOP_BODY_KINDS)[number], keyof typeof zh> = {
+  ...ITERATION_KIND_LABEL_KEYS,
+  'loop-end': 'palette.loopEnd',
 }
 
 interface ModelSelection {
@@ -1601,6 +1668,8 @@ interface NodeLabels {
   agent: string
   tool: string
   iteration: string
+  loop: string
+  loopEnd: string
   classifier: string
   extractor: string
   aggregator: string
@@ -1624,6 +1693,8 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   agent: 'var(--dsw-alias-button-info-fill, #4d7cff)',
   tool: 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   iteration: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
+  loop: 'var(--dsw-alias-state-warn-primary, #d99a2b)',
+  'loop-end': 'var(--dsw-alias-state-error-primary, #e5604d)',
   'question-classifier': 'var(--dsw-alias-state-success-primary, #3aa675)',
   'parameter-extractor': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   'variable-aggregator': 'var(--dsw-alias-state-success-primary, #3aa675)',
@@ -1645,6 +1716,8 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   agent: 'AGENT',
   tool: 'TOOL',
   iteration: 'ITER',
+  loop: 'LOOP',
+  'loop-end': 'BREAK',
   'question-classifier': 'QC',
   'parameter-extractor': 'PE',
   'variable-aggregator': 'AGG',
@@ -1718,6 +1791,18 @@ function makeNode(
       errorHandleMode: 'terminated',
       flattenOutput: true,
     }
+  } else if (kind === 'loop') {
+    data = {
+      kind,
+      title: labels.loop,
+      loopCount: 10,
+      loopVariables: [],
+      breakConditions: [],
+      breakLogic: 'and',
+      bodyOrder: [],
+    }
+  } else if (kind === 'loop-end') {
+    data = { kind, title: labels.loopEnd }
   } else if (kind === 'question-classifier') {
     const label = labels.classLabel
     data = {
@@ -1847,6 +1932,12 @@ function nodePreview(data: StudioNodeData): string {
     const mode = data.isParallel ? `并行 ${data.parallelNums ?? 10}` : '串行'
     return `迭代 · ${stepCount} 步 · ${mode}\n${data.iteratorSource?.trim() || '{{input}}'}`
   }
+  if (data.kind === 'loop') {
+    const variables = data.loopVariables ?? []
+    const breaks = data.breakConditions ?? []
+    return `循环 · 最多 ${data.loopCount ?? 10} 轮 · ${variables.length} 变量 · ${breaks.length} 条件\n${variables.map((item) => `${item.label}=${item.valueType === 'variable' ? item.value : item.value || '—'}`).join(' · ') || '无循环变量'}`
+  }
+  if (data.kind === 'loop-end') return '跳出当前循环'
   if (data.kind === 'llm') {
     const messages = effectiveLlmPromptMessages(data)
     const lastUserMessage = [...messages].reverse().find((message) => message.role === 'user')
@@ -2326,6 +2417,8 @@ const nodeTypes = {
   agent: StudioNodeView,
   tool: StudioNodeView,
   iteration: StudioNodeView,
+  loop: StudioNodeView,
+  'loop-end': StudioNodeView,
   'question-classifier': StudioNodeView,
   'parameter-extractor': StudioNodeView,
   'variable-aggregator': StudioNodeView,
@@ -2565,6 +2658,8 @@ function StudioPage({ locale }: StudioPageProps) {
       agent: t('palette.agent'),
       tool: t('palette.tool'),
       iteration: t('palette.iteration'),
+      loop: t('palette.loop'),
+      loopEnd: t('palette.loopEnd'),
       classifier: t('palette.questionClassifier'),
       extractor: t('palette.parameterExtractor'),
       aggregator: t('palette.aggregator'),
@@ -2640,7 +2735,7 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'tool', 'iteration', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'document-extractor', 'list-operator', 'answer', 'end', 'knowledge-retrieval']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'tool', 'iteration', 'loop', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'document-extractor', 'list-operator', 'answer', 'end', 'knowledge-retrieval']
     if (!templateKinds.includes(selectedData.kind)) return []
     const selectedContainerId = selectedNode?.containerId
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
@@ -2703,6 +2798,14 @@ function StudioPage({ locale }: StudioPageProps) {
           refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
         }
       }
+      if (data.kind === 'loop') {
+        for (const variable of data.loopVariables ?? []) {
+          refs.push({ ref: `{{#nodes.${item.id}.${variable.label}#}}`, label: `${title} · ${variable.label}` })
+        }
+        for (const field of ['loop_round', 'loop_count', 'completed_reason', 'output']) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
+        }
+      }
       if (data.kind === 'http') refs.push({ ref: `{{#nodes.${item.id}.status#}}`, label: `${title} · status` })
       if (data.kind === 'llm') refs.push({ ref: `{{#nodes.${item.id}.reasoning_content#}}`, label: `${title} · reasoning_content` })
       if (data.kind === 'llm' && data.context?.enabled) {
@@ -2731,10 +2834,18 @@ function StudioPage({ locale }: StudioPageProps) {
     }
     if (selectedContainerId) {
       const parentTitle = (selectedIterationParentData?.title || selectedContainerId) as string
-      refs.push({ ref: `{{#nodes.${selectedContainerId}.item#}}`, label: `${parentTitle} · item` })
-      refs.push({ ref: `{{#nodes.${selectedContainerId}.index#}}`, label: `${parentTitle} · index` })
+      if (selectedIterationParentData?.kind === 'loop') {
+        for (const variable of selectedIterationParentData.loopVariables ?? []) {
+          refs.push({ ref: `{{#nodes.${selectedContainerId}.${variable.label}#}}`, label: `${parentTitle} · ${variable.label}` })
+        }
+        refs.push({ ref: `{{#nodes.${selectedContainerId}.loop_round#}}`, label: `${parentTitle} · loop_round` })
+        refs.push({ ref: `{{#nodes.${selectedContainerId}.loop_index#}}`, label: `${parentTitle} · loop_index` })
+      } else {
+        refs.push({ ref: `{{#nodes.${selectedContainerId}.item#}}`, label: `${parentTitle} · item` })
+        refs.push({ ref: `{{#nodes.${selectedContainerId}.index#}}`, label: `${parentTitle} · index` })
+      }
     }
-    return refs
+    return refs.filter((item, index, list) => list.findIndex((other) => other.ref === item.ref) === index)
   }, [nodes, selectedData, selectedId, selectedIterationParentData, selectedNode, t])
 
   const liveActiveNode = liveRun
@@ -4270,7 +4381,7 @@ function StudioPage({ locale }: StudioPageProps) {
                     <button
                       type="button"
                       className="wfc-iteration-step-btn"
-                      onClick={() => moveIterationChild(iterationId, String(child.id), -1)}
+                      onClick={() => moveContainerChild(iterationId, String(child.id), -1)}
                       disabled={index === 0}
                       title={t('inspector.iterationMoveUp')}
                       aria-label={t('inspector.iterationMoveUp')}
@@ -4280,7 +4391,7 @@ function StudioPage({ locale }: StudioPageProps) {
                     <button
                       type="button"
                       className="wfc-iteration-step-btn"
-                      onClick={() => moveIterationChild(iterationId, String(child.id), 1)}
+                      onClick={() => moveContainerChild(iterationId, String(child.id), 1)}
                       disabled={index === bodyChildren.length - 1}
                       title={t('inspector.iterationMoveDown')}
                       aria-label={t('inspector.iterationMoveDown')}
@@ -4297,7 +4408,7 @@ function StudioPage({ locale }: StudioPageProps) {
                     <button
                       type="button"
                       className="wfc-iteration-step-btn is-danger"
-                      onClick={() => removeIterationChild(iterationId, String(child.id))}
+                      onClick={() => removeContainerChild(iterationId, String(child.id))}
                     >
                       {t('inspector.iterationRemoveStep')}
                     </button>
@@ -4311,7 +4422,7 @@ function StudioPage({ locale }: StudioPageProps) {
             value=""
             onChange={(event) => {
               const kind = event.target.value as StudioNodeKind
-              if (kind) addIterationChild(iterationId, kind)
+              if (kind) addContainerChild(iterationId, kind)
             }}
           >
             <option value="">{t('inspector.iterationAddStep')}</option>
@@ -4352,6 +4463,292 @@ function StudioPage({ locale }: StudioPageProps) {
           <small>{t('inspector.iterationOutputFieldHint')}</small>
           <small>{t('inspector.iterationOutputHint')}</small>
         </div>
+        <p className="wfc-inspector-hint">{itemHint}</p>
+      </div>
+    )
+  }
+
+  const renderLoopEditor = () => {
+    if (!selectedData || selectedData.kind !== 'loop') return null
+    const loopId = selectedNode?.id ?? ''
+    const loopCount = selectedData.loopCount ?? 10
+    const variables = selectedData.loopVariables ?? []
+    const breakConditions = selectedData.breakConditions ?? []
+    const breakLogic = selectedData.breakLogic ?? 'and'
+    const bodyOrder = selectedData.bodyOrder ?? []
+    const bodyChildren = bodyOrder.map((id) => nodes.find((node) => node.id === id))
+    const updateVariables = (next: StudioLoopVariable[]): void => updateSelectedData({ loopVariables: next })
+    const updateBreakConditions = (next: IfElseCondition[]): void => updateSelectedData({ breakConditions: next })
+    const changeVariable = (index: number, patch: Partial<StudioLoopVariable>): void => {
+      updateVariables(variables.map((item, current) => current === index ? { ...item, ...patch } : item))
+    }
+    const changeType = (index: number, varType: StudioLoopVariable['varType']): void => {
+      const current = variables[index]
+      if (!current) return
+      let value = current.value
+      if (current.valueType === 'constant') {
+        if (varType === 'number') value = /^-?(?:\d+\.?\d*|\.\d+)$/.test(value.trim()) ? value : '0'
+        else if (varType === 'boolean') value = value.trim().toLowerCase() === 'true' ? 'true' : 'false'
+        else if (varType === 'object') value = value.trim().startsWith('{') ? value : '{}'
+        else if (varType.startsWith('array[')) value = value.trim().startsWith('[') ? value : '[]'
+        else if (varType === 'string' && ['0', 'true', 'false', '{}', '[]'].includes(value.trim())) value = ''
+      }
+      changeVariable(index, { varType, value })
+    }
+    const changeMode = (index: number, valueType: StudioLoopVariable['valueType']): void => {
+      const current = variables[index]
+      if (!current) return
+      let value = current.value
+      const reference = /^\{\{\s*(?:input|#[^{}]+#)\s*\}\}$/.test(value.trim())
+      if (valueType === 'variable' && !reference) value = '{{input}}'
+      if (valueType === 'constant' && reference) value = ''
+      changeVariable(index, { valueType, value })
+    }
+    const addVariable = (): void => {
+      if (variables.length >= 20) return
+      const used = new Set(variables.map((item) => item.label))
+      let index = variables.length + 1
+      let label = `var${index}`
+      while (used.has(label)) {
+        index += 1
+        label = `var${index}`
+      }
+      updateVariables([...variables, { label, varType: 'string', valueType: 'constant', value: '' }])
+    }
+    const changeCondition = (index: number, patch: Partial<IfElseCondition>): void => {
+      updateBreakConditions(breakConditions.map((item, current) => current === index ? { ...item, ...patch } : item))
+    }
+    const addBreakCondition = (): void => {
+      if (breakConditions.length >= 20) return
+      const firstVariable = variables[0]?.label
+      updateBreakConditions([...breakConditions, {
+        left: firstVariable ? `{{#nodes.${loopId}.${firstVariable}#}}` : `{{#nodes.${loopId}.loop_round#}}`,
+        operator: 'gte',
+        right: '2',
+      }])
+    }
+    const itemHint = t('inspector.loopItemHint').split('LOOPID').join(loopId)
+    return (
+      <div className="wfc-loop-editor">
+        <label className="wfc-field">
+          <span>{t('inspector.loopCount')}</span>
+          <input
+            type="number"
+            min={1}
+            max={STUDIO_LOOP_MAX_COUNT}
+            step={1}
+            value={loopCount}
+            onChange={(event) => updateSelectedData({
+              loopCount: Math.min(
+                STUDIO_LOOP_MAX_COUNT,
+                Math.max(1, Math.floor(Number(event.target.value) || 1)),
+              ),
+            })}
+          />
+          <small>{t('inspector.loopCountHint')}</small>
+        </label>
+
+        <div className="wfc-field">
+          <span>{t('inspector.loopVariables')}</span>
+          <div className="wfc-loop-variables">
+            {variables.map((variable, index) => (
+              <div className="wfc-loop-variable" key={`${index}-${variable.label}`}>
+                <div className="wfc-loop-variable-head">
+                  <span>#{index + 1}</span>
+                  <button
+                    className="wfc-link-danger"
+                    type="button"
+                    onClick={() => updateVariables(variables.filter((_, current) => current !== index))}
+                  >
+                    {t('inspector.loopVariableRemove')}
+                  </button>
+                </div>
+                <div className="wfc-loop-variable-grid">
+                  <label className="wfc-field">
+                    <span>{t('inspector.loopVariableName')}</span>
+                    <input
+                      value={variable.label}
+                      onChange={(event) => changeVariable(index, { label: event.target.value })}
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="wfc-field">
+                    <span>{t('inspector.loopVariableType')}</span>
+                    <select
+                      value={variable.varType}
+                      onChange={(event) => changeType(index, event.target.value as StudioLoopVariable['varType'])}
+                    >
+                      {STUDIO_LOOP_VARIABLE_TYPES.map((type) => (
+                        <option key={type} value={type}>{type}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="wfc-field">
+                    <span>{t('inspector.loopVariableMode')}</span>
+                    <select
+                      value={variable.valueType}
+                      onChange={(event) => changeMode(index, event.target.value as StudioLoopVariable['valueType'])}
+                    >
+                      <option value="constant">{t('inspector.loopVariableValueConstant')}</option>
+                      <option value="variable">{t('inspector.loopVariableValueVariable')}</option>
+                    </select>
+                  </label>
+                  <label className="wfc-field wfc-loop-variable-value">
+                    <span>{t('inspector.loopVariableValue')}</span>
+                    <input
+                      value={variable.value}
+                      onChange={(event) => changeVariable(index, { value: event.target.value })}
+                      placeholder={variable.valueType === 'variable' ? '{{input}}' : variable.varType.startsWith('array[') ? '[]' : variable.varType === 'object' ? '{}' : variable.varType === 'boolean' ? 'false' : variable.varType === 'number' ? '0' : ''}
+                      spellCheck={false}
+                    />
+                  </label>
+                </div>
+              </div>
+            ))}
+          </div>
+          <button className="wfc-btn" type="button" onClick={addVariable} disabled={variables.length >= 20}>
+            {t('inspector.loopVariableAdd')}
+          </button>
+          <small>{t('inspector.loopVariablesHint')}</small>
+          <small>{t('inspector.loopVariableUpdateHint')}</small>
+        </div>
+
+        <div className="wfc-field">
+          <span>{t('inspector.loopBreak')}</span>
+          <label className="wfc-field">
+            <span>{t('inspector.logic')}</span>
+            <select
+              value={breakLogic}
+              onChange={(event) => updateSelectedData({ breakLogic: event.target.value === 'or' ? 'or' : 'and' })}
+            >
+              <option value="and">{t('inspector.logicAnd')}</option>
+              <option value="or">{t('inspector.logicOr')}</option>
+            </select>
+          </label>
+          {breakConditions.map((condition, index) => (
+            <div className="wfc-condition" key={index}>
+              <div className="wfc-condition-head">
+                <span>{t('inspector.condition')} {index + 1}</span>
+                <button
+                  className="wfc-link-danger"
+                  type="button"
+                  onClick={() => updateBreakConditions(breakConditions.filter((_, current) => current !== index))}
+                >
+                  {t('inspector.remove')}
+                </button>
+              </div>
+              <label className="wfc-field">
+                <span>{t('inspector.conditionLeft')}</span>
+                <input
+                  value={condition.left}
+                  onChange={(event) => changeCondition(index, { left: event.target.value })}
+                  placeholder="{{#nodes.loop_1.n#}}"
+                  spellCheck={false}
+                />
+              </label>
+              <label className="wfc-field">
+                <span>{t('inspector.conditionOperator')}</span>
+                <select
+                  value={condition.operator}
+                  onChange={(event) => changeCondition(index, { operator: event.target.value as ComparisonOperator })}
+                >
+                  {COMPARISON_OPERATORS.map((operator) => (
+                    <option key={operator} value={operator}>{t(`operator.${operator}` as keyof typeof zh)}</option>
+                  ))}
+                </select>
+              </label>
+              {condition.operator !== 'isEmpty' && condition.operator !== 'isNotEmpty' && (
+                <label className="wfc-field">
+                  <span>{t('inspector.conditionRight')}</span>
+                  <input
+                    value={condition.right}
+                    onChange={(event) => changeCondition(index, { right: event.target.value })}
+                    placeholder="value"
+                    spellCheck={false}
+                  />
+                </label>
+              )}
+            </div>
+          ))}
+          <button className="wfc-btn" type="button" onClick={addBreakCondition} disabled={breakConditions.length >= 20}>
+            {t('inspector.loopBreakAdd')}
+          </button>
+          <small>{t('inspector.loopBreakHint')}</small>
+        </div>
+
+        <div className="wfc-field">
+          <span>{t('inspector.loopBody')}</span>
+          <div className="wfc-iteration-body-list">
+            {bodyChildren.length === 0 && (
+              <p className="wfc-inspector-hint">{t('inspector.loopNoBody')}</p>
+            )}
+            {bodyChildren.map((child, index) => {
+              if (!child) return null
+              const childData = child.data as unknown as StudioNodeData
+              return (
+                <div className="wfc-iteration-body-row" key={child.id}>
+                  <span className="wfc-iteration-step-index">{index + 1}</span>
+                  <span className="wfc-iteration-step-tag">{NODE_TAGS[childData.kind]}</span>
+                  <span className="wfc-iteration-step-title" title={childData.title}>{childData.title}</span>
+                  <span className="wfc-iteration-step-actions">
+                    <button
+                      type="button"
+                      className="wfc-iteration-step-btn"
+                      onClick={() => moveContainerChild(loopId, String(child.id), -1)}
+                      disabled={index === 0}
+                      title={t('inspector.iterationMoveUp')}
+                      aria-label={t('inspector.iterationMoveUp')}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="wfc-iteration-step-btn"
+                      onClick={() => moveContainerChild(loopId, String(child.id), 1)}
+                      disabled={index === bodyChildren.length - 1}
+                      title={t('inspector.iterationMoveDown')}
+                      aria-label={t('inspector.iterationMoveDown')}
+                    >
+                      ↓
+                    </button>
+                    {childData.kind !== 'loop-end' && (
+                      <button
+                        type="button"
+                        className="wfc-iteration-step-btn"
+                        onClick={() => setSelectedId(String(child.id))}
+                      >
+                        {t('inspector.iterationEditStep')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="wfc-iteration-step-btn is-danger"
+                      onClick={() => removeContainerChild(loopId, String(child.id))}
+                    >
+                      {t('inspector.iterationRemoveStep')}
+                    </button>
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+          <select
+            className="wfc-iteration-add"
+            value=""
+            onChange={(event) => {
+              const kind = event.target.value as StudioNodeKind
+              if (kind) addContainerChild(loopId, kind)
+            }}
+          >
+            <option value="">{t('inspector.iterationAddStep')}</option>
+            {STUDIO_LOOP_BODY_KINDS.map((kind) => (
+              <option key={kind} value={kind}>{t(LOOP_KIND_LABEL_KEYS[kind])}</option>
+            ))}
+          </select>
+          <small>{t('inspector.loopBodyHint')}</small>
+        </div>
+
+        <p className="wfc-inspector-hint">{t('inspector.loopOutputHint')}</p>
         <p className="wfc-inspector-hint">{itemHint}</p>
       </div>
     )
@@ -5143,8 +5540,9 @@ function StudioPage({ locale }: StudioPageProps) {
       .filter((node) => !removeIds.has(String(node.id)))
       .map((node) => {
         const data = node.data as unknown as StudioNodeData
-        if (data.kind !== 'iteration') return node
+        if (data.kind !== 'iteration' && data.kind !== 'loop') return node
         const bodyOrder = (data.bodyOrder ?? []).filter((id) => !removeIds.has(id))
+        if (data.kind === 'loop') return { ...node, data: { ...data, bodyOrder } }
         let outputNodeId = data.outputNodeId ?? ''
         if (removeIds.has(outputNodeId) || !bodyOrder.includes(outputNodeId)) {
           outputNodeId = bodyOrder[bodyOrder.length - 1] ?? ''
@@ -5165,11 +5563,14 @@ function StudioPage({ locale }: StudioPageProps) {
     removeNodes([selectedId], selectedNode?.containerId ?? null)
   }, [removeNodes, selectedId, selectedNode])
 
-  const addIterationChild = useCallback((iterationId: string, kind: StudioNodeKind) => {
-    if (!(STUDIO_ITERATION_BODY_KINDS as readonly string[]).includes(kind)) return
+  const addContainerChild = useCallback((iterationId: string, kind: StudioNodeKind) => {
     const parent = nodes.find((node) => node.id === iterationId)
     const parentData = parent ? (parent.data as unknown as StudioNodeData) : null
-    if (!parent || parentData?.kind !== 'iteration') return
+    if (!parent || !parentData || (parentData.kind !== 'iteration' && parentData.kind !== 'loop')) return
+    const allowedKinds: readonly string[] = parentData.kind === 'loop'
+      ? STUDIO_LOOP_BODY_KINDS
+      : STUDIO_ITERATION_BODY_KINDS
+    if (!allowedKinds.includes(kind)) return
     const takenOutputNames = new Set<string>()
     for (const item of nodes) {
       const data = item.data as unknown as StudioNodeData
@@ -5189,6 +5590,8 @@ function StudioPage({ locale }: StudioPageProps) {
       agent: t('palette.agent'),
       tool: t('palette.tool'),
       iteration: t('palette.iteration'),
+      loop: t('palette.loop'),
+      loopEnd: t('palette.loopEnd'),
       classifier: t('palette.questionClassifier'),
       extractor: t('palette.parameterExtractor'),
       aggregator: t('palette.aggregator'),
@@ -5204,19 +5607,18 @@ function StudioPage({ locale }: StudioPageProps) {
         ...nds.map((node) => {
           if (node.id !== iterationId) return node
           const data = node.data as unknown as StudioNodeData
-          if (data.kind !== 'iteration') return node
+          if (data.kind !== 'iteration' && data.kind !== 'loop') return node
           const existingOrder = data.bodyOrder ?? []
-          const existingOutput = data.outputNodeId ?? ''
-          const outputNodeId = existingOutput !== '' && existingOrder.includes(existingOutput)
-            ? existingOutput
-            : childNode.id
+          const nextData: StudioNodeData = { ...data, bodyOrder: [...existingOrder, childNode.id] }
+          if (data.kind === 'iteration') {
+            const existingOutput = data.outputNodeId ?? ''
+            nextData.outputNodeId = existingOutput !== '' && existingOrder.includes(existingOutput)
+              ? existingOutput
+              : childNode.id
+          }
           return {
             ...node,
-            data: {
-              ...data,
-              bodyOrder: [...existingOrder, childNode.id],
-              outputNodeId,
-            },
+            data: nextData,
           }
         }),
         childNode,
@@ -5225,11 +5627,11 @@ function StudioPage({ locale }: StudioPageProps) {
     markDirty()
   }, [markDirty, nodes, setNodes, t])
 
-  const moveIterationChild = useCallback((iterationId: string, childId: string, delta: number) => {
+  const moveContainerChild = useCallback((iterationId: string, childId: string, delta: number) => {
     setNodes((nds) => nds.map((node) => {
       if (node.id !== iterationId) return node
       const data = node.data as unknown as StudioNodeData
-      if (data.kind !== 'iteration') return node
+      if (data.kind !== 'iteration' && data.kind !== 'loop') return node
       const bodyOrder = [...(data.bodyOrder ?? [])]
       const index = bodyOrder.indexOf(childId)
       const target = index + delta
@@ -5241,7 +5643,7 @@ function StudioPage({ locale }: StudioPageProps) {
     markDirty()
   }, [markDirty, setNodes])
 
-  const removeIterationChild = useCallback((iterationId: string, childId: string) => {
+  const removeContainerChild = useCallback((iterationId: string, childId: string) => {
     removeNodes([childId], iterationId)
   }, [removeNodes])
 
@@ -6105,6 +6507,7 @@ function StudioPage({ locale }: StudioPageProps) {
         { kind: 'template-transform' as const, label: t('palette.template'), desc: t('palette.templateDesc'), glyph: '{ }' },
         { kind: 'if-else' as const, label: t('palette.ifElse'), desc: t('palette.ifElseDesc'), glyph: 'IF' },
         { kind: 'iteration' as const, label: t('palette.iteration'), desc: t('palette.iterationDesc'), glyph: 'ITER' },
+        { kind: 'loop' as const, label: t('palette.loop'), desc: t('palette.loopDesc'), glyph: 'LOOP' },
         { kind: 'variable-assigner' as const, label: t('palette.assigner'), desc: t('palette.assignerDesc'), glyph: 'VAR' },
         { kind: 'variable-aggregator' as const, label: t('palette.aggregator'), desc: t('palette.aggregatorDesc'), glyph: 'AGG' },
         { kind: 'document-extractor' as const, label: t('palette.documentExtractor'), desc: t('palette.documentExtractorDesc'), glyph: 'DOC' },
@@ -6346,10 +6749,12 @@ function StudioPage({ locale }: StudioPageProps) {
                     type="button"
                     onClick={() => setSelectedId(selectedNode.containerId ?? null)}
                   >
-                    ← {t('inspector.iterationBack')}
+                    ← {t(selectedIterationParentData?.kind === 'loop' ? 'inspector.loopBack' : 'inspector.iterationBack')}
                     {selectedIterationParentData?.title ? `「${selectedIterationParentData.title}」` : ''}
                   </button>
-                  <p className="wfc-inspector-hint">{t('inspector.iterationChildHint')}</p>
+                  <p className="wfc-inspector-hint">
+                    {t(selectedIterationParentData?.kind === 'loop' ? 'inspector.loopChildHint' : 'inspector.iterationChildHint')}
+                  </p>
                 </div>
               )}
               <label className="wfc-field">
@@ -6459,6 +6864,10 @@ function StudioPage({ locale }: StudioPageProps) {
               {selectedData.kind === 'document-extractor' && renderDocumentExtractorEditor()}
               {selectedData.kind === 'list-operator' && renderListOperatorEditor()}
               {selectedData.kind === 'iteration' && renderIterationEditor()}
+              {selectedData.kind === 'loop' && renderLoopEditor()}
+              {selectedData.kind === 'loop-end' && (
+                <p className="wfc-inspector-hint">{t('inspector.loopEndHint')}</p>
+              )}
               {selectedData.kind === 'template-transform' && (
                 <label className="wfc-field">
                   <span>{t('inspector.template')}</span>
@@ -7057,6 +7466,12 @@ function StudioPage({ locale }: StudioPageProps) {
                           <span className="wfc-branch-chip is-iteration">
                             {t('run.iterationItem')} {step.iterationIndex + 1}
                             {typeof step.iterationLength === 'number' ? `/${step.iterationLength}` : ''}
+                          </span>
+                        )}
+                        {step.loopId && typeof step.loopIndex === 'number' && (
+                          <span className="wfc-branch-chip is-loop">
+                            {t('run.loopItem')} {step.loopIndex + 1}
+                            {typeof step.loopLength === 'number' ? `/${step.loopLength}` : ''}
                           </span>
                         )}
                         {step.nodeType === 'parameter-extractor' && step.fields?.__is_success === '0' && (

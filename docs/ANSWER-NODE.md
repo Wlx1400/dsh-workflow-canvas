@@ -73,7 +73,7 @@ Answer 是**终端输出节点**（Chatflow 风格）：
 ## 限制
 
 - 不做 Chatflow 的流式回答 / 人工输入（human-input）；Answer 是同步终态输出，无 `node-token`。
-- tool / 知识库 / 迭代 / 循环等 Dify 节点仍不支持（导入时跳过并 warning）；Agent 仍为占位导出 / 简化导入；多 case 条件分支仍只导出第一个 case。
+- Dify `tool` 导入仍跳过（Studio 工具节点为占位导出）；Agent 仍为占位导出 / 简化导入；迭代/循环仅支持线性子步骤；知识检索为占位导出、需重绑数据集；多 case 条件分支仍只导出第一个 case。
 - DSL 中多个 Answer / 多分支只映射图结构；Dify 侧对多终端、无 End 工作流的兼容性需在真实 Dify 导入时验证。
 - Answer 不产生 `node-token`；流式输出仅 LLM 节点。
 

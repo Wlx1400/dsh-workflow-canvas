@@ -19,6 +19,7 @@ export type StudioNodeKind =
   | 'code'
   | 'http'
   | 'agent'
+  | 'question-classifier'
   | 'knowledge-retrieval'
 
 export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
@@ -32,6 +33,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'code',
   'http',
   'agent',
+  'question-classifier',
   'knowledge-retrieval',
 ]
 
@@ -108,6 +110,17 @@ export interface LlmVisionConfig {
   imagePaths?: string[]
   detail?: 'high' | 'low'
 }
+
+/** Question classifier branch configuration. `id` is the edge source handle. */
+export interface StudioQuestionClassifierClass {
+  id: string
+  /** Classifier-facing category description; returned as `class_name`. */
+  name: string
+  /** User-facing branch label; returned as `class_label`. */
+  label: string
+}
+
+export const STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES = 20
 
 /** Node kinds that expose Dify-style error handling in the editor. */
 export const ERROR_HANDLING_NODE_KINDS: readonly StudioNodeKind[] = ['llm', 'http', 'code', 'agent']
@@ -234,6 +247,10 @@ export interface StudioNodeData {
   context?: LlmContextConfig
   /** LLM node: local image inputs sent through DSH's attachment-aware LLM messages. */
   vision?: LlmVisionConfig
+  /** Question classifier: optional extra instructions appended to the classification prompt. */
+  instruction?: string
+  /** Question classifier: at least one ordered class; each class id is a branch handle. */
+  classes?: StudioQuestionClassifierClass[]
   /** LLM node: optional explicit route override; otherwise the DSH default model is used. */
   provider?: string
   model?: string
@@ -274,7 +291,7 @@ export interface StudioNodeData {
   maxSteps?: number
   /** knowledge-retrieval node: local knowledge base id (required at run time). */
   knowledgeBaseId?: string
-  /** knowledge-retrieval node: query template; `{{input}}` / node/variable refs. Defaults to `'{{input}}'`. */
+  /** knowledge-retrieval / question-classifier node: query template; defaults to `'{{input}}'`. */
   query?: string
   /** knowledge-retrieval node: max hits (1..10); defaults to 3. */
   topK?: number
@@ -303,7 +320,7 @@ export interface StudioEdge {
   id: string
   source: string
   target: string
-  /** `out` for ordinary nodes; `true` / `false` for if-else branches. */
+  /** `out` for ordinary nodes; `true` / `false` for if-else; a class id for question-classifier. */
   sourceHandle?: string | null
   targetHandle?: string | null
 }
@@ -336,6 +353,8 @@ export interface StudioRunStep {
   ms: number
   /** if-else only: which branch was taken. */
   branch?: 'true' | 'false'
+  /** question-classifier only: label of the selected class branch. */
+  route?: string
   /** Extra output fields produced by the node (e.g. HTTP status, code result keys). */
   fields?: Record<string, string>
   provider?: string
@@ -417,6 +436,7 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   code: '代码',
   http: 'HTTP',
   agent: 'Agent',
+  'question-classifier': '问题分类器',
   'knowledge-retrieval': '知识检索',
 }
 
@@ -736,6 +756,33 @@ export function normalizeOutputVariables(value: unknown): StudioOutputVariable[]
   return out
 }
 
+const CLASSIFIER_CLASS_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+
+/** Normalize question classifier classes; ids are stable branch handles. */
+export function normalizeClassifierClasses(value: unknown): StudioQuestionClassifierClass[] {
+  if (!Array.isArray(value)) throw new StudioValidationError('问题分类器至少需要一个分类')
+  if (value.length === 0) throw new StudioValidationError('问题分类器至少需要一个分类')
+  if (value.length > STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES) {
+    throw new StudioValidationError(`问题分类器分类过多（上限 ${STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES}）`)
+  }
+  const out: StudioQuestionClassifierClass[] = []
+  const ids = new Set<string>()
+  for (const [index, raw] of value.entries()) {
+    if (!isRecord(raw)) throw new StudioValidationError(`问题分类器第 ${index + 1} 个分类必须是对象`)
+    const id = (boundedString(raw.id, 64) ?? '').trim()
+    if (!CLASSIFIER_CLASS_ID.test(id)) {
+      throw new StudioValidationError(`问题分类器分类 id 不合法：${id || '（空）'}（需为字母/数字/下划线/连字符，长度 1–64）`)
+    }
+    if (ids.has(id)) throw new StudioValidationError(`问题分类器分类 id 重复：${id}`)
+    ids.add(id)
+    const name = (boundedString(raw.name, 4000) ?? '').trim()
+    if (name === '') throw new StudioValidationError(`问题分类器分类「${id}」缺少描述`)
+    const label = (boundedString(raw.label, 200) ?? '').trim() || `CLASS ${index + 1}`
+    out.push({ id, name, label })
+  }
+  return out
+}
+
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
 function normalizeHeaders(value: unknown): VariableAssignment[] {
@@ -935,6 +982,53 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       const scoreThreshold = finiteNumber(data.scoreThreshold)
       if (scoreThreshold !== undefined && scoreThreshold >= 0) {
         nodeData.scoreThreshold = Math.min(scoreThreshold, 1_000_000)
+      }
+    }
+    if (nodeKind === 'question-classifier') {
+      const query = boundedString(data.query, 32_000)
+      nodeData.query = query !== undefined && query.trim() !== '' ? query : '{{input}}'
+      const instruction = boundedString(data.instruction, 32_000)
+      if (instruction !== undefined) nodeData.instruction = instruction
+      nodeData.classes = normalizeClassifierClasses(data.classes)
+      const provider = boundedString(data.provider, 200)
+      const model = boundedString(data.model, 200)
+      const reasoningEffort = boundedString(data.reasoningEffort, 100)
+      if (provider !== undefined) nodeData.provider = provider
+      if (model !== undefined) nodeData.model = model
+      if (reasoningEffort !== undefined) nodeData.reasoningEffort = reasoningEffort
+      const rawSelector = data.modelSelector ?? data.model_selector
+      if (rawSelector !== undefined && rawSelector !== null) {
+        if (
+          !Array.isArray(rawSelector)
+          || rawSelector.length !== 2
+          || rawSelector[0] !== 'env'
+          || typeof rawSelector[1] !== 'string'
+          || !VARIABLE_NAME.test(rawSelector[1].trim())
+        ) {
+          throw new StudioValidationError('问题分类器 modelSelector 必须为 ["env", 变量名]')
+        }
+        nodeData.modelSelector = ['env', rawSelector[1].trim()]
+      }
+      const temperature = finiteNumber(data.temperature)
+      if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
+      const maxTokens = finiteNumber(data.maxTokens)
+      if (maxTokens !== undefined && maxTokens >= 1 && maxTokens <= 1_000_000) nodeData.maxTokens = Math.floor(maxTokens)
+      if (isRecord(data.vision)) {
+        const rawPaths = Array.isArray(data.vision.imagePaths) ? data.vision.imagePaths : []
+        const imagePaths: string[] = []
+        for (const rawPath of rawPaths.slice(0, 32)) {
+          const path = boundedString(rawPath, 2000)?.trim() ?? ''
+          if (path !== '' && !imagePaths.includes(path)) imagePaths.push(path)
+          if (imagePaths.length >= 8) break
+        }
+        const detail = data.vision.detail === 'low' ? 'low' : data.vision.detail === 'high' ? 'high' : undefined
+        if (data.vision.enabled === true || imagePaths.length > 0) {
+          nodeData.vision = {
+            enabled: data.vision.enabled === true,
+            ...(imagePaths.length > 0 ? { imagePaths } : {}),
+            ...(detail ? { detail } : {}),
+          }
+        }
       }
     }
     if ((ERROR_HANDLING_NODE_KINDS as readonly string[]).includes(nodeKind)) {

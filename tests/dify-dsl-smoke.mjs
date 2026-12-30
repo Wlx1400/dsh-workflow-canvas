@@ -885,5 +885,136 @@ assert.deepEqual(exportedEnvModel.workflow.environment_variables, [
 const exportedEnvLlm = exportedEnvModel.workflow.graph.nodes.find((n) => n.id === 'l')
 assert.deepEqual(exportedEnvLlm.data.model_selector, ['env', 'SHARED_MODEL'])
 
+// ---------------------------------------------------------------------------
+// Question classifier: classes map to branch handles, with model params.
+// ---------------------------------------------------------------------------
+const classifierDifyDsl = {
+  version: '0.6.0',
+  kind: 'app',
+  app: { name: 'classifier' },
+  workflow: {
+    graph: {
+      nodes: [
+        {
+          id: 's', type: 'custom', position: { x: 0, y: 0 },
+          data: {
+            type: 'start', title: '开始',
+            variables: [{ variable: 'query', type: 'text-input', default: '账单什么时候到期？' }],
+          },
+        },
+        {
+          id: 'q', type: 'custom', position: { x: 200, y: 0 },
+          data: {
+            type: 'question-classifier', title: '意图分类',
+            query_variable_selector: ['sys', 'query'],
+            model: {
+              provider: 'openai', name: 'gpt-4o', mode: 'chat',
+              completion_params: { temperature: 0.1, max_tokens: 222, reasoning_effort: 'high', top_p: 0.5 },
+            },
+            classes: [
+              { id: 'billing', name: '计费与账单', label: '账务' },
+              { id: 'support', name: '技术支持' },
+            ],
+            instruction: '根据 {{#sys.query#}} 判断，优先 {{#s.query#}}',
+            vision: { enabled: false },
+          },
+        },
+        { id: 'e1', type: 'custom', position: { x: 400, y: 0 }, data: { type: 'end', title: '账单输出', outputs: [] } },
+        { id: 'e2', type: 'custom', position: { x: 400, y: 120 }, data: { type: 'end', title: '支持输出', outputs: [] } },
+      ],
+      edges: [
+        { id: 's-q', source: 's', target: 'q', sourceHandle: 'source' },
+        { id: 'q-e1', source: 'q', target: 'e1', sourceHandle: 'billing' },
+        { id: 'q-e2', source: 'q', target: 'e2', sourceHandle: 'support' },
+      ],
+    },
+  },
+}
+const importedClassifier = importDifyDsl(classifierDifyDsl)
+assert.ok(warningIncluded(importedClassifier.warnings, /问题分类器模型配置/))
+assert.ok(warningIncluded(importedClassifier.warnings, /top_p/))
+const classifierNode = byId(importedClassifier.workflow, 'q').data
+assert.deepEqual(classifierNode.classes, [
+  { id: 'billing', name: '计费与账单', label: '账务' },
+  { id: 'support', name: '技术支持', label: 'CLASS 2' },
+])
+assert.equal(classifierNode.query, '{{input}}')
+assert.equal(classifierNode.instruction, '根据 {{input}} 判断，优先 {{input}}')
+assert.equal(classifierNode.provider, undefined)
+assert.equal(classifierNode.temperature, 0.1)
+assert.equal(classifierNode.maxTokens, 222)
+assert.equal(classifierNode.reasoningEffort, 'high')
+const classifierEdges = importedClassifier.workflow.workflow.graph.edges
+assert.deepEqual(classifierEdges.map((edge) => edge.sourceHandle), ['out', 'billing', 'support'])
+
+const exportedClassifier = exportDifyDsl(importedClassifier.workflow)
+const exportedClassifierData = exportedClassifier.dsl.workflow.graph.nodes.find((n) => n.id === 'q').data
+assert.equal(exportedClassifierData.type, 'question-classifier')
+assert.deepEqual(exportedClassifierData.query_variable_selector, ['sys', 'query'])
+assert.deepEqual(exportedClassifierData.classes, [
+  { id: 'billing', name: '计费与账单', label: '账务' },
+  { id: 'support', name: '技术支持', label: 'CLASS 2' },
+])
+assert.equal(exportedClassifierData.instruction, '根据 {{#sys.query#}} 判断，优先 {{#sys.query#}}')
+assert.equal(exportedClassifierData.model.provider, 'dsh-default')
+assert.deepEqual(exportedClassifierData.model.completion_params, {
+  temperature: 0.1,
+  max_tokens: 222,
+  reasoning_effort: 'high',
+})
+assert.deepEqual(exportedClassifierData.vision, { enabled: false })
+assert.deepEqual(exportedClassifier.dsl.workflow.graph.edges.map((edge) => edge.sourceHandle), ['out', 'billing', 'support'])
+assert.ok(warningIncluded(exportedClassifier.warnings, /问题分类器「意图分类」的模型为占位/))
+const reimportedClassifier = importDifyDsl(exportedClassifier.dsl)
+assert.deepEqual(byId(reimportedClassifier.workflow, 'q').data.classes, classifierNode.classes)
+assert.deepEqual(
+  reimportedClassifier.workflow.workflow.graph.edges.map((edge) => edge.sourceHandle),
+  ['out', 'billing', 'support'],
+)
+
+// Invalid class ids are rewritten and the matching edge handles are remapped.
+const remapDsl = {
+  version: '0.6.0',
+  kind: 'app',
+  app: { name: 'classifier-remap' },
+  workflow: {
+    graph: {
+      nodes: [
+        { id: 's', type: 'custom', position: { x: 0, y: 0 }, data: { type: 'start', title: '开始', variables: [{ variable: 'q', type: 'text-input', default: 'x' }] } },
+        {
+          id: 'q', type: 'custom', position: { x: 200, y: 0 },
+          data: {
+            type: 'question-classifier', title: '分类',
+            query_variable_selector: ['sys', 'query'],
+            model: { provider: 'openai', name: 'gpt-4o', mode: 'chat' },
+            classes: [
+              { id: 'bad id', name: '第一类', label: 'A' },
+              { id: 'keep', name: '', label: '' },
+            ],
+          },
+        },
+        { id: 'e1', type: 'custom', position: { x: 400, y: 0 }, data: { type: 'end', title: '输出 1', outputs: [] } },
+        { id: 'e2', type: 'custom', position: { x: 400, y: 80 }, data: { type: 'end', title: '输出 2', outputs: [] } },
+      ],
+      edges: [
+        { id: 's-q', source: 's', target: 'q' },
+        { id: 'q-e1', source: 'q', target: 'e1', sourceHandle: 'bad id' },
+        { id: 'q-e2', source: 'q', target: 'e2', sourceHandle: 'keep' },
+      ],
+    },
+  },
+}
+const remappedClassifier = importDifyDsl(remapDsl)
+assert.deepEqual(byId(remappedClassifier.workflow, 'q').data.classes, [
+  { id: 'class_1', name: '第一类', label: 'A' },
+  { id: 'keep', name: '类别 2', label: 'CLASS 2' },
+])
+assert.deepEqual(
+  remappedClassifier.workflow.workflow.graph.edges.map((edge) => edge.sourceHandle),
+  ['out', 'class_1', 'keep'],
+)
+assert.ok(warningIncluded(remappedClassifier.warnings, /分类 id「bad id」不合法/))
+assert.ok(warningIncluded(remappedClassifier.warnings, /缺少描述/))
+
 await rm(tmpDir, { recursive: true, force: true })
 console.log('[dify-dsl-smoke] OK: import (all supported node types + tool skip), export structure, roundtrip, multi-case/legacy/error paths verified')

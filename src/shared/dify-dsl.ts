@@ -8,7 +8,8 @@
  * Supported Dify node types (P1 subset):
  *   start, end, answer, llm, code, http-request, if-else, template-transform,
  *   variable-assigner (and the legacy alias `assigner`), knowledge-retrieval
- *   (lossy: local knowledge bases cannot be derived from Dify dataset_ids).
+ *   (lossy: local knowledge bases cannot be derived from Dify dataset_ids),
+ *   question-classifier (classes map to branch handles).
  *
  * Every other Dify node type (tool, agent-v2, iteration, loop, human-input,
  * trigger-*, ...) is skipped: the node is dropped, edges touching it are
@@ -26,6 +27,7 @@
 import {
   ERROR_HANDLING_NODE_KINDS,
   HTTP_METHODS,
+  STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES,
   STUDIO_OUTPUT_VALUE_TYPES,
   effectiveLlmPromptMessages,
   normalizeDefaultValues,
@@ -50,6 +52,7 @@ import type {
   StudioNodeKind,
   StudioOutputValueType,
   StudioOutputVariable,
+  StudioQuestionClassifierClass,
   StudioWorkflow,
   VariableAssignment,
 } from './workflow'
@@ -322,6 +325,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   'template-transform': 'template-transform',
   'variable-assigner': 'variable-assigner',
   agent: 'agent',
+  'question-classifier': 'question-classifier',
   assigner: 'variable-assigner', // legacy alias
   'knowledge-retrieval': 'knowledge-retrieval',
 }
@@ -338,6 +342,7 @@ const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   'template-transform': 'template-transform',
   'variable-assigner': 'variable-assigner',
   agent: 'agent',
+  'question-classifier': 'question-classifier',
   'knowledge-retrieval': 'knowledge-retrieval',
 }
 
@@ -903,6 +908,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
 
   // Pass 2: convert each node's data (references need the full id/start map).
   const ifElseFirstCase = new Map<string, string>()
+  const classifierHandleMaps = new Map<string, Map<string, string>>()
   const studioNodes: StudioNode[] = []
   for (const entry of parsed) {
     const title = asString(entry.data.title) ?? ''
@@ -1055,6 +1061,100 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         }
         if (entry.data.memory !== undefined) {
           warnings.push('LLM 节点的 memory（对话历史）不支持，已忽略')
+        }
+        break
+      }
+      case 'question-classifier': {
+        const rawClasses = Array.isArray(entry.data.classes) ? entry.data.classes : []
+        if (rawClasses.length > STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES) {
+          warnings.push(`问题分类器有 ${rawClasses.length} 个分类，超过上限 ${STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES}，多余的已忽略`)
+        }
+        const classes: StudioQuestionClassifierClass[] = []
+        const handleMap = new Map<string, string>()
+        const usedClassIds = new Set<string>()
+        for (const [index, rawClass] of rawClasses.slice(0, STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES).entries()) {
+          if (!isRecord(rawClass)) {
+            warnings.push(`问题分类器第 ${index + 1} 个分类不是对象，已跳过`)
+            continue
+          }
+          const rawId = (asString(rawClass.id) ?? '').trim()
+          let id = rawId
+          const validId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)
+          if (!validId || usedClassIds.has(id)) {
+            let suffix = index + 1
+            while (usedClassIds.has(`class_${suffix}`)) suffix += 1
+            id = `class_${suffix}`
+            if (rawId !== '' && !handleMap.has(rawId)) handleMap.set(rawId, id)
+            warnings.push(`问题分类器分类 id「${rawId || '(空)'}」${validId ? '重复' : '不合法'}，已重写为「${id}」`)
+          }
+          usedClassIds.add(id)
+          const rawName = (asString(rawClass.name) ?? '').trim()
+          const rawLabel = (asString(rawClass.label) ?? '').trim()
+          const name = rawName !== '' ? rawName : (rawLabel !== '' ? rawLabel : `类别 ${index + 1}`)
+          if (rawName === '') warnings.push(`问题分类器分类「${id}」缺少描述，已用「${name}」代替`)
+          classes.push({ id, name, label: rawLabel !== '' ? rawLabel : `CLASS ${index + 1}` })
+        }
+        if (handleMap.size > 0) classifierHandleMaps.set(entry.id, handleMap)
+        nodeData.classes = classes
+        const querySelector = Array.isArray(entry.data.query_variable_selector)
+          ? entry.data.query_variable_selector.filter((part): part is string => typeof part === 'string')
+          : []
+        const queryRef = querySelector.length > 0 ? selectorToRef(querySelector, ctx) : ''
+        nodeData.query = queryRef !== '' ? queryRef : '{{input}}'
+        if (querySelector.length === 0) warnings.push('问题分类器缺少输入变量选择器，已回退为 {{input}}')
+        else if (queryRef === '') warnings.push('问题分类器的输入变量选择器无法映射，已回退为 {{input}}')
+        const instruction = convertImportText(asString(entry.data.instruction) ?? '', ctx)
+        if (instruction.trim() !== '') nodeData.instruction = instruction
+        const rawModelSelector = entry.data.model_selector
+        let envModelName: string | undefined
+        if (rawModelSelector !== undefined && rawModelSelector !== null) {
+          if (
+            Array.isArray(rawModelSelector)
+            && rawModelSelector.length === 2
+            && rawModelSelector[0] === 'env'
+            && typeof rawModelSelector[1] === 'string'
+            && ENV_NAME.test(rawModelSelector[1].trim())
+          ) {
+            envModelName = rawModelSelector[1].trim()
+            nodeData.modelSelector = ['env', envModelName]
+            if (!environmentVariables.some((variable) => variable.name === envModelName)) {
+              warnings.push(`问题分类器引用的环境变量模型「${envModelName}」不存在或不是 LLM，运行时会失败`)
+            }
+          } else {
+            warnings.push(`问题分类器 model_selector=${JSON.stringify(rawModelSelector)} 格式不支持，已忽略`)
+          }
+        }
+        const model = isRecord(entry.data.model) ? entry.data.model : undefined
+        if (model) {
+          const provider = asString(model.provider)
+          const modelName = asString(model.name) ?? asString(model.model)
+          if ((provider || modelName) && !envModelName) {
+            warnings.push(`问题分类器模型配置（${provider ?? '?'}/${modelName ?? '?'}）未导入：DSH 使用默认模型路由`)
+          }
+          const completionParams = isRecord(model.completion_params) ? model.completion_params : undefined
+          if (completionParams) {
+            const temperature = asFiniteNumber(completionParams.temperature)
+            if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
+            const maxTokens = asFiniteNumber(completionParams.max_tokens) ?? asFiniteNumber(completionParams.maxTokens)
+            if (maxTokens !== undefined && maxTokens >= 1) nodeData.maxTokens = Math.min(1_000_000, Math.floor(maxTokens))
+            const effort = asString(completionParams.reasoning_effort) ?? asString(completionParams.reasoningEffort)
+            if (effort !== undefined) nodeData.reasoningEffort = effort.slice(0, 100)
+            for (const unsupported of ['stop', 'top_p', 'frequency_penalty', 'presence_penalty', 'seed', 'top_k', 'min_p', 'repetition_penalty', 'logit_bias']) {
+              if (completionParams[unsupported] !== undefined) {
+                warnings.push(`问题分类器参数 ${unsupported} 在 DSH 中不支持，已忽略`)
+              }
+            }
+          }
+        }
+        if (isRecord(entry.data.vision) && entry.data.vision.enabled === true) {
+          const configs = isRecord(entry.data.vision.configs) ? entry.data.vision.configs : undefined
+          const detailRaw = asString(configs?.detail)?.toLowerCase()
+          const detail = detailRaw === 'low' ? 'low' : detailRaw === 'high' ? 'high' : undefined
+          nodeData.vision = { enabled: true, ...(detail ? { detail } : {}) }
+          warnings.push('Dify 问题分类器的 vision 已保留启用状态与 detail，但文件变量/选择器不迁移；请在本插件节点填写本地图片路径')
+        }
+        if (entry.data.memory !== undefined) {
+          warnings.push('问题分类器的 memory（对话历史）不支持，已忽略')
         }
         break
       }
@@ -1301,6 +1401,24 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
           warnings.push(`条件分支出线句柄 "${handle}" 不是第一个 case，已按 false 分支处理`)
         }
       }
+    } else if (kindById.get(source) === 'question-classifier') {
+      const classes = nodeById.get(source)?.data.classes ?? []
+      const mapped = classifierHandleMaps.get(source)?.get(rawHandle) ?? rawHandle
+      if (mapped !== '' && classes.some((item) => item.id === mapped)) {
+        sourceHandle = mapped
+      } else {
+        const byName = classes.find((item) => item.name === rawHandle)
+        if (byName) {
+          sourceHandle = byName.id
+          warnings.push(`问题分类器出线句柄 "${rawHandle}" 是分类描述而非 id，已按分类「${byName.label}」映射`)
+        } else if (rawHandle === '' && classes.length === 1) {
+          sourceHandle = classes[0].id
+          warnings.push(`问题分类器的连线缺少出线句柄，已按唯一分类「${classes[0].label}」映射`)
+        } else {
+          warnings.push(`问题分类器的出线句柄 "${rawHandle}" 不属于任何分类，已删除该连线`)
+          continue
+        }
+      }
     } else if (rawHandle !== '' && rawHandle !== 'out') {
       warnings.push(`节点「${nodeById.get(source)?.data.title || source}」的出线句柄 "${rawHandle}" 不支持，已按 out 处理`)
     }
@@ -1344,6 +1462,18 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
     if (node.type === 'if-else') {
       if ((trueOut.get(node.id) ?? 0) !== 1 || (falseOut.get(node.id) ?? 0) !== 1) {
         warnings.push(`条件分支「${node.data.title || node.id}」需要恰好一条 true 和一条 false 出线`)
+      }
+    }
+    if (node.type === 'question-classifier') {
+      const linked = new Set(
+        studioEdges
+          .filter((edge) => edge.source === node.id)
+          .map((edge) => edge.sourceHandle ?? ''),
+      )
+      for (const item of node.data.classes ?? []) {
+        if (!linked.has(item.id)) {
+          warnings.push(`问题分类器「${node.data.title || node.id}」的分类「${item.label}」没有出线，命中该分类时会运行失败`)
+        }
       }
     }
     if (node.data.errorStrategy === 'fail-branch' && (failBranchOut.get(node.id) ?? 0) !== 1) {
@@ -1769,6 +1899,66 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         warnings.push(`Agent 节点「${data.title || node.id}」导出为占位 Dify agent 节点：Dify 侧需重新配置 Agent 策略与工具；Dify agent 节点导入时仍会被跳过`)
         break
       }
+      case 'question-classifier': {
+        const classes = (data.classes ?? []).map((item) => ({
+          id: item.id,
+          name: convertExportText(item.name),
+          label: item.label,
+        }))
+        let querySelector = refToSelector(data.query ?? '')
+        if (!querySelector) {
+          querySelector = ['sys', 'query']
+          warnings.push(`问题分类器「${data.title || node.id}」的输入变量不是单一引用，导出为 sys.query`)
+        }
+        const completionParams: Record<string, unknown> = {}
+        if (typeof data.temperature === 'number') completionParams.temperature = data.temperature
+        if (typeof data.maxTokens === 'number') completionParams.max_tokens = data.maxTokens
+        if (typeof data.reasoningEffort === 'string' && data.reasoningEffort !== '') {
+          completionParams.reasoning_effort = data.reasoningEffort
+        }
+        const visionData: Record<string, unknown> = { enabled: false }
+        if (data.vision?.enabled === true) {
+          visionData.enabled = true
+          visionData.configs = {
+            variable_selector: ['sys', 'files'],
+            detail: data.vision.detail === 'low' ? 'low' : 'high',
+          }
+          warnings.push(`问题分类器「${data.title || node.id}」的视觉输入使用 DSH 本地图片路径，导出后需在 Dify 侧重新选择文件变量`)
+        }
+        const modelSelectorData: Record<string, unknown> = {}
+        if (data.modelSelector && data.modelSelector[0] === 'env') {
+          const envName = data.modelSelector[1]
+          modelSelectorData.model_selector = ['env', envName]
+          if (!(normalized.workflow.environmentVariables ?? []).some((variable) => variable.name === envName)) {
+            warnings.push(`问题分类器「${data.title || node.id}」引用的环境变量模型「${envName}」不存在，导出后 Dify 运行时将失败`)
+          }
+        }
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            query_variable_selector: querySelector,
+            model: {
+              provider: data.provider ?? 'dsh-default',
+              name: data.model ?? 'dsh-default',
+              mode: 'chat',
+              completion_params: completionParams,
+            },
+            classes,
+            instruction: convertExportText(data.instruction ?? ''),
+            vision: visionData,
+            ...modelSelectorData,
+          },
+        })
+        if (data.modelSelector && data.modelSelector[0] === 'env') {
+          warnings.push(`问题分类器「${data.title || node.id}」使用环境变量模型「${data.modelSelector[1]}」：导出 environment_variables 与 model_selector，Dify 以环境变量中的 provider/model 为准`)
+        } else {
+          warnings.push(`问题分类器「${data.title || node.id}」的模型为占位（dsh-default/dsh-default）：DSH 使用默认模型路由，导出的 provider/model 不代表真实模型`)
+        }
+        break
+      }
       case 'knowledge-retrieval': {
         const topK = typeof data.topK === 'number' ? data.topK : 3
         const scoreThreshold = typeof data.scoreThreshold === 'number' ? data.scoreThreshold : 0
@@ -1817,6 +2007,6 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       graph: { nodes, edges },
     },
   }
-  warnings.push('导出为 Dify DSL 0.7.0 子集：answer 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
+  warnings.push('导出为 Dify DSL 0.7.0 子集：answer 与 question-classifier 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
   return { dsl, warnings }
 }

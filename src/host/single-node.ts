@@ -119,6 +119,7 @@ export async function runSingleNode(
     ms,
   }
   if (typeof outcome.branch === 'boolean') step.branch = outcome.branch ? 'true' : 'false'
+  if (typeof outcome.route === 'string') step.route = outcome.route
   if (outcome.fields && Object.keys(outcome.fields).length > 0) step.fields = { ...outcome.fields }
   if (outcome.provider) step.provider = outcome.provider
   if (outcome.model) step.model = outcome.model

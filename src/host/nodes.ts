@@ -45,6 +45,10 @@ export interface NodeExecutionOutcome {
   fields?: Record<string, string>
   /** if-else only: whether the true branch was taken. */
   branch?: boolean
+  /** question-classifier only: selected class id (edge source handle). */
+  branchHandle?: string
+  /** question-classifier only: display label of the selected class. */
+  route?: string
   /** Output nodes: typed named values merged into the run result `outputs`. */
   outputs?: Record<string, unknown>
   usage?: ModelCallUsage
@@ -134,6 +138,64 @@ async function resolveVisionImages(
     }
   }
   return images
+}
+
+const CLASSIFIER_SYSTEM_PROMPT = [
+  'You are a text classification engine.',
+  'Analyze the input text and assign exactly one category from the categories provided.',
+  'Return only a JSON object, without markdown fences or extra text, with exactly these fields:',
+  '"keywords" (an array of the key words related to the classification),',
+  '"category_id" (the id of the selected category), and',
+  '"category_name" (the name of the selected category).',
+  'Choose exactly one category and never invent a category.',
+  'If classification instructions are provided, follow them.',
+].join(' ')
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function parseClassifierJson(raw: string): Record<string, unknown> | undefined {
+  const cleaned = String(raw ?? '').replace(/<think[^>]*>[\s\S]*?<\/think>/gi, '').trim()
+  if (cleaned === '') return undefined
+  const candidates = [cleaned]
+  const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  if (fenced?.[1]) candidates.push(fenced[1].trim())
+  const objectStart = cleaned.indexOf('{')
+  const objectEnd = cleaned.lastIndexOf('}')
+  if (objectStart >= 0 && objectEnd > objectStart) candidates.push(cleaned.slice(objectStart, objectEnd + 1))
+  const arrayStart = cleaned.indexOf('[')
+  const arrayEnd = cleaned.lastIndexOf(']')
+  if (arrayStart >= 0 && arrayEnd > arrayStart) candidates.push(cleaned.slice(arrayStart, arrayEnd + 1))
+  for (const candidate of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(candidate)
+      if (isPlainRecord(parsed)) return parsed
+      if (Array.isArray(parsed) && isPlainRecord(parsed[0])) return parsed[0]
+    } catch {
+      // Try the next candidate form.
+    }
+  }
+  return undefined
+}
+
+function selectClassifierClass(
+  classes: ReadonlyArray<{ id: string; name: string; label: string }>,
+  responseText: string,
+): { id: string; name: string; label: string } {
+  const parsed = parseClassifierJson(responseText)
+  if (!parsed) return classes[0]
+  const categoryId = typeof parsed.category_id === 'string' ? parsed.category_id.trim() : ''
+  if (categoryId !== '') {
+    const byId = classes.find((item) => item.id === categoryId)
+    if (byId) return byId
+  }
+  const categoryName = typeof parsed.category_name === 'string' ? parsed.category_name.trim() : ''
+  if (categoryName !== '') {
+    const byName = classes.find((item) => item.name === categoryName)
+    if (byName) return byName
+  }
+  return classes[0]
 }
 
 function coerceOutputValue(name: string, raw: string, type: StudioOutputValueType): unknown {
@@ -436,6 +498,89 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
     return {
       text: result.text,
       fields,
+      ...(result.usage ? { usage: result.usage } : {}),
+      provider: result.provider,
+      model: result.model,
+    }
+  },
+
+  async 'question-classifier'(exec) {
+    const data = exec.node.data
+    const context = templateContext(exec)
+    const classes = data.classes ?? []
+    if (classes.length === 0) {
+      throw new StudioError('问题分类器至少需要一个分类', 'CLASSIFIER_CLASSES_REQUIRED', 400)
+    }
+    const querySource = typeof data.query === 'string' && data.query.trim() !== '' ? data.query : '{{input}}'
+    const query = resolveTemplate(querySource, context).trim()
+    if (query === '') {
+      throw new StudioError('问题分类器的输入不能为空', 'CLASSIFIER_QUERY_EMPTY', 400)
+    }
+    const instruction = typeof data.instruction === 'string' && data.instruction.trim() !== ''
+      ? resolveTemplate(data.instruction, context).trim()
+      : ''
+    let modelProvider = data.provider
+    let modelName = data.model
+    let temperature = typeof data.temperature === 'number' ? data.temperature : undefined
+    let maxTokens = typeof data.maxTokens === 'number' ? data.maxTokens : undefined
+    let reasoningEffort = data.reasoningEffort
+    if (data.modelSelector && data.modelSelector[0] === 'env') {
+      const variableName = data.modelSelector[1]
+      const variable = (exec.environmentVariables ?? []).find((item) => item.name === variableName)
+      if (!variable) {
+        throw new StudioError(`问题分类器引用的环境变量模型不存在：${variableName}`, 'LLM_ENV_MODEL_NOT_FOUND', 400)
+      }
+      if (variable.value.mode !== 'chat') {
+        throw new StudioError(`环境变量模型「${variableName}」不是 chat 模式`, 'LLM_ENV_MODEL_MODE_INVALID', 400)
+      }
+      modelProvider = variable.value.provider
+      modelName = variable.value.model
+      if (variable.value.completionParams) {
+        temperature = variable.value.completionParams.temperature
+        maxTokens = variable.value.completionParams.maxTokens
+        reasoningEffort = variable.value.completionParams.reasoningEffort
+      }
+    }
+    const resolvedClasses = classes.map((item, index) => {
+      const resolvedName = resolveTemplate(item.name, context).trim()
+      return {
+        id: item.id,
+        name: resolvedName !== '' ? resolvedName : (item.name || `类别 ${index + 1}`),
+        label: item.label || `CLASS ${index + 1}`,
+      }
+    })
+    const payload = {
+      input_text: [query],
+      categories: resolvedClasses.map((item) => ({ category_id: item.id, category_name: item.name })),
+      classification_instructions: instruction !== '' ? [instruction] : [],
+    }
+    const visionImages = data.vision?.enabled === true
+      ? await resolveVisionImages(exec, data.vision.imagePaths)
+      : []
+    const result = await callModel(exec.ctx, exec.config, {
+      messages: [
+        { role: 'system', text: CLASSIFIER_SYSTEM_PROMPT },
+        { role: 'user', text: `Classify the following input and return only the JSON object:\n${JSON.stringify(payload, null, 2)}` },
+      ],
+      ...(modelProvider ? { provider: modelProvider } : {}),
+      ...(modelName ? { model: modelName } : {}),
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+      ...(typeof temperature === 'number' ? { temperature } : {}),
+      ...(typeof maxTokens === 'number' ? { maxTokens } : {}),
+      ...(visionImages.length > 0 ? { images: visionImages } : {}),
+      ...(exec.signal ? { signal: exec.signal } : {}),
+    })
+    const selected = selectClassifierClass(resolvedClasses, result.text)
+    return {
+      text: selected.name,
+      branchHandle: selected.id,
+      route: selected.label,
+      fields: {
+        class_name: selected.name,
+        class_label: selected.label,
+        class_id: selected.id,
+        usage: JSON.stringify(result.usage ?? {}),
+      },
       ...(result.usage ? { usage: result.usage } : {}),
       provider: result.provider,
       model: result.model,

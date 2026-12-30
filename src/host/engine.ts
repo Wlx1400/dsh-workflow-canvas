@@ -63,8 +63,9 @@ function requireOutgoing(index: GraphIndex, node: StudioNode, handle: string): S
  * Terminals are `end` (Output) and `answer` nodes: the graph needs at least one of
  * them (multiple terminal branches are allowed), each terminal needs at least
  * one incoming edge and must not have outgoing edges.
- * The executor follows one active branch (if-else true/false); inactive branches
- * are validated structurally but not executed.
+ * The executor follows one active branch (if-else true/false or one
+ * question-classifier class); inactive branches are validated structurally but
+ * not executed.
  */
 function buildIndex(workflow: StudioWorkflow): GraphIndex {
   const nodes = workflow.workflow.graph.nodes
@@ -94,6 +95,12 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
       if (edge.sourceHandle !== 'true' && edge.sourceHandle !== 'false') {
         throw invalid(`条件分支「${source.data.title}」的出线必须来自 true 或 false 出口`)
       }
+    } else if (source.type === 'question-classifier') {
+      const classIds = new Set((source.data.classes ?? []).map((item) => item.id))
+      const handle = edge.sourceHandle ?? ''
+      if (!classIds.has(handle)) {
+        throw invalid(`问题分类器「${source.data.title}」的出线必须来自某个分类`)
+      }
     } else {
       const handle = edgeHandle(edge)
       const failBranchAllowed = handle === 'fail-branch' && source.data.errorStrategy === 'fail-branch'
@@ -117,6 +124,18 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
       if (inEdges.length === 0) throw invalid(`节点「${node.data.title}」缺少入线`)
       requireOutgoing(index, node, 'true')
       requireOutgoing(index, node, 'false')
+    } else if (node.type === 'question-classifier') {
+      if (inEdges.length === 0) throw invalid(`节点「${node.data.title}」缺少入线`)
+      const classes = node.data.classes ?? []
+      if (classes.length === 0) throw invalid(`问题分类器「${node.data.title}」缺少分类`)
+      const outEdges = outgoing.get(node.id) ?? []
+      if (outEdges.length === 0) throw invalid(`问题分类器「${node.data.title}」至少需要一条分类出线`)
+      for (const item of classes) {
+        const matched = outEdges.filter((edge) => edge.sourceHandle === item.id)
+        if (matched.length > 1) {
+          throw invalid(`问题分类器「${node.data.title}」的分类「${item.label}」最多只能有一条出线`)
+        }
+      }
     } else {
       if (inEdges.length === 0) throw invalid(`节点「${node.data.title}」缺少入线`)
       requireOutgoing(index, node, 'out')
@@ -280,6 +299,7 @@ export async function runWorkflow(
       ms,
     }
     if (typeof outcome.branch === 'boolean') step.branch = outcome.branch ? 'true' : 'false'
+    if (typeof outcome.route === 'string') step.route = outcome.route
     if (outcome.fields && Object.keys(outcome.fields).length > 0) step.fields = { ...outcome.fields }
     if (outcome.provider) step.provider = outcome.provider
     if (outcome.model) step.model = outcome.model
@@ -337,10 +357,18 @@ export async function runWorkflow(
       ? 'fail-branch'
       : node.type === 'if-else'
         ? (typeof outcome.branch === 'boolean' ? (outcome.branch ? 'true' : 'false') : undefined)
-        : 'out'
-    if (!handle) throw invalid(`条件分支「${node.data.title}」没有返回分支结果`)
+        : node.type === 'question-classifier'
+          ? (outcome.branchHandle || undefined)
+          : 'out'
+    if (!handle) {
+      if (node.type === 'question-classifier') throw invalid(`问题分类器「${node.data.title}」没有返回分类结果`)
+      throw invalid(`条件分支「${node.data.title}」没有返回分支结果`)
+    }
     const edges = (index.outgoing.get(node.id) ?? []).filter((edge) => edgeHandle(edge) === handle)
-    if (edges.length !== 1) throw invalid(`节点「${node.data.title}」没有可用的「${handle}」出线`)
+    if (edges.length !== 1) {
+      const label = node.type === 'question-classifier' && outcome.route ? outcome.route : handle
+      throw invalid(`节点「${node.data.title}」没有可用的「${label}」出线`)
+    }
     const nextNode = index.byId.get(edges[0].target)
     if (!nextNode) throw invalid(`连线指向不存在的节点：${edges[0].target}`)
     input = outcome.text

@@ -11,6 +11,7 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  useUpdateNodeInternals,
   type Connection,
   type Edge,
   type Node,
@@ -27,6 +28,7 @@ import {
   STUDIO_DEFAULT_VALUE_TYPES,
   STUDIO_NODE_KINDS,
   STUDIO_OUTPUT_VALUE_TYPES,
+  STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES,
   STUDIO_RETRY_DEFAULTS,
   defaultWorkflow,
   defaultErrorOutputs,
@@ -45,6 +47,7 @@ import {
   type StudioNodeData,
   type StudioNodeKind,
   type StudioOutputVariable,
+  type StudioQuestionClassifierClass,
   type StudioRetryConfig,
   type StudioRunResult,
   type StudioWorkflow,
@@ -149,10 +152,12 @@ const zh = {
   'palette.start': '开始',
   'palette.llm': 'LLM',
   'palette.agent': 'Agent',
+  'palette.questionClassifier': '问题分类器',
   'palette.end': '输出',
   'palette.answer': '回答',
   'palette.startDesc': '工作流入口与用户输入',
   'palette.llmDesc': '调用 DSH 模型',
+  'palette.questionClassifierDesc': '用 LLM 将输入分到预设类别',
   'palette.endDesc': '将工作流结果返回给调用者',
   'palette.answerDesc': '终端输出回答文本（Chatflow 风格）',
   'palette.hint': '点击或拖拽节点到画布，拖拽圆点连线。选中节点后在右侧编辑。',
@@ -224,6 +229,23 @@ const zh = {
   'inspector.outputMoveUp': '上移',
   'inspector.outputMoveDown': '下移',
   'inspector.outputEmpty': '尚未配置输出变量；运行时透传上游文本。',
+  'inspector.classifierHint': '运行时调用模型，从下列分类中选择一个并只走该分类的出线。下游输入为 class_name；可用变量：class_name、class_label、class_id、usage。每个分类都要连接一条出线，未连接时命中会报错。',
+  'inspector.classifierQuery': '输入变量',
+  'inspector.classifierQueryHint': '支持 {{input}}、{{#nodes.<id>.<field>#}}、{{#vars.<name>#}}；默认 {{input}}。',
+  'inspector.classifierInstruction': '分类指令（可选）',
+  'inspector.classifierInstructionHint': '补充判断规则，可引用变量；会随分类列表一起交给模型。',
+  'inspector.classifierClasses': '分类',
+  'inspector.classifierClassesHint': '类别描述用于提示模型并作为 class_name 输出；分支标签用于界面和 class_label 输出。每个分类的 id 是一条出线，删除分类会同时删除其连线。',
+  'inspector.classifierClassLabel': '分支标签',
+  'inspector.classifierClassLabelPlaceholder': '例如：数学',
+  'inspector.classifierClassName': '类别描述',
+  'inspector.classifierClassNamePlaceholder': '描述该分类适用的输入，例如：数学计算或逻辑问题',
+  'inspector.classifierAddClass': '+ 添加分类',
+  'inspector.classifierRemoveClass': '删除',
+  'inspector.classifierMoveUp': '上移',
+  'inspector.classifierMoveDown': '下移',
+  'inspector.classifierDefaultLabel': '分类',
+  'inspector.classifierModelHint': '留空使用 DSH 默认模型；可设置模型、温度、最大 Token 与推理强度。',
   'inspector.answer': '回答内容',
   'inspector.answerHint': '支持变量（如 {{input}}、{{#nodes.<id>.text#}}）；「回答」是终端节点，没有出线；可同时存在多个回答分支。',
   'inspector.delete': '删除节点',
@@ -330,6 +352,7 @@ const zh = {
   'run.liveWaiting': '等待模型输出…',
   'run.reasoning': '推理过程',
   'run.citations': '引用来源',
+  'run.classBranch': '分类',
   'run.outputs': '输出变量',
   'run.nodeRunning': '执行中…',
   'run.nodeDone': '完成',
@@ -558,10 +581,12 @@ const en: Record<keyof typeof zh, string> = {
   'palette.start': 'Start',
   'palette.llm': 'LLM',
   'palette.agent': 'Agent',
+  'palette.questionClassifier': 'Question Classifier',
   'palette.end': 'Output',
   'palette.answer': 'Answer',
   'palette.startDesc': 'Workflow entry and user input',
   'palette.llmDesc': 'Call a DSH model',
+  'palette.questionClassifierDesc': 'Classify input into preset categories with an LLM',
   'palette.endDesc': 'Return workflow results to the caller',
   'palette.answerDesc': 'Terminal answer output (Chatflow style)',
   'palette.hint': 'Click or drag a node onto the canvas, then connect handles. Select a node to edit it on the right.',
@@ -633,6 +658,23 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.outputMoveUp': 'Move up',
   'inspector.outputMoveDown': 'Move down',
   'inspector.outputEmpty': 'No output variables configured; the upstream text is passed through.',
+  'inspector.classifierHint': 'Runs the model and follows exactly one selected class branch. Downstream input is class_name; available variables: class_name, class_label, class_id, usage. Connect an outgoing edge for every class; a missing edge fails the run when that class is selected.',
+  'inspector.classifierQuery': 'Input variable',
+  'inspector.classifierQueryHint': 'Supports {{input}}, {{#nodes.<id>.<field>#}} and {{#vars.<name>#}}; defaults to {{input}}.',
+  'inspector.classifierInstruction': 'Classification instruction (optional)',
+  'inspector.classifierInstructionHint': 'Additional rules for the model; variable references are supported and included with the class list.',
+  'inspector.classifierClasses': 'Classes',
+  'inspector.classifierClassesHint': 'Category descriptions are shown to the model and returned as class_name. Branch labels appear in the editor/handles and are returned as class_label. Each class id is an outgoing handle; deleting a class removes its edges.',
+  'inspector.classifierClassLabel': 'Branch label',
+  'inspector.classifierClassLabelPlaceholder': 'e.g. Math',
+  'inspector.classifierClassName': 'Category description',
+  'inspector.classifierClassNamePlaceholder': 'Describe the inputs that belong here, e.g. math or logic questions',
+  'inspector.classifierAddClass': '+ Add class',
+  'inspector.classifierRemoveClass': 'Remove',
+  'inspector.classifierMoveUp': 'Move up',
+  'inspector.classifierMoveDown': 'Move down',
+  'inspector.classifierDefaultLabel': 'Class',
+  'inspector.classifierModelHint': 'Leave empty to use the DSH default model; model, temperature, max tokens and reasoning effort can be overridden.',
   'inspector.answer': 'Answer',
   'inspector.answerHint': 'Supports variables (for example {{input}}, {{#nodes.<id>.text#}}); Answer is a terminal node with no outgoing edge. Multiple answer branches are allowed.',
   'inspector.delete': 'Delete node',
@@ -739,6 +781,7 @@ const en: Record<keyof typeof zh, string> = {
   'run.liveWaiting': 'Waiting for model output…',
   'run.reasoning': 'Reasoning',
   'run.citations': 'Citations',
+  'run.classBranch': 'Class',
   'run.outputs': 'Output variables',
   'run.nodeRunning': 'running…',
   'run.nodeDone': 'done',
@@ -1193,6 +1236,8 @@ interface NodeLabels {
   code: string
   http: string
   agent: string
+  classifier: string
+  classLabel: string
   knowledge: string
   input: string
 }
@@ -1208,6 +1253,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   code: 'var(--dsw-alias-button-info-fill, #4d7cff)',
   http: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
   agent: 'var(--dsw-alias-button-info-fill, #4d7cff)',
+  'question-classifier': 'var(--dsw-alias-state-success-primary, #3aa675)',
   'knowledge-retrieval': 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
 }
 
@@ -1222,6 +1268,7 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   code: 'CODE',
   http: 'HTTP',
   agent: 'AGENT',
+  'question-classifier': 'QC',
   'knowledge-retrieval': 'KB',
 }
 
@@ -1276,6 +1323,18 @@ function makeNode(
       cwd: '',
       timeoutMs: 180000,
     }
+  } else if (kind === 'question-classifier') {
+    const label = labels.classLabel
+    data = {
+      kind,
+      title: labels.classifier,
+      query: '{{input}}',
+      instruction: '',
+      classes: [
+        { id: 'class-1', name: `${label} 1`, label: `${label} 1` },
+        { id: 'class-2', name: `${label} 2`, label: `${label} 2` },
+      ],
+    }
   } else if (kind === 'answer') {
     data = { kind, title: labels.answer, answer: '{{input}}' }
   } else if (kind === 'knowledge-retrieval') {
@@ -1306,6 +1365,10 @@ function nodePreview(data: StudioNodeData): string {
     return outputs.length > 0 ? outputs.map((item) => `${item.name} = ${item.value}`).join('\n') : '—'
   }
   if (data.kind === 'answer') return data.answer?.trim() || '{{input}}'
+  if (data.kind === 'question-classifier') {
+    const classes = data.classes ?? []
+    return classes.map((item) => item.label || item.name).join(' / ') || '—'
+  }
   if (data.kind === 'template-transform') return data.template?.trim() || '{{input}}'
   if (data.kind === 'if-else') {
     const conditions = data.conditions ?? []
@@ -1733,6 +1796,11 @@ function StudioNodeView({ id, data, selected }: NodeProps) {
   const d = data as unknown as StudioNodeData
   const runMarks = useContext(RunMarksContext)
   const runMark = runMarks[id]
+  const updateNodeInternals = useUpdateNodeInternals()
+  const classSignature = d.kind === 'question-classifier' ? (d.classes ?? []).map((item) => item.id).join('|') : ''
+  useEffect(() => {
+    updateNodeInternals(id)
+  }, [classSignature, id, updateNodeInternals])
   const accent = NODE_ACCENTS[d.kind] ?? 'var(--dsw-alias-state-idle-primary, #8b93a7)'
   const tag = NODE_TAGS[d.kind] ?? 'NODE'
   const preview = nodePreview(d)
@@ -1758,11 +1826,23 @@ function StudioNodeView({ id, data, selected }: NodeProps) {
           <span className="wfc-branch-label is-false">false</span>
         </div>
       )}
+      {d.kind === 'question-classifier' && (
+        <div className="wfc-class-branches">
+          {(d.classes ?? []).map((item, index) => (
+            <div className="wfc-class-branch" key={item.id}>
+              <span className="wfc-branch-label">{item.label || `CLASS ${index + 1}`}</span>
+              <Handle type="source" position={Position.Right} id={item.id} className="wfc-handle wfc-handle-class" />
+            </div>
+          ))}
+        </div>
+      )}
       {d.kind === 'if-else' ? (
         <>
           <Handle type="source" position={Position.Right} id="true" className="wfc-handle wfc-handle-true" />
           <Handle type="source" position={Position.Right} id="false" className="wfc-handle wfc-handle-false" />
         </>
+      ) : d.kind === 'question-classifier' ? (
+        null
       ) : d.kind !== 'end' && d.kind !== 'answer' ? (
         <Handle type="source" position={Position.Right} id="out" className="wfc-handle" />
       ) : null}
@@ -1787,6 +1867,7 @@ const nodeTypes = {
   code: StudioNodeView,
   http: StudioNodeView,
   agent: StudioNodeView,
+  'question-classifier': StudioNodeView,
   'knowledge-retrieval': StudioNodeView,
 }
 
@@ -2016,6 +2097,8 @@ function StudioPage({ locale }: StudioPageProps) {
       code: t('palette.code'),
       http: t('palette.http'),
       agent: t('palette.agent'),
+      classifier: t('palette.questionClassifier'),
+      classLabel: t('inspector.classifierDefaultLabel'),
       knowledge: t('palette.knowledge'),
       input: t('run.defaultInput'),
     }, outputName)
@@ -2054,7 +2137,8 @@ function StudioPage({ locale }: StudioPageProps) {
     [nodes, selectedId],
   )
   const selectedData = selectedNode ? (selectedNode.data as unknown as StudioNodeData) : null
-  const selectedLlmEnvVariable = selectedData?.kind === 'llm' && selectedData.modelSelector?.[0] === 'env'
+  const selectedLlmEnvVariable = (selectedData?.kind === 'llm' || selectedData?.kind === 'question-classifier')
+    && selectedData.modelSelector?.[0] === 'env'
     ? environmentVariables.find((item) => item.name === selectedData.modelSelector![1])
     : undefined
 
@@ -2069,7 +2153,7 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'answer', 'end', 'knowledge-retrieval']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'question-classifier', 'answer', 'end', 'knowledge-retrieval']
     if (!templateKinds.includes(selectedData.kind)) return []
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
     if (selectedData.kind === 'llm' && selectedData.context?.enabled) {
@@ -2083,6 +2167,11 @@ function StudioPage({ locale }: StudioPageProps) {
       refs.push({ ref: `{{#nodes.${item.id}.text#}}`, label: `${title} · text` })
       if (data.kind === 'start') refs.push({ ref: `{{#nodes.${item.id}.input#}}`, label: `${title} · input` })
       if (data.kind === 'if-else') refs.push({ ref: `{{#nodes.${item.id}.result#}}`, label: `${title} · result` })
+      if (data.kind === 'question-classifier') {
+        for (const field of ['class_name', 'class_label', 'class_id', 'usage']) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
+        }
+      }
       if (data.kind === 'http') refs.push({ ref: `{{#nodes.${item.id}.status#}}`, label: `${title} · status` })
       if (data.kind === 'llm') refs.push({ ref: `{{#nodes.${item.id}.reasoning_content#}}`, label: `${title} · reasoning_content` })
       if (data.kind === 'llm' && data.context?.enabled) {
@@ -2248,7 +2337,9 @@ function StudioPage({ locale }: StudioPageProps) {
     setEnvironmentVariables((current) => current.filter((item) => item.id !== id))
     setNodes((nds) => nds.map((node) => {
       const data = node.data as unknown as StudioNodeData
-      if (data.kind === 'llm' && data.modelSelector?.[0] === 'env' && data.modelSelector[1] === target.name) {
+      if ((data.kind === 'llm' || data.kind === 'question-classifier')
+        && data.modelSelector?.[0] === 'env'
+        && data.modelSelector[1] === target.name) {
         return { ...node, data: { ...node.data, modelSelector: undefined } }
       }
       return node
@@ -2268,7 +2359,9 @@ function StudioPage({ locale }: StudioPageProps) {
     setEnvironmentVariables((current) => current.map((item) => item.id === id ? { ...item, name: nextName } : item))
     setNodes((nds) => nds.map((node) => {
       const data = node.data as unknown as StudioNodeData
-      if (data.kind === 'llm' && data.modelSelector?.[0] === 'env' && data.modelSelector[1] === target.name) {
+      if ((data.kind === 'llm' || data.kind === 'question-classifier')
+        && data.modelSelector?.[0] === 'env'
+        && data.modelSelector[1] === target.name) {
         return { ...node, data: { ...node.data, modelSelector: ['env', nextName] } }
       }
       return node
@@ -2277,7 +2370,7 @@ function StudioPage({ locale }: StudioPageProps) {
   }, [environmentVariables, markDirty, setNodes])
 
   const renderLlmModelSourceEditor = () => {
-    if (!selectedData || selectedData.kind !== 'llm') return null
+    if (!selectedData || (selectedData.kind !== 'llm' && selectedData.kind !== 'question-classifier')) return null
     const envMode = selectedData.modelSelector?.[0] === 'env'
     const envName = selectedData.modelSelector?.[1] ?? ''
     const envVariable = selectedLlmEnvVariable
@@ -2421,7 +2514,7 @@ function StudioPage({ locale }: StudioPageProps) {
   }
 
   const renderLlmVisionEditor = () => {
-    if (!selectedData || selectedData.kind !== 'llm') return null
+    if (!selectedData || (selectedData.kind !== 'llm' && selectedData.kind !== 'question-classifier')) return null
     const enabled = selectedData.vision?.enabled === true
     const paths = selectedData.vision?.imagePaths ?? []
     const detail = selectedData.vision?.detail ?? 'high'
@@ -2603,6 +2696,195 @@ function StudioPage({ locale }: StudioPageProps) {
           </button>
         </div>
         <small>{t('inspector.outputsHint')}</small>
+      </div>
+    )
+  }
+
+  const renderClassifierEditor = () => {
+    if (!selectedData || selectedData.kind !== 'question-classifier') return null
+    const classes = selectedData.classes ?? []
+    const defaultLabel = (index: number): string => `${t('inspector.classifierDefaultLabel')} ${index}`
+    const setClasses = (next: StudioQuestionClassifierClass[]): void => {
+      updateSelectedData({ classes: next })
+    }
+    const changeClass = (index: number, patch: Partial<StudioQuestionClassifierClass>): void => {
+      setClasses(classes.map((item, current) => current === index ? { ...item, ...patch } : item))
+    }
+    const addClass = (): void => {
+      if (classes.length >= STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES) return
+      const usedIds = new Set(classes.map((item) => item.id))
+      let idIndex = classes.length + 1
+      while (usedIds.has(`class-${idIndex}`)) idIndex += 1
+      const usedLabels = new Set(classes.map((item) => item.label))
+      let labelIndex = idIndex
+      while (usedLabels.has(defaultLabel(labelIndex))) labelIndex += 1
+      const label = defaultLabel(labelIndex)
+      setClasses([...classes, { id: `class-${idIndex}`, name: label, label }])
+    }
+    const removeClass = (index: number): void => {
+      if (classes.length <= 1) return
+      const removed = classes[index]
+      if (!removed) return
+      setClasses(classes.filter((_, current) => current !== index))
+      if (selectedId !== null) {
+        setEdges((edges) => edges.filter((edge) => !(edge.source === selectedId && edge.sourceHandle === removed.id)))
+      }
+      markDirty()
+    }
+    const moveClass = (index: number, delta: number): void => {
+      const target = index + delta
+      if (target < 0 || target >= classes.length) return
+      const next = [...classes]
+      const [item] = next.splice(index, 1)
+      next.splice(target, 0, item)
+      setClasses(next)
+    }
+    return (
+      <div className="wfc-classifier-editor">
+        <p className="wfc-inspector-hint">{t('inspector.classifierHint')}</p>
+        <label className="wfc-field">
+          <span>{t('inspector.classifierQuery')}</span>
+          <input
+            value={selectedData.query ?? '{{input}}'}
+            onChange={(event) => updateSelectedData({ query: event.target.value })}
+            placeholder="{{input}}"
+            spellCheck={false}
+          />
+          <small>{t('inspector.classifierQueryHint')}</small>
+        </label>
+        <label className="wfc-field">
+          <span>{t('inspector.classifierInstruction')}</span>
+          <textarea
+            value={selectedData.instruction ?? ''}
+            onChange={(event) => updateSelectedData({ instruction: event.target.value })}
+            rows={3}
+            placeholder={t('inspector.classifierInstructionHint')}
+          />
+          <small>{t('inspector.classifierInstructionHint')}</small>
+        </label>
+        <div className="wfc-field wfc-classifier-classes">
+          <span>{t('inspector.classifierClasses')}</span>
+          <div className="wfc-classifier-list">
+            {classes.map((item, index) => (
+              <div className="wfc-classifier-item" key={item.id}>
+                <div className="wfc-classifier-head">
+                  <strong>{t('inspector.classifierDefaultLabel')} {index + 1}</strong>
+                  <span className="wfc-classifier-actions">
+                    <button
+                      type="button"
+                      className="wfc-btn is-ghost wfc-msg-action"
+                      onClick={() => moveClass(index, -1)}
+                      disabled={index === 0}
+                      aria-label={t('inspector.classifierMoveUp')}
+                      title={t('inspector.classifierMoveUp')}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="wfc-btn is-ghost wfc-msg-action"
+                      onClick={() => moveClass(index, 1)}
+                      disabled={index === classes.length - 1}
+                      aria-label={t('inspector.classifierMoveDown')}
+                      title={t('inspector.classifierMoveDown')}
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      className="wfc-btn is-ghost wfc-msg-action"
+                      onClick={() => removeClass(index)}
+                      disabled={classes.length <= 1}
+                      title={t('inspector.classifierRemoveClass')}
+                    >
+                      {t('inspector.classifierRemoveClass')}
+                    </button>
+                  </span>
+                </div>
+                <label className="wfc-classifier-field">
+                  <span>{t('inspector.classifierClassLabel')}</span>
+                  <input
+                    value={item.label}
+                    onChange={(event) => changeClass(index, { label: event.target.value })}
+                    placeholder={t('inspector.classifierClassLabelPlaceholder')}
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="wfc-classifier-field">
+                  <span>{t('inspector.classifierClassName')}</span>
+                  <textarea
+                    value={item.name}
+                    onChange={(event) => changeClass(index, { name: event.target.value })}
+                    rows={2}
+                    placeholder={t('inspector.classifierClassNamePlaceholder')}
+                  />
+                </label>
+              </div>
+            ))}
+          </div>
+          <div className="wfc-msg-add">
+            <button
+              type="button"
+              className="wfc-btn is-ghost"
+              onClick={addClass}
+              disabled={classes.length >= STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES}
+            >
+              {t('inspector.classifierAddClass')}
+            </button>
+          </div>
+          <small>{t('inspector.classifierClassesHint')}</small>
+        </div>
+        {renderLlmVisionEditor()}
+        {renderLlmModelSourceEditor()}
+        <label className="wfc-field">
+          <span>{t('inspector.temperature')}</span>
+          <input
+            type="number"
+            min={0}
+            max={2}
+            step={0.1}
+            value={selectedData.temperature ?? ''}
+            onChange={(event) => updateSelectedData({
+              temperature: event.target.value === '' ? undefined : Number(event.target.value),
+            })}
+            disabled={selectedLlmEnvVariable?.value.completionParams !== undefined}
+            placeholder="—"
+          />
+        </label>
+        <label className="wfc-field">
+          <span>{t('inspector.reasoningEffort')}</span>
+          <input
+            value={selectedData.reasoningEffort ?? ''}
+            onChange={(event) => updateSelectedData({ reasoningEffort: event.target.value === '' ? undefined : event.target.value })}
+            disabled={selectedLlmEnvVariable?.value.completionParams !== undefined}
+            placeholder="off / low / high / max"
+            spellCheck={false}
+          />
+        </label>
+        <label className="wfc-field">
+          <span>{t('inspector.maxTokens')}</span>
+          <input
+            type="number"
+            min={1}
+            step={1}
+            value={selectedData.maxTokens ?? ''}
+            onChange={(event) => {
+              const raw = event.target.value
+              if (raw === '') {
+                updateSelectedData({ maxTokens: undefined })
+                return
+              }
+              const value = Number(raw)
+              updateSelectedData({ maxTokens: Number.isFinite(value) ? value : undefined })
+            }}
+            disabled={selectedLlmEnvVariable?.value.completionParams !== undefined}
+            placeholder="—"
+          />
+        </label>
+        {selectedLlmEnvVariable?.value.completionParams !== undefined && (
+          <p className="wfc-inspector-hint">{t('inspector.modelVariableParamsOverrideHint')}</p>
+        )}
+        <p className="wfc-inspector-hint">{t('inspector.classifierModelHint')}</p>
       </div>
     )
   }
@@ -4236,6 +4518,7 @@ function StudioPage({ locale }: StudioPageProps) {
       items: [
         { kind: 'llm' as const, label: t('palette.llm'), desc: t('palette.llmDesc'), glyph: 'AI' },
         { kind: 'agent' as const, label: t('palette.agent'), desc: t('palette.agentDesc'), glyph: 'AG' },
+        { kind: 'question-classifier' as const, label: t('palette.questionClassifier'), desc: t('palette.questionClassifierDesc'), glyph: 'QC' },
       ],
     },
     {
@@ -4571,6 +4854,7 @@ function StudioPage({ locale }: StudioPageProps) {
                   <p className="wfc-inspector-hint">{t('inspector.varHint')}</p>
                 </>
               )}
+              {selectedData.kind === 'question-classifier' && renderClassifierEditor()}
               {selectedData.kind === 'template-transform' && (
                 <label className="wfc-field">
                   <span>{t('inspector.template')}</span>
@@ -5105,6 +5389,11 @@ function StudioPage({ locale }: StudioPageProps) {
                         {step.branch && (
                           <span className={`wfc-branch-chip is-${step.branch}`}>
                             {step.branch === 'true' ? t('run.branchTrue') : t('run.branchFalse')}
+                          </span>
+                        )}
+                        {step.route && (
+                          <span className="wfc-branch-chip is-route" title={t('run.classBranch')}>
+                            {step.route}
                           </span>
                         )}
                         {step.fallback === 'default-value' && (

@@ -1757,5 +1757,171 @@ assert.equal(byId(roundTrippedLoop.workflow, 'break_1').type, 'loop-end')
 assert.deepEqual(byId(roundTrippedLoop.workflow, 'assign_1').data.assignments, [{ name: 'n', value: '7' }])
 }
 
+// ---------------------------------------------------------------------------
+// Human Input: paragraph/select/file fields, actions as branch handles,
+// variable defaults, delivery/v2 warnings, export and roundtrip.
+// ---------------------------------------------------------------------------
+{
+  const humanDifyDsl = {
+    version: '0.7.0',
+    kind: 'app',
+    app: { name: 'human' },
+    workflow: {
+      graph: {
+        nodes: [
+          {
+            id: 's1',
+            type: 'custom',
+            position: { x: 0, y: 0 },
+            data: {
+              type: 'start',
+              title: '开始',
+              variables: [{ variable: 'seed', label: 'seed', type: 'text-input', required: false, default: 'seedval' }],
+            },
+          },
+          {
+            id: 'h1',
+            type: 'custom',
+            position: { x: 200, y: 0 },
+            data: {
+              type: 'human-input',
+              title: '人工审核',
+              form_content: '请填写：\n{{#sys.query#}}\n{{#$output.comment#}}\n{{#$output.decision#}}',
+              inputs: [
+                {
+                  output_variable_name: 'comment',
+                  type: 'paragraph',
+                  default: { type: 'variable', selector: ['s1', 'seed'], value: '' },
+                },
+                {
+                  output_variable_name: 'decision',
+                  type: 'select',
+                  option_source: { type: 'constant', selector: [], value: ['批准', '拒绝'] },
+                },
+                {
+                  output_variable_name: 'attachment',
+                  type: 'file',
+                  allowed_file_types: ['image'],
+                  allowed_file_extensions: [],
+                  allowed_file_upload_methods: ['local_file', 'remote_url'],
+                },
+              ],
+              user_actions: [
+                { id: 'approve', title: '批准', button_style: 'primary' },
+                { id: 'reject', title: '拒绝', button_style: 'default' },
+                { id: '__timeout', title: '超时（保留）' },
+              ],
+              timeout: 36,
+              timeout_unit: 'hour',
+              delivery_methods: [{ id: 'webapp', type: 'webapp', enabled: true }],
+            },
+          },
+          { id: 'e1', type: 'custom', position: { x: 500, y: 0 }, data: { type: 'end', title: '批准输出' } },
+          { id: 'e2', type: 'custom', position: { x: 500, y: 140 }, data: { type: 'end', title: '拒绝输出' } },
+        ],
+        edges: [
+          { id: 'e-s-h', source: 's1', target: 'h1', sourceHandle: 'source', targetHandle: 'target' },
+          { id: 'e-h-e1', source: 'h1', target: 'e1', sourceHandle: 'approve', targetHandle: 'target' },
+          { id: 'e-h-e2', source: 'h1', target: 'e2', sourceHandle: 'reject', targetHandle: 'target' },
+        ],
+      },
+    },
+  }
+
+  const importedHuman = importDifyDsl(humanDifyDsl)
+  assert.ok(!(importedHuman.skippedNodes ?? []).some((item) => item.id === 'h1'), 'human-input must not be skipped')
+  const importedHumanNode = byId(importedHuman.workflow, 'h1')
+  assert.equal(importedHumanNode.type, 'human-input')
+  assert.equal(importedHumanNode.data.title, '人工审核')
+  assert.equal(importedHumanNode.data.formContent, '请填写：\n{{input}}\n{{#$output.comment#}}\n{{#$output.decision#}}')
+  assert.deepEqual(importedHumanNode.data.humanInputs, [
+    { name: 'comment', type: 'paragraph', defaultSource: 'variable', defaultValue: '{{input}}' },
+    { name: 'decision', type: 'select', options: ['批准', '拒绝'] },
+    { name: 'attachment', type: 'file' },
+  ])
+  assert.deepEqual(importedHumanNode.data.humanActions, [
+    { id: 'approve', title: '批准', buttonStyle: 'primary' },
+    { id: 'reject', title: '拒绝', buttonStyle: 'default' },
+  ])
+  assert.equal(importedHumanNode.data.humanTimeout, 36)
+  assert.equal(importedHumanNode.data.humanTimeoutUnit, 'hour')
+  assert.ok(warningIncluded(importedHuman.warnings, /delivery_methods/))
+  assert.ok(warningIncluded(importedHuman.warnings, /__timeout/))
+  assert.ok(warningIncluded(importedHuman.warnings, /文件\/文件列表字段/))
+  const importedHumanEdges = importedHuman.workflow.workflow.graph.edges
+  assert.deepEqual(
+    importedHumanEdges.filter((edge) => edge.source === 'h1').map((edge) => edge.sourceHandle).sort(),
+    ['approve', 'reject'],
+  )
+
+  const exportedHuman = exportDifyDsl(importedHuman.workflow)
+  const exportedHumanNodes = exportedHuman.dsl.workflow.graph.nodes
+  const exportedHumanNode = exportedHumanNodes.find((node) => node.id === 'h1')
+  assert.equal(exportedHumanNode.type, 'custom')
+  assert.equal(exportedHumanNode.data.type, 'human-input')
+  assert.equal(exportedHumanNode.data.form_content, '请填写：\n{{#sys.query#}}\n{{#$output.comment#}}\n{{#$output.decision#}}')
+  assert.equal(exportedHumanNode.data.timeout, 36)
+  assert.equal(exportedHumanNode.data.timeout_unit, 'hour')
+  assert.deepEqual(exportedHumanNode.data.inputs[0], {
+    output_variable_name: 'comment',
+    type: 'paragraph',
+    default: { type: 'variable', selector: ['sys', 'query'], value: '' },
+  })
+  assert.deepEqual(exportedHumanNode.data.inputs[1], {
+    output_variable_name: 'decision',
+    type: 'select',
+    option_source: { type: 'constant', selector: [], value: ['批准', '拒绝'] },
+  })
+  assert.equal(exportedHumanNode.data.inputs[2].type, 'file')
+  assert.equal(exportedHumanNode.data.inputs[2].allowed_file_types[0], 'image')
+  assert.deepEqual(exportedHumanNode.data.user_actions, [
+    { id: 'approve', title: '批准', button_style: 'primary' },
+    { id: 'reject', title: '拒绝', button_style: 'default' },
+  ])
+  assert.ok(warningIncluded(exportedHuman.warnings, /导出为 Dify human-input v1/))
+  assert.ok(warningIncluded(exportedHuman.warnings, /文件字段在 Studio 中是本地路径文本/))
+  const exportedHumanEdges = exportedHuman.dsl.workflow.graph.edges
+  assert.ok(exportedHumanEdges.some((edge) => edge.source === 'h1' && edge.target === 'e1' && edge.sourceHandle === 'approve'))
+  assert.ok(exportedHumanEdges.some((edge) => edge.source === 'h1' && edge.target === 'e2' && edge.sourceHandle === 'reject'))
+
+  const roundTrippedHuman = importDifyDsl(exportedHuman.dsl)
+  const roundTrippedHumanNode = byId(roundTrippedHuman.workflow, 'h1')
+  assert.equal(roundTrippedHumanNode.type, 'human-input')
+  assert.deepEqual(roundTrippedHumanNode.data.humanInputs, importedHumanNode.data.humanInputs)
+  assert.deepEqual(roundTrippedHumanNode.data.humanActions, importedHumanNode.data.humanActions)
+  assert.equal(roundTrippedHumanNode.data.formContent, importedHumanNode.data.formContent)
+  assert.equal(roundTrippedHumanNode.data.humanTimeout, 36)
+  assert.deepEqual(
+    roundTrippedHuman.workflow.workflow.graph.edges.filter((edge) => edge.source === 'h1').map((edge) => edge.sourceHandle).sort(),
+    ['approve', 'reject'],
+  )
+
+  const v2Dsl = JSON.parse(JSON.stringify(humanDifyDsl))
+  const v2Human = v2Dsl.workflow.graph.nodes.find((node) => node.id === 'h1')
+  v2Human.data.type = 'human-input-v2'
+  v2Human.data.version = '2'
+  v2Human.data.recipients_spec = [{ type: 'initiator' }]
+  v2Human.data.message_template = { subject: 'Action required', body: 'Review: {{#url#}}' }
+  v2Human.data.debug_mode = { enabled: false, channels: [] }
+  const importedV2 = importDifyDsl(v2Dsl)
+  const importedV2Node = byId(importedV2.workflow, 'h1')
+  assert.equal(importedV2Node.type, 'human-input')
+  assert.equal(importedV2Node.data.humanInputs.length, 3)
+  assert.ok(warningIncluded(importedV2.warnings, /v2 收件人\/消息模板\/调试通道不迁移/))
+  const exportedV2 = exportDifyDsl(importedV2.workflow)
+  const exportedV2Node = exportedV2.dsl.workflow.graph.nodes.find((node) => node.id === 'h1')
+  assert.equal(exportedV2Node.data.type, 'human-input')
+  assert.equal(exportedV2Node.data.version, undefined)
+  assert.equal(exportedV2Node.data.recipients_spec, undefined)
+
+  const titleHandleDsl = JSON.parse(JSON.stringify(humanDifyDsl))
+  const titleHandleEdge = titleHandleDsl.workflow.graph.edges.find((edge) => edge.source === 'h1' && edge.target === 'e1')
+  titleHandleEdge.sourceHandle = '批准'
+  const importedByTitle = importDifyDsl(titleHandleDsl)
+  const mappedTitleEdge = importedByTitle.workflow.workflow.graph.edges.find((edge) => edge.source === 'h1' && edge.target === 'e1')
+  assert.equal(mappedTitleEdge.sourceHandle, 'approve')
+  assert.ok(warningIncluded(importedByTitle.warnings, /是动作标题而非 id/))
+}
+
 await rm(tmpDir, { recursive: true, force: true })
-console.log('[dify-dsl-smoke] OK: import (all supported node types + iteration/loop bodies + tool skip), export structure, tool placeholder, iteration body, loop variables/break/roundtrip, multi-case/legacy/error paths verified')
+console.log('[dify-dsl-smoke] OK: import (all supported node types + iteration/loop bodies + human-input + tool skip), export structure, tool placeholder, iteration body, loop variables/break, human-input fields/actions, multi-case/legacy/error paths verified')

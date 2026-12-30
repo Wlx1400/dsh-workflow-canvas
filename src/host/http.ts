@@ -1,10 +1,13 @@
 import { promises as fs } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
 
 import { StudioError } from './errors'
 import { runWorkflow } from './engine'
 import { runSingleNode } from './single-node'
+import { createHumanPauseStore, type HumanPauseRecord, type HumanPauseSource } from './human-pause-store'
+import { humanExpiresAt, humanPromptBase, submitHumanInput, type HumanPauseRequest } from './human-input'
 import { createKnowledgeStore } from './knowledge'
 import { modelSummary } from './llm'
 import { generateSchema } from './schema-generation'
@@ -18,6 +21,7 @@ import {
   type WorkflowLoadResult,
 } from './storage'
 import { normalizeWorkflow, StudioValidationError, type StudioRunResult, type StudioWorkflow } from '../shared/workflow'
+import type { StudioHumanInputPrompt } from '../shared/workflow'
 import { DifyDslError, exportDifyDsl, importDifyDsl } from '../shared/dify-dsl'
 import type { StudioRunEvent } from '../shared/run-events'
 
@@ -232,6 +236,10 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  *   POST /workflow-canvas/save      -> { id, savedAt, apps }   body { args: { workflow, id? } }
  *   POST /workflow-canvas/run       -> StudioRunResult        body { args: { workflow?, id?, input?, stopAtNodeId? } }
  *   POST /workflow-canvas/run-stream -> NDJSON StudioRunEvent stream; same body as /run plus onlyNodeId?
+ *   POST /workflow-canvas/human-pending -> { appId, pauses }  args: { id? }
+ *   POST /workflow-canvas/human-resume -> StudioRunResult     args: { pauseId, actionId, values }
+ *   POST /workflow-canvas/human-resume-stream -> NDJSON stream (resume a paused run)
+ *   POST /workflow-canvas/human-cancel -> { cancelled, pauseId }  args: { pauseId }
  *   POST /workflow-canvas/run-history -> RunHistoryPayload    body { args: { id?, limit?, clear? } }
  *   POST /workflow-canvas/monitor   -> MonitorStats             body { args: { limit? } }
  *   POST /workflow-canvas/create    -> { id, workflow, savedAt, apps }   args: { name? }
@@ -281,6 +289,14 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  * cancelled stream run is recorded into history as status:'error' with
  * code RUN_CANCELLED (previews stay unrecorded). /run has no cancellation.
  *
+ * Human Input: /run and /run-stream pause when reaching a human-input node
+ * (the stream emits run-paused and ends without run-end). The pause record
+ * contains a workflow snapshot and execution checkpoint in dataDir/pauses/;
+ * paused runs are not written to run history. /human-resume and
+ * /human-resume-stream validate and claim the pause once, continue from the
+ * checkpoint, and record history only when the resumed run reaches a terminal
+ * node or fails. Preview/single-node runs reject human-input nodes.
+ *
  * /monitor aggregates the per-app run history into MonitorStats (totals,
  * per-app stats, newest-first recent runs). It is strictly read-only and never
  * touches run-history behaviour. `args.limit` (optional) bounds the `recent`
@@ -297,6 +313,113 @@ export function registerStudioRoutes(
     return () => {}
   }
   const knowledge = createKnowledgeStore(resolveDataDir(config))
+  const pauses = createHumanPauseStore(resolveDataDir(config))
+  void pauses.purgeExpired().catch(() => {})
+
+  /**
+   * Persist a pause callback for one run. The stored record captures the
+   * normalized workflow snapshot and engine checkpoint so a later resume never
+   * depends on the (possibly edited or unsaved) editor graph.
+   */
+  const pauseCallbackFor = (
+    history: { appId: string; appName: string },
+    workflow: StudioWorkflow,
+    input: string,
+    source: HumanPauseSource,
+    startedAt: number,
+  ): ((request: HumanPauseRequest) => Promise<StudioHumanInputPrompt>) => {
+    return async (request) => {
+      const pauseId = `hi_${randomUUID().replace(/-/g, '')}`
+      const createdAt = new Date().toISOString()
+      const node = workflow.workflow.graph.nodes.find((item) => item.id === request.nodeId)
+      const prompt: StudioHumanInputPrompt = {
+        pauseId,
+        appId: history.appId,
+        appName: history.appName,
+        nodeId: request.nodeId,
+        nodeTitle: request.nodeTitle,
+        formContent: request.formContent,
+        inputs: request.inputs,
+        actions: request.actions,
+        defaults: request.defaults,
+        createdAt,
+        expiresAt: humanExpiresAt(createdAt, node?.data.humanTimeout, node?.data.humanTimeoutUnit),
+        steps: request.checkpoint.steps,
+      }
+      await pauses.save({
+        prompt,
+        workflow,
+        input,
+        checkpoint: request.checkpoint,
+        startedAt,
+        source,
+      })
+      return prompt
+    }
+  }
+
+  /**
+   * Validate a Human Input submission against the paused snapshot, then claim
+   * (delete) the pause so the same checkpoint can only be resumed once.
+   * Invalid submissions leave the pause intact so the user can correct them.
+   */
+  const claimHumanResume = async (args: Record<string, unknown>): Promise<{
+    record: HumanPauseRecord
+    workflow: StudioWorkflow
+    actionId: string
+    values: Record<string, unknown>
+  }> => {
+    const pauseId = requiredStringArg(args, 'pauseId')
+    const actionId = requiredStringArg(args, 'actionId')
+    const rawValues = args.values
+    if (
+      rawValues !== undefined
+      && rawValues !== null
+      && (typeof rawValues !== 'object' || Array.isArray(rawValues))
+    ) {
+      throw new StudioError('args.values 必须是对象', 'INVALID_REQUEST', 400)
+    }
+    const values = rawValues !== undefined && rawValues !== null
+      ? rawValues as Record<string, unknown>
+      : {}
+    const record = await pauses.get(pauseId)
+    if (!record) {
+      throw new StudioError('人工介入暂停不存在或已恢复', 'HUMAN_PAUSE_NOT_FOUND', 404)
+    }
+    if (Date.parse(record.prompt.expiresAt) <= Date.now()) {
+      await pauses.take(pauseId)
+      throw new StudioError('人工介入表单已过期，请重新运行工作流', 'HUMAN_INPUT_EXPIRED', 410)
+    }
+    let workflow: StudioWorkflow
+    try {
+      workflow = normalizeWorkflow(record.workflow)
+    } catch (error) {
+      await pauses.take(pauseId)
+      if (error instanceof StudioValidationError) {
+        throw new StudioError(`人工介入恢复快照无效：${error.message}`, 'HUMAN_PAUSE_INVALID', 400)
+      }
+      throw error
+    }
+    const node = workflow.workflow.graph.nodes.find((item) => item.id === record.checkpoint.nodeId)
+    if (!node || node.type !== 'human-input' || record.prompt.nodeId !== node.id) {
+      await pauses.take(pauseId)
+      throw new StudioError('人工介入恢复点无效：目标节点不存在或不是人工介入节点', 'HUMAN_PAUSE_INVALID', 400)
+    }
+    // Validate action/field values before consuming the pause. The engine
+    // validates the same payload again on execution; this pass protects the
+    // pause from being lost to an invalid submission.
+    submitHumanInput(node, actionId, values, {
+      input: record.checkpoint.input,
+      variables: record.checkpoint.variables,
+      outputs: record.checkpoint.outputs,
+    })
+    const taken = await pauses.take(pauseId)
+    if (!taken) {
+      throw new StudioError('人工介入暂停不存在或已恢复', 'HUMAN_PAUSE_NOT_FOUND', 404)
+    }
+    return { record: taken, workflow, actionId, values }
+  }
+
   return webServer.register({
     kind: 'prefix',
     path: '/workflow-canvas',
@@ -370,6 +493,7 @@ export function registerStudioRoutes(
         if (endpoint === 'delete') {
           if (typeof args.id !== 'string' || args.id === '') throw new StudioError('缺少 args.id', 'INVALID_REQUEST', 400)
           const deleted = await store.deleteApp(args.id)
+          await pauses.removeByApp(args.id)
           sendJson(res, 200, { ok: true, value: deleted })
           return
         }
@@ -399,9 +523,10 @@ export function registerStudioRoutes(
           const history = await resolveHistoryTarget(store, args, loaded, workflow)
           const recordInput = effectiveInput(workflow, input)
           const startedAt = Date.now()
+          const onPause = pauseCallbackFor(history, workflow, recordInput, 'run', startedAt)
           let result: StudioRunResult | undefined
           try {
-            result = await runWorkflow(ctx, config, workflow, input, undefined, { stopAtNodeId })
+            result = await runWorkflow(ctx, config, workflow, input, undefined, { stopAtNodeId, onPause })
           } catch (error) {
             if (!isPreview) {
               await recordRunQuietly(store, {
@@ -411,7 +536,7 @@ export function registerStudioRoutes(
             }
             throw error
           }
-          if (!isPreview) {
+          if (!isPreview && result.paused === undefined) {
             await recordRunQuietly(store, {
               appId: history.appId, appName: history.appName, input: recordInput,
               source: 'run', startedAt, finishedAt: Date.now(), result,
@@ -451,6 +576,7 @@ export function registerStudioRoutes(
           const history = await resolveHistoryTarget(store, args, loaded, workflow)
           const recordInput = effectiveInput(workflow, input)
           const startedAt = Date.now()
+          const onPause = pauseCallbackFor(history, workflow, recordInput, 'stream', startedAt)
           // Client disconnect cancels the run (only /run-stream supports this).
           const cancelController = new AbortController()
           const onClose = (): void => {
@@ -472,7 +598,7 @@ export function registerStudioRoutes(
           try {
             result = onlyNodeId !== undefined
               ? await runSingleNode(ctx, config, workflow, onlyNodeId, input, writeEvent, { signal: cancelController.signal })
-              : await runWorkflow(ctx, config, workflow, input, writeEvent, { stopAtNodeId, signal: cancelController.signal })
+              : await runWorkflow(ctx, config, workflow, input, writeEvent, { stopAtNodeId, signal: cancelController.signal, onPause })
           } catch (error) {
             if (!isPreview) {
               await recordRunQuietly(store, {
@@ -482,10 +608,127 @@ export function registerStudioRoutes(
             }
             throw error
           }
-          if (!isPreview) {
+          if (!isPreview && result.paused === undefined) {
             await recordRunQuietly(store, {
               appId: history.appId, appName: history.appName, input: recordInput,
               source: 'stream', startedAt, finishedAt: Date.now(), result,
+            })
+          }
+          responseFinished = true
+          detachStreamClose?.()
+          res.end()
+          return
+        }
+        if (endpoint === 'human-pending') {
+          let appId = optionalAppId(args)
+          if (appId === undefined) {
+            try {
+              appId = (await store.loadApp()).appId
+            } catch {
+              appId = 'default'
+            }
+          }
+          const pending = await pauses.listByApp(appId)
+          sendJson(res, 200, { ok: true, value: { appId, pauses: pending } })
+          return
+        }
+        if (endpoint === 'human-cancel') {
+          const pauseId = requiredStringArg(args, 'pauseId')
+          const cancelled = await pauses.take(pauseId)
+          if (!cancelled) {
+            throw new StudioError('人工介入暂停不存在或已恢复', 'HUMAN_PAUSE_NOT_FOUND', 404)
+          }
+          sendJson(res, 200, { ok: true, value: { cancelled: true, pauseId } })
+          return
+        }
+        if (endpoint === 'human-resume') {
+          const claim = await claimHumanResume(args)
+          const { record, workflow, actionId, values } = claim
+          const target = { appId: record.prompt.appId, appName: record.prompt.appName }
+          const onPause = pauseCallbackFor(target, workflow, record.input, record.source, record.startedAt)
+          let result: StudioRunResult
+          try {
+            result = await runWorkflow(ctx, config, workflow, record.input, undefined, {
+              resume: { checkpoint: record.checkpoint, actionId, values },
+              onPause,
+            })
+          } catch (error) {
+            await recordRunQuietly(store, {
+              appId: target.appId,
+              appName: target.appName,
+              input: record.input,
+              source: record.source,
+              startedAt: record.startedAt,
+              finishedAt: Date.now(),
+              error: errorInfoOf(error),
+            })
+            throw error
+          }
+          if (result.paused === undefined) {
+            await recordRunQuietly(store, {
+              appId: target.appId,
+              appName: target.appName,
+              input: record.input,
+              source: record.source,
+              startedAt: record.startedAt,
+              finishedAt: Date.now(),
+              result,
+            })
+          }
+          sendJson(res, 200, { ok: true, value: result })
+          return
+        }
+        if (endpoint === 'human-resume-stream') {
+          if (typeof res.write !== 'function') {
+            sendJson(res, 500, { ok: false, error: { message: '流式响应不可用（res.write 缺失）', code: 'STREAM_UNAVAILABLE' } })
+            return
+          }
+          const claim = await claimHumanResume(args)
+          const { record, workflow, actionId, values } = claim
+          const target = { appId: record.prompt.appId, appName: record.prompt.appName }
+          const onPause = pauseCallbackFor(target, workflow, record.input, record.source, record.startedAt)
+          const cancelController = new AbortController()
+          const onClose = (): void => {
+            if (!responseFinished && res.writableEnded !== true) cancelController.abort()
+          }
+          res.on?.('close', onClose)
+          detachStreamClose = () => { res.off?.('close', onClose) }
+          streamStarted = true
+          res.writeHead(200, {
+            'Content-Type': 'application/x-ndjson; charset=utf-8',
+            'Cache-Control': 'no-store',
+          })
+          const writeEvent = (event: StudioRunEvent): void => {
+            res.write?.(`${JSON.stringify(event)}\n`)
+          }
+          let result: StudioRunResult
+          try {
+            result = await runWorkflow(ctx, config, workflow, record.input, writeEvent, {
+              signal: cancelController.signal,
+              onPause,
+              resume: { checkpoint: record.checkpoint, actionId, values },
+            })
+          } catch (error) {
+            await recordRunQuietly(store, {
+              appId: target.appId,
+              appName: target.appName,
+              input: record.input,
+              source: record.source,
+              startedAt: record.startedAt,
+              finishedAt: Date.now(),
+              error: errorInfoOf(error),
+            })
+            throw error
+          }
+          if (result.paused === undefined) {
+            await recordRunQuietly(store, {
+              appId: target.appId,
+              appName: target.appName,
+              input: record.input,
+              source: record.source,
+              startedAt: record.startedAt,
+              finishedAt: Date.now(),
+              result,
             })
           }
           responseFinished = true

@@ -686,6 +686,13 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
     return { text: exec.input, fields: { loop_break: '1' } }
   },
 
+  async 'human-input'() {
+    // The engine intercepts this kind before executor dispatch so it can
+    // persist a pause checkpoint. Reaching this entry means a single-node or
+    // otherwise unsupported execution path tried to run it directly.
+    throw new StudioError('人工介入节点需要在工作流运行中暂停并等待提交，不能单独执行', 'HUMAN_INPUT_UNAVAILABLE', 400)
+  },
+
   async 'question-classifier'(exec) {
     const data = exec.node.data
     const context = templateContext(exec)

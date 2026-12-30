@@ -1,4 +1,4 @@
-﻿# 问题分类器（Question Classifier）
+# 问题分类器（Question Classifier）
 
 问题分类器调用 DSH 模型，把输入归入一个预设分类，然后只沿命中分类的出线继续执行。它适合做意图分流：每个分类对应一条出线，下游节点可以通过 `{{input}}` 或 `class_name` 等变量取得分类结果。
 
@@ -84,7 +84,7 @@
 
 ## 验证
 
-- 自动化：`tests/question-classifier-smoke.mjs` 覆盖正常分类、Markdown/think 清洗、非法响应回退、输入/指令/类别模板解析、共享模型变量与参数覆盖、预览、非法分类校验、未连接分支运行错误，以及保存/加载。该套件已纳入 `npm run check`（30 个 smoke + 客户端 smoke）。
+- 自动化：`tests/question-classifier-smoke.mjs` 覆盖正常分类、Markdown/think 清洗、非法响应回退、输入/指令/类别模板解析、共享模型变量与参数覆盖、预览、非法分类校验、未连接分支运行错误，以及保存/加载。该套件已纳入 `npm run check`（31 个 smoke + 客户端 smoke）。
 - DSL：`tests/dify-dsl-smoke.mjs` 覆盖问题分类器的导入、导出、分支句柄保留与往返。
 - 真实 DSH：临时工作流「开始 → 意图分类 → 数学分支 / 问候分支 → 输出」：
   - 输入 `1+1等于几？` 命中 `math`，`class_name=数学计算或逻辑推理`、`class_label=数学`，运行输出 `math_result`；

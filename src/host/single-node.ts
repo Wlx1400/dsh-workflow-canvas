@@ -57,6 +57,9 @@ export async function runSingleNode(
   // No graph validation: a plain id lookup over the raw node list.
   const node = workflow.workflow.graph.nodes.find((candidate) => candidate.id === nodeId)
   if (!node) throw new StudioError(`节点不存在：${nodeId}`, 'NODE_NOT_FOUND', 404)
+  if (node.type === 'human-input') {
+    throw new StudioError('人工介入节点不能单独运行，请在完整工作流中运行并提交表单', 'HUMAN_INPUT_PREVIEW_UNSUPPORTED', 400)
+  }
 
   // Requested input wins; otherwise the Start node default, else ''.
   let runInput = typeof input === 'string' ? input : undefined

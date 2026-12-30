@@ -2,11 +2,14 @@ import { StudioError } from './errors'
 import type { NodeExecutionOutcome } from './nodes'
 import { runNodeAttempts } from './node-runner'
 import { defaultFallbackOutcome, failBranchOutcome, isCancellationError } from './error-handling'
+import { humanPromptBase, submitHumanInput, type HumanPauseRequest } from './human-input'
 import type { StudioHostConfig } from './storage'
 import type { StudioRunEvent } from '../shared/run-events'
 import type {
   StudioEdge,
   StudioErrorStrategy,
+  StudioHumanInputPrompt,
+  StudioHumanResumeCheckpoint,
   StudioNode,
   StudioRunResult,
   StudioRunStep,
@@ -108,6 +111,12 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
       if (!classIds.has(handle)) {
         throw invalid(`问题分类器「${source.data.title}」的出线必须来自某个分类`)
       }
+    } else if (source.type === 'human-input') {
+      const actionIds = new Set((source.data.humanActions ?? []).map((item) => item.id))
+      const handle = edge.sourceHandle ?? ''
+      if (!actionIds.has(handle)) {
+        throw invalid(`人工介入节点「${source.data.title}」的出线必须来自某个动作按钮`)
+      }
     } else {
       const handle = edgeHandle(edge)
       const failBranchAllowed = handle === 'fail-branch' && source.data.errorStrategy === 'fail-branch'
@@ -141,6 +150,18 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
         const matched = outEdges.filter((edge) => edge.sourceHandle === item.id)
         if (matched.length > 1) {
           throw invalid(`问题分类器「${node.data.title}」的分类「${item.label}」最多只能有一条出线`)
+        }
+      }
+    } else if (node.type === 'human-input') {
+      if (inEdges.length === 0) throw invalid(`节点「${node.data.title}」缺少入线`)
+      const actions = node.data.humanActions ?? []
+      if (actions.length === 0) throw invalid(`人工介入节点「${node.data.title}」缺少动作按钮`)
+      const outEdges = outgoing.get(node.id) ?? []
+      if (outEdges.length === 0) throw invalid(`人工介入节点「${node.data.title}」至少需要一条动作出线`)
+      for (const action of actions) {
+        const matched = outEdges.filter((edge) => edge.sourceHandle === action.id)
+        if (matched.length > 1) {
+          throw invalid(`人工介入节点「${node.data.title}」的动作「${action.title}」最多只能有一条出线`)
         }
       }
     } else {
@@ -203,7 +224,16 @@ export async function runWorkflow(
   workflow: StudioWorkflow,
   requestedInput?: string,
   onEvent?: (event: StudioRunEvent) => void,
-  options?: { stopAtNodeId?: string; signal?: AbortSignal },
+  options?: {
+    stopAtNodeId?: string
+    signal?: AbortSignal
+    onPause?: (request: HumanPauseRequest) => Promise<StudioHumanInputPrompt> | StudioHumanInputPrompt
+    resume?: {
+      checkpoint: StudioHumanResumeCheckpoint
+      actionId: string
+      values: Record<string, unknown>
+    }
+  },
 ): Promise<StudioRunResult> {
   const signal = options?.signal
   if (signal?.aborted) throw cancelled()
@@ -245,9 +275,119 @@ export async function runWorkflow(
   let totalTokens = 0
   let hasUsage = false
   let order = 0
+  let resumingHuman = false
+  const resume = options?.resume
+  if (resume !== undefined) {
+    if (stopAtNodeId !== undefined) {
+      throw new StudioError('人工介入恢复不支持运行到节点/预览', 'HUMAN_INPUT_PREVIEW_UNSUPPORTED', 400)
+    }
+    const checkpoint = resume.checkpoint
+    const resumedNode = index.byId.get(checkpoint.nodeId)
+    if (!resumedNode || resumedNode.type !== 'human-input') {
+      throw new StudioError('人工介入恢复点无效：目标不是人工介入节点', 'HUMAN_PAUSE_INVALID', 400)
+    }
+    if (
+      !Array.isArray(checkpoint.steps)
+      || !Array.isArray(checkpoint.visited)
+      || typeof checkpoint.order !== 'number'
+      || typeof checkpoint.input !== 'string'
+      || checkpoint.outputs === null
+      || typeof checkpoint.outputs !== 'object'
+      || checkpoint.variables === null
+      || typeof checkpoint.variables !== 'object'
+    ) {
+      throw new StudioError('人工介入恢复点损坏', 'HUMAN_PAUSE_INVALID', 400)
+    }
+    current = resumedNode
+    input = checkpoint.input
+    Object.assign(outputs, JSON.parse(JSON.stringify(checkpoint.outputs)) as Record<string, Record<string, string>>)
+    Object.assign(resultOutputs, JSON.parse(JSON.stringify(checkpoint.resultOutputs ?? {})) as Record<string, unknown>)
+    Object.assign(variables, checkpoint.variables)
+    steps.push(...JSON.parse(JSON.stringify(checkpoint.steps)) as StudioRunStep[])
+    for (const id of checkpoint.visited) visited.add(id)
+    order = checkpoint.order
+    inputTokens = checkpoint.usage?.inputTokens ?? 0
+    outputTokens = checkpoint.usage?.outputTokens ?? 0
+    totalTokens = checkpoint.usage?.totalTokens ?? 0
+    hasUsage = checkpoint.usage?.hasUsage === true
+    resumingHuman = true
+  }
 
   while (current) {
     if (signal?.aborted) throw cancelled()
+    // A Human Input node pauses before it is added to the visited/order state;
+    // the checkpoint therefore describes the state immediately before the node.
+    // The node-start event is still emitted now so live clients mark the node
+    // as waiting. On resume the loop starts at the same node and emits
+    // node-start again with the same 1-based index.
+    if (current.type === 'human-input' && !resumingHuman) {
+      if (stopAtNodeId !== undefined) {
+        throw new StudioError(
+          `目标路径包含人工介入节点「${current.data.title}」，暂不支持运行到节点/预览`,
+          'HUMAN_INPUT_PREVIEW_UNSUPPORTED',
+          400,
+        )
+      }
+      const node = current
+      const pauseOrder = order + 1
+      emit({ type: 'node-start', at: Date.now(), nodeId: node.id, nodeType: node.type, title: node.data.title, index: pauseOrder })
+      const context = { input, variables, outputs }
+      let base: ReturnType<typeof humanPromptBase>
+      try {
+        base = humanPromptBase(node, context)
+      } catch (error) {
+        if (signal?.aborted) throw cancelled()
+        if (error instanceof StudioError) {
+          throw new StudioError(`节点「${node.data.title}」失败：${error.message}`, error.code, error.status)
+        }
+        const message = error instanceof Error ? error.message : String(error)
+        throw new StudioError(`节点「${node.data.title}」失败：${message}`, 'NODE_ERROR', 500)
+      }
+      if (!options?.onPause) {
+        throw new StudioError('人工介入节点需要暂停持久化支持', 'HUMAN_INPUT_UNAVAILABLE', 500)
+      }
+      const checkpoint: StudioHumanResumeCheckpoint = {
+        nodeId: node.id,
+        input,
+        outputs: JSON.parse(JSON.stringify(outputs)) as Record<string, Record<string, string>>,
+        resultOutputs: JSON.parse(JSON.stringify(resultOutputs)) as Record<string, unknown>,
+        variables: { ...variables },
+        steps: JSON.parse(JSON.stringify(steps)) as StudioRunStep[],
+        visited: [...visited],
+        order,
+        usage: { inputTokens, outputTokens, totalTokens, hasUsage },
+      }
+      let prompt: StudioHumanInputPrompt
+      try {
+        prompt = await options.onPause({
+          nodeId: node.id,
+          nodeTitle: node.data.title,
+          ...base,
+          checkpoint,
+        })
+      } catch (error) {
+        if (signal?.aborted) throw cancelled()
+        if (error instanceof StudioError) {
+          throw new StudioError(`节点「${node.data.title}」失败：${error.message}`, error.code, error.status)
+        }
+        const message = error instanceof Error ? error.message : String(error)
+        throw new StudioError(`节点「${node.data.title}」失败：${message}`, 'HUMAN_PAUSE_SAVE_FAILED', 500)
+      }
+      if (!prompt || typeof prompt.pauseId !== 'string' || prompt.pauseId === '') {
+        throw new StudioError('人工介入暂停记录无效', 'HUMAN_PAUSE_INVALID', 500)
+      }
+      if (signal?.aborted) throw cancelled()
+      const result: StudioRunResult = {
+        output: steps.length > 0 ? steps[steps.length - 1].output : input,
+        steps,
+        variables,
+        ...(Object.keys(resultOutputs).length > 0 ? { outputs: resultOutputs } : {}),
+        ...(hasUsage ? { usage: { inputTokens, outputTokens, totalTokens } } : {}),
+        paused: prompt,
+      }
+      emit({ type: 'run-paused', at: Date.now(), pause: prompt })
+      return result
+    }
     if (visited.has(current.id)) throw invalid('工作流存在环')
     visited.add(current.id)
     const node = current
@@ -255,28 +395,46 @@ export async function runWorkflow(
     emit({ type: 'node-start', at: Date.now(), nodeId: node.id, nodeType: node.type, title: node.data.title, index: order })
     const startedAt = Date.now()
     let attempt: Awaited<ReturnType<typeof runNodeAttempts>>
-    try {
-      attempt = await runNodeAttempts({
-        node,
-        input,
-        variables,
-        outputs,
-        nodes: workflow.workflow.graph.nodes,
-        config,
-        ctx,
-        environmentVariables: workflow.workflow.environmentVariables ?? [],
-        ...(onEvent ? { emit } : {}),
-        ...(signal ? { signal } : {}),
-      })
-    } catch (error) {
-      // A node that failed because the run was cancelled must surface as
-      // RUN_CANCELLED, never as a wrapped "node ... failed" error.
-      if (signal?.aborted) throw cancelled()
-      if (error instanceof StudioError) {
-        throw new StudioError(`节点「${node.data.title}」失败：${error.message}`, error.code, error.status)
+    if (node.type === 'human-input') {
+      if (!resume || !resumingHuman) throw invalid(`人工介入节点「${node.data.title}」缺少恢复数据`)
+      resumingHuman = false
+      try {
+        attempt = {
+          outcome: submitHumanInput(node, resume.actionId, resume.values, { input, variables, outputs }),
+          retries: 0,
+        }
+      } catch (error) {
+        if (signal?.aborted) throw cancelled()
+        if (error instanceof StudioError) {
+          throw new StudioError(`节点「${node.data.title}」失败：${error.message}`, error.code, error.status)
+        }
+        const message = error instanceof Error ? error.message : String(error)
+        throw new StudioError(`节点「${node.data.title}」失败：${message}`, 'NODE_ERROR', 500)
       }
-      const message = error instanceof Error ? error.message : String(error)
-      throw new StudioError(`节点「${node.data.title}」失败：${message}`, 'NODE_ERROR', 500)
+    } else {
+      try {
+        attempt = await runNodeAttempts({
+          node,
+          input,
+          variables,
+          outputs,
+          nodes: workflow.workflow.graph.nodes,
+          config,
+          ctx,
+          environmentVariables: workflow.workflow.environmentVariables ?? [],
+          ...(onEvent ? { emit } : {}),
+          ...(signal ? { signal } : {}),
+        })
+      } catch (error) {
+        // A node that failed because the run was cancelled must surface as
+        // RUN_CANCELLED, never as a wrapped "node ... failed" error.
+        if (signal?.aborted) throw cancelled()
+        if (error instanceof StudioError) {
+          throw new StudioError(`节点「${node.data.title}」失败：${error.message}`, error.code, error.status)
+        }
+        const message = error instanceof Error ? error.message : String(error)
+        throw new StudioError(`节点「${node.data.title}」失败：${message}`, 'NODE_ERROR', 500)
+      }
     }
     if (signal?.aborted) throw cancelled()
 
@@ -376,16 +534,19 @@ export async function runWorkflow(
       ? 'fail-branch'
       : node.type === 'if-else'
         ? (typeof outcome.branch === 'boolean' ? (outcome.branch ? 'true' : 'false') : undefined)
-        : node.type === 'question-classifier'
+        : node.type === 'question-classifier' || node.type === 'human-input'
           ? (outcome.branchHandle || undefined)
           : 'out'
     if (!handle) {
       if (node.type === 'question-classifier') throw invalid(`问题分类器「${node.data.title}」没有返回分类结果`)
+      if (node.type === 'human-input') throw invalid(`人工介入节点「${node.data.title}」没有返回动作结果`)
       throw invalid(`条件分支「${node.data.title}」没有返回分支结果`)
     }
     const edges = (index.outgoing.get(node.id) ?? []).filter((edge) => edgeHandle(edge) === handle)
     if (edges.length !== 1) {
-      const label = node.type === 'question-classifier' && outcome.route ? outcome.route : handle
+      const label = (node.type === 'question-classifier' || node.type === 'human-input') && outcome.route
+        ? outcome.route
+        : handle
       throw invalid(`节点「${node.data.title}」没有可用的「${label}」出线`)
     }
     const nextNode = index.byId.get(edges[0].target)

@@ -32,6 +32,12 @@ import {
   STUDIO_ITERATION_BODY_KINDS,
   STUDIO_ITERATION_ERROR_MODES,
   STUDIO_ITERATION_MAX_PARALLEL,
+  STUDIO_HUMAN_INPUT_ACTION_STYLES,
+  STUDIO_HUMAN_INPUT_DEFAULT_TIMEOUT,
+  STUDIO_HUMAN_INPUT_FIELD_TYPES,
+  STUDIO_HUMAN_INPUT_MAX_ACTIONS,
+  STUDIO_HUMAN_INPUT_MAX_FIELDS,
+  STUDIO_HUMAN_INPUT_MAX_TIMEOUT,
   STUDIO_LOOP_BODY_KINDS,
   STUDIO_LOOP_MAX_COUNT,
   STUDIO_LOOP_VARIABLE_TYPES,
@@ -61,6 +67,10 @@ import {
   type StudioAggregatorValueType,
   type StudioEnvironmentVariable,
   type StudioErrorStrategy,
+  type StudioHumanInputAction,
+  type StudioHumanInputField,
+  type StudioHumanInputFieldType,
+  type StudioHumanInputPrompt,
   type StudioIterationErrorMode,
   type StudioLoopVariable,
   type StudioListFilterCondition,
@@ -204,7 +214,7 @@ function renameJinja2TemplateVariable(template: string, oldName: string, newName
   return template.replace(tagPattern, (segment) => segment.replace(namePattern, newName))
 }
 
-type RunMark = 'running' | 'done' | 'error'
+type RunMark = 'running' | 'done' | 'error' | 'waiting'
 const RunMarksContext = createContext<Record<string, RunMark>>({})
 
 const zh = {
@@ -246,6 +256,7 @@ const zh = {
   'palette.iteration': '迭代',
   'palette.loop': '循环',
   'palette.loopEnd': '跳出循环',
+  'palette.humanInput': '人工介入',
   'palette.questionClassifier': '问题分类器',
   'palette.parameterExtractor': '参数提取器',
   'palette.aggregator': '变量聚合器',
@@ -455,6 +466,21 @@ const zh = {
   'single.cancel': '取消',
   'run.stop': '停止运行',
   'run.cancelled': '运行已取消',
+  'run.awaitingHuman': '等待人工输入',
+  'run.humanTitle': '待处理人工输入',
+  'run.humanHint': '请填写表单并选择动作继续；恢复使用暂停时的工作流快照。',
+  'run.humanExpires': '有效至',
+  'run.humanCancel': '放弃等待',
+  'run.humanCancelled': '已放弃等待，本次运行未写入历史',
+  'run.humanNoActions': '该节点没有配置动作按钮，无法提交。',
+  'run.humanNoFields': '该表单无需填写字段，请选择动作。',
+  'run.humanSelectPlaceholder': '请选择…',
+  'run.humanFilePlaceholder': '本地文件路径，如 C:\\docs\\a.pdf',
+  'run.humanFileListPlaceholder': 'JSON 路径数组，如 ["C:\\\\docs\\\\a.pdf"]',
+  'run.humanFieldInvalid': '请检查表单字段后再提交',
+  'run.humanPending': '待处理人工输入',
+  'run.nodeWaiting': '等待输入',
+  'run.humanSnapshot': '暂停快照',
   'monitor.title': '运行监控',
   'monitor.subtitle': '基于保留的运行历史',
   'monitor.retention': '每工作流保留最近 20 次运行',
@@ -543,6 +569,7 @@ const zh = {
   'status.loading': '正在加载工作流…',
   'status.saved': '已保存',
   'status.running': '正在运行…',
+  'status.resumingHuman': '正在恢复人工输入…',
   'status.runningTo': '正在运行到节点',
   'status.runningSingle': '正在单独运行节点',
   'status.done': '运行完成',
@@ -603,6 +630,7 @@ const zh = {
   'palette.toolDesc': '通过 DSH Agent 工具循环完成工具任务',
   'palette.iterationDesc': '对数组的每个元素执行顺序步骤',
   'palette.loopDesc': '按上限循环执行子步骤，支持循环变量与跳出条件',
+  'palette.humanInputDesc': '暂停工作流，等待用户填写表单并选择动作',
   'palette.section.knowledge': '知识库',
   'palette.knowledge': '知识检索',
   'palette.knowledgeDesc': '从本地知识库检索相关文档块',
@@ -761,6 +789,42 @@ const zh = {
   'inspector.loopEndHint': '这是一个“跳出循环”步骤：执行到它时结束当前轮并跳出循环。只有循环体内可以使用；它不产生新输出，后续步骤不会执行。',
   'inspector.loopOutputHint': '循环输出：最终循环变量与 loop_round（1 基）组成 JSON 主输出；步骤字段含各变量、loop_round、loop_count、completed_reason、output，以及可用时的 token 字段。',
   'inspector.loopItemHint': '子步骤变量：{{#nodes.LOOPID.<变量名>#}} 取循环变量，{{#nodes.LOOPID.loop_round#}} 当前轮次（1 基）、{{#nodes.LOOPID.loop_index#}} 当前轮（0 基）。',
+  'inspector.humanFormContent': '表单说明',
+  'inspector.humanFormContentHint': '支持 {{input}}、{{#nodes.<id>.text#}}、{{#vars.<name>#}} 及 {{#$output.<字段名>#}} 占位符；提交值会替换输出占位符并作为节点主输出。',
+  'inspector.humanFields': '表单字段',
+  'inspector.humanFieldsHint': '所有字段均为必填；字段名需为标识符（最长 30 字符）。文件字段填写本地路径，文件列表填写 JSON 路径数组。',
+  'inspector.humanFieldName': '字段名',
+  'inspector.humanFieldType': '类型',
+  'inspector.humanFieldTypeParagraph': '段落',
+  'inspector.humanFieldTypeSelect': '单选',
+  'inspector.humanFieldTypeFile': '文件路径',
+  'inspector.humanFieldTypeFileList': '文件路径列表',
+  'inspector.humanFieldDefaultSource': '默认值来源',
+  'inspector.humanFieldDefaultConstant': '常量',
+  'inspector.humanFieldDefaultVariable': '变量引用',
+  'inspector.humanFieldDefaultValue': '默认值',
+  'inspector.humanFieldDefaultRef': '默认值引用',
+  'inspector.humanFieldOptions': '选项（每行一项）',
+  'inspector.humanAddField': '+ 添加字段',
+  'inspector.humanRemoveField': '删除字段',
+  'inspector.humanActions': '动作按钮',
+  'inspector.humanActionsHint': '至少一个动作；动作 ID 是出线句柄，标题显示在表单按钮和步骤中；最多 10 个。',
+  'inspector.humanActionId': '动作 ID',
+  'inspector.humanActionTitle': '按钮标题',
+  'inspector.humanDefaultActionTitle': '动作',
+  'inspector.humanActionStyle': '样式',
+  'inspector.humanActionStyleDefault': '默认',
+  'inspector.humanActionStylePrimary': '主要',
+  'inspector.humanActionStyleAccent': '强调',
+  'inspector.humanActionStyleGhost': '次要',
+  'inspector.humanAddAction': '+ 添加动作',
+  'inspector.humanRemoveAction': '删除动作',
+  'inspector.humanTimeout': '等待超时（1–720）',
+  'inspector.humanTimeoutUnit': '单位',
+  'inspector.humanTimeoutUnitHour': '小时',
+  'inspector.humanTimeoutUnitDay': '天',
+  'inspector.humanTimeoutHint': '超时后暂停失效并需要重新运行；超时不会自动沿分支继续。',
+  'inspector.humanInputHint': '运行到此节点时暂停并展示本地表单；提交后沿所选动作对应的出线继续。恢复使用暂停时的工作流快照。文件字段只保存本地路径文本，不上传或复制文件。',
   'env.title': '模型变量（环境变量 LLM 类型）',
   'env.subtitle': '多个 LLM 节点可引用同一个变量；修改变量后引用节点共享新模型。当前仅支持 LLM 类型。',
   'env.empty': '还没有模型变量',
@@ -829,6 +893,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.iteration': 'Iteration',
   'palette.loop': 'Loop',
   'palette.loopEnd': 'Break loop',
+  'palette.humanInput': 'Human Input',
   'palette.questionClassifier': 'Question Classifier',
   'palette.parameterExtractor': 'Parameter Extractor',
   'palette.aggregator': 'Variable Aggregator',
@@ -1038,6 +1103,21 @@ const en: Record<keyof typeof zh, string> = {
   'single.cancel': 'Cancel',
   'run.stop': 'Stop run',
   'run.cancelled': 'Run cancelled',
+  'run.awaitingHuman': 'Waiting for human input',
+  'run.humanTitle': 'Pending human input',
+  'run.humanHint': 'Fill in the form and choose an action to continue; resume uses the workflow snapshot captured at pause time.',
+  'run.humanExpires': 'Valid until',
+  'run.humanCancel': 'Abandon waiting',
+  'run.humanCancelled': 'Waiting abandoned; this run was not recorded in history',
+  'run.humanNoActions': 'This node has no action buttons; the form cannot be submitted.',
+  'run.humanNoFields': 'This form has no fields; choose an action.',
+  'run.humanSelectPlaceholder': 'Choose…',
+  'run.humanFilePlaceholder': 'Local file path, e.g. C:\\docs\\a.pdf',
+  'run.humanFileListPlaceholder': 'JSON array, e.g. ["C:\\\\docs\\\\a.pdf"]',
+  'run.humanFieldInvalid': 'Check the form values before submitting',
+  'run.humanPending': 'Pending human input',
+  'run.nodeWaiting': 'Waiting for input',
+  'run.humanSnapshot': 'Paused snapshot',
   'monitor.title': 'Run monitoring',
   'monitor.subtitle': 'Based on retained run history',
   'monitor.retention': 'Most recent 20 runs per workflow',
@@ -1126,6 +1206,7 @@ const en: Record<keyof typeof zh, string> = {
   'status.loading': 'Loading workflow…',
   'status.saved': 'Saved',
   'status.running': 'Running…',
+  'status.resumingHuman': 'Resuming human input…',
   'status.runningTo': 'Running to',
   'status.runningSingle': 'Running node only',
   'status.done': 'Run finished',
@@ -1186,6 +1267,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.toolDesc': 'Complete a tool task through a DSH agent tool loop',
   'palette.iterationDesc': 'Run ordered steps for each array item',
   'palette.loopDesc': 'Repeat ordered steps up to a limit with loop variables and break conditions',
+  'palette.humanInputDesc': 'Pause the workflow and wait for a form submission and action choice',
   'palette.section.knowledge': 'Knowledge',
   'palette.knowledge': 'Knowledge retrieval',
   'palette.knowledgeDesc': 'Retrieve relevant chunks from a local knowledge base',
@@ -1344,6 +1426,42 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.loopEndHint': 'A Break loop step ends the current round and exits the loop when reached. It is only valid inside a loop and produces no new output; later steps do not run.',
   'inspector.loopOutputHint': 'The loop output is a JSON object of final loop variables plus loop_round (1-based). Step fields include each variable, loop_round, loop_count, completed_reason and output, plus token fields when available.',
   'inspector.loopItemHint': 'Child variables: {{#nodes.LOOPID.<name>#}} reads a loop variable; {{#nodes.LOOPID.loop_round#}} is the current 1-based round and {{#nodes.LOOPID.loop_index#}} the 0-based round.',
+  'inspector.humanFormContent': 'Form content',
+  'inspector.humanFormContentHint': 'Supports {{input}}, {{#nodes.<id>.text#}}, {{#vars.<name>#}} and {{#$output.<field>#}} slots; submitted values replace the output slots and become the primary node output.',
+  'inspector.humanFields': 'Form fields',
+  'inspector.humanFieldsHint': 'Every field is required. Names must be identifiers (max 30 chars). File fields take a local path; file-list fields take a JSON array of paths.',
+  'inspector.humanFieldName': 'Name',
+  'inspector.humanFieldType': 'Type',
+  'inspector.humanFieldTypeParagraph': 'Paragraph',
+  'inspector.humanFieldTypeSelect': 'Select',
+  'inspector.humanFieldTypeFile': 'File path',
+  'inspector.humanFieldTypeFileList': 'File path list',
+  'inspector.humanFieldDefaultSource': 'Default source',
+  'inspector.humanFieldDefaultConstant': 'Constant',
+  'inspector.humanFieldDefaultVariable': 'Variable reference',
+  'inspector.humanFieldDefaultValue': 'Default value',
+  'inspector.humanFieldDefaultRef': 'Default reference',
+  'inspector.humanFieldOptions': 'Options (one per line)',
+  'inspector.humanAddField': '+ Add field',
+  'inspector.humanRemoveField': 'Remove field',
+  'inspector.humanActions': 'Action buttons',
+  'inspector.humanActionsHint': 'At least one action. The action id is the outgoing edge handle; the title appears on the button and step. Up to 10 actions.',
+  'inspector.humanActionId': 'Action id',
+  'inspector.humanActionTitle': 'Button title',
+  'inspector.humanDefaultActionTitle': 'Action',
+  'inspector.humanActionStyle': 'Style',
+  'inspector.humanActionStyleDefault': 'Default',
+  'inspector.humanActionStylePrimary': 'Primary',
+  'inspector.humanActionStyleAccent': 'Accent',
+  'inspector.humanActionStyleGhost': 'Ghost',
+  'inspector.humanAddAction': '+ Add action',
+  'inspector.humanRemoveAction': 'Remove action',
+  'inspector.humanTimeout': 'Wait timeout (1–720)',
+  'inspector.humanTimeoutUnit': 'Unit',
+  'inspector.humanTimeoutUnitHour': 'Hours',
+  'inspector.humanTimeoutUnitDay': 'Days',
+  'inspector.humanTimeoutHint': 'After expiry the pause becomes invalid and the workflow must run again; expiry does not automatically continue along a branch.',
+  'inspector.humanInputHint': 'The run pauses here and shows a local form; after submission it continues along the selected action edge. Resume uses the workflow snapshot taken when the node paused. File fields store local path text only; files are not uploaded or copied.',
   'env.title': 'Model variables (LLM environment variables)',
   'env.subtitle': 'Several LLM nodes can reference the same variable; editing it updates all referencing nodes. Only the LLM type is supported for now.',
   'env.empty': 'No model variables yet',
@@ -1441,7 +1559,7 @@ interface LiveRunNode {
   nodeType: StudioNodeKind
   title: string
   index: number
-  status: 'running' | 'done' | 'error'
+  status: 'running' | 'done' | 'error' | 'waiting'
 }
 
 interface LiveRunState {
@@ -1670,6 +1788,7 @@ interface NodeLabels {
   iteration: string
   loop: string
   loopEnd: string
+  humanInput: string
   classifier: string
   extractor: string
   aggregator: string
@@ -1695,6 +1814,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   iteration: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
   loop: 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   'loop-end': 'var(--dsw-alias-state-error-primary, #e5604d)',
+  'human-input': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   'question-classifier': 'var(--dsw-alias-state-success-primary, #3aa675)',
   'parameter-extractor': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   'variable-aggregator': 'var(--dsw-alias-state-success-primary, #3aa675)',
@@ -1718,6 +1838,7 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   iteration: 'ITER',
   loop: 'LOOP',
   'loop-end': 'BREAK',
+  'human-input': 'HUMAN',
   'question-classifier': 'QC',
   'parameter-extractor': 'PE',
   'variable-aggregator': 'AGG',
@@ -1803,6 +1924,16 @@ function makeNode(
     }
   } else if (kind === 'loop-end') {
     data = { kind, title: labels.loopEnd }
+  } else if (kind === 'human-input') {
+    data = {
+      kind,
+      title: labels.humanInput,
+      formContent: '请填写以下内容：\n\n',
+      humanInputs: [],
+      humanActions: [{ id: 'submit', title: '提交', buttonStyle: 'primary' }],
+      humanTimeout: STUDIO_HUMAN_INPUT_DEFAULT_TIMEOUT,
+      humanTimeoutUnit: 'hour',
+    }
   } else if (kind === 'question-classifier') {
     const label = labels.classLabel
     data = {
@@ -1938,6 +2069,11 @@ function nodePreview(data: StudioNodeData): string {
     return `循环 · 最多 ${data.loopCount ?? 10} 轮 · ${variables.length} 变量 · ${breaks.length} 条件\n${variables.map((item) => `${item.label}=${item.valueType === 'variable' ? item.value : item.value || '—'}`).join(' · ') || '无循环变量'}`
   }
   if (data.kind === 'loop-end') return '跳出当前循环'
+  if (data.kind === 'human-input') {
+    const fields = data.humanInputs ?? []
+    const actions = data.humanActions ?? []
+    return `人工介入 · ${fields.length} 字段 · ${actions.length} 动作\n${actions.map((item) => item.title || item.id).join(' / ') || '—'}`
+  }
   if (data.kind === 'llm') {
     const messages = effectiveLlmPromptMessages(data)
     const lastUserMessage = [...messages].reverse().find((message) => message.role === 'user')
@@ -2345,10 +2481,14 @@ function StudioNodeView({ id, data, selected }: NodeProps) {
   const runMarks = useContext(RunMarksContext)
   const runMark = runMarks[id]
   const updateNodeInternals = useUpdateNodeInternals()
-  const classSignature = d.kind === 'question-classifier' ? (d.classes ?? []).map((item) => item.id).join('|') : ''
+  const branchSignature = d.kind === 'question-classifier'
+    ? (d.classes ?? []).map((item) => item.id).join('|')
+    : d.kind === 'human-input'
+      ? (d.humanActions ?? []).map((item) => item.id).join('|')
+      : ''
   useEffect(() => {
     updateNodeInternals(id)
-  }, [classSignature, id, updateNodeInternals])
+  }, [branchSignature, id, updateNodeInternals])
   const accent = NODE_ACCENTS[d.kind] ?? 'var(--dsw-alias-state-idle-primary, #8b93a7)'
   const tag = NODE_TAGS[d.kind] ?? 'NODE'
   const preview = nodePreview(d)
@@ -2363,7 +2503,7 @@ function StudioNodeView({ id, data, selected }: NodeProps) {
         <span className="wfc-node-title">{d.title}</span>
         {runMark && (
           <span className={`wfc-node-runmark is-${runMark}`} aria-hidden="true">
-            {runMark === 'done' ? '✓' : runMark === 'error' ? '!' : ''}
+            {runMark === 'done' ? '✓' : runMark === 'error' ? '!' : runMark === 'waiting' ? '…' : ''}
           </span>
         )}
       </div>
@@ -2384,12 +2524,22 @@ function StudioNodeView({ id, data, selected }: NodeProps) {
           ))}
         </div>
       )}
+      {d.kind === 'human-input' && (
+        <div className="wfc-class-branches">
+          {(d.humanActions ?? []).map((item, index) => (
+            <div className="wfc-class-branch" key={item.id}>
+              <span className="wfc-branch-label">{item.title || item.id || `ACTION ${index + 1}`}</span>
+              <Handle type="source" position={Position.Right} id={item.id} className="wfc-handle wfc-handle-class" />
+            </div>
+          ))}
+        </div>
+      )}
       {d.kind === 'if-else' ? (
         <>
           <Handle type="source" position={Position.Right} id="true" className="wfc-handle wfc-handle-true" />
           <Handle type="source" position={Position.Right} id="false" className="wfc-handle wfc-handle-false" />
         </>
-      ) : d.kind === 'question-classifier' ? (
+      ) : d.kind === 'question-classifier' || d.kind === 'human-input' ? (
         null
       ) : d.kind !== 'end' && d.kind !== 'answer' ? (
         <Handle type="source" position={Position.Right} id="out" className="wfc-handle" />
@@ -2419,6 +2569,7 @@ const nodeTypes = {
   iteration: StudioNodeView,
   loop: StudioNodeView,
   'loop-end': StudioNodeView,
+  'human-input': StudioNodeView,
   'question-classifier': StudioNodeView,
   'parameter-extractor': StudioNodeView,
   'variable-aggregator': StudioNodeView,
@@ -2478,6 +2629,10 @@ function StudioPage({ locale }: StudioPageProps) {
   const [error, setError] = useState<string | null>(null)
   const [runResult, setRunResult] = useState<StudioRunResult | null>(null)
   const [liveRun, setLiveRun] = useState<LiveRunState | null>(null)
+  const [humanPause, setHumanPause] = useState<StudioHumanInputPrompt | null>(null)
+  const [humanValues, setHumanValues] = useState<Record<string, string>>({})
+  const [humanPendingCount, setHumanPendingCount] = useState(0)
+  const [humanSubmitting, setHumanSubmitting] = useState(false)
   const [history, setHistory] = useState<StudioRunRecord[]>([])
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyBusy, setHistoryBusy] = useState(false)
@@ -2557,6 +2712,9 @@ function StudioPage({ locale }: StudioPageProps) {
     setSelectedId(null)
     setRunResult(null)
     setLiveRun(null)
+    setHumanPause(null)
+    setHumanValues({})
+    setHumanPendingCount(0)
     setHistoryOpen(false)
     setViewingHistoryId(null)
     setPreviewTarget(null)
@@ -2660,6 +2818,7 @@ function StudioPage({ locale }: StudioPageProps) {
       iteration: t('palette.iteration'),
       loop: t('palette.loop'),
       loopEnd: t('palette.loopEnd'),
+      humanInput: t('palette.humanInput'),
       classifier: t('palette.questionClassifier'),
       extractor: t('palette.parameterExtractor'),
       aggregator: t('palette.aggregator'),
@@ -2735,7 +2894,7 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'tool', 'iteration', 'loop', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'document-extractor', 'list-operator', 'answer', 'end', 'knowledge-retrieval']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'tool', 'iteration', 'loop', 'human-input', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'document-extractor', 'list-operator', 'answer', 'end', 'knowledge-retrieval']
     if (!templateKinds.includes(selectedData.kind)) return []
     const selectedContainerId = selectedNode?.containerId
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
@@ -2803,6 +2962,14 @@ function StudioPage({ locale }: StudioPageProps) {
           refs.push({ ref: `{{#nodes.${item.id}.${variable.label}#}}`, label: `${title} · ${variable.label}` })
         }
         for (const field of ['loop_round', 'loop_count', 'completed_reason', 'output']) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
+        }
+      }
+      if (data.kind === 'human-input') {
+        for (const field of data.humanInputs ?? []) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field.name}#}}`, label: `${title} · ${field.name}` })
+        }
+        for (const field of ['__action_id', '__action_value', '__rendered_content']) {
           refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
         }
       }
@@ -4754,6 +4921,310 @@ function StudioPage({ locale }: StudioPageProps) {
     )
   }
 
+  const renderHumanInputEditor = () => {
+    if (!selectedData || selectedData.kind !== 'human-input') return null
+    const fields = selectedData.humanInputs ?? []
+    const actions = selectedData.humanActions ?? []
+    const updateFields = (next: StudioHumanInputField[]): void => updateSelectedData({ humanInputs: next })
+    const updateActions = (next: StudioHumanInputAction[]): void => updateSelectedData({ humanActions: next })
+    const fieldTypeLabel = (type: StudioHumanInputFieldType): string => {
+      if (type === 'select') return t('inspector.humanFieldTypeSelect')
+      if (type === 'file') return t('inspector.humanFieldTypeFile')
+      if (type === 'file-list') return t('inspector.humanFieldTypeFileList')
+      return t('inspector.humanFieldTypeParagraph')
+    }
+    const actionStyleLabel = (style: StudioHumanInputAction['buttonStyle']): string => {
+      if (style === 'primary') return t('inspector.humanActionStylePrimary')
+      if (style === 'accent') return t('inspector.humanActionStyleAccent')
+      if (style === 'ghost') return t('inspector.humanActionStyleGhost')
+      return t('inspector.humanActionStyleDefault')
+    }
+    const addField = (): void => {
+      if (fields.length >= STUDIO_HUMAN_INPUT_MAX_FIELDS) return
+      const used = new Set(fields.map((field) => field.name))
+      let index = fields.length + 1
+      let name = `field_${index}`
+      while (used.has(name)) {
+        index += 1
+        name = `field_${index}`
+      }
+      let content = selectedData.formContent ?? ''
+      const placeholder = `{{#$output.${name}#}}`
+      if (!content.includes(placeholder)) {
+        content = `${content}${content !== '' && !content.endsWith('\n') ? '\n' : ''}${placeholder}\n`
+      }
+      updateSelectedData({
+        humanInputs: [...fields, { name, type: 'paragraph', defaultSource: 'constant', defaultValue: '' }],
+        formContent: content,
+      })
+    }
+    const changeField = (index: number, patch: Partial<StudioHumanInputField>): void => {
+      const current = fields[index]
+      if (!current) return
+      const oldName = current.name
+      const nextName = patch.name
+      let content = selectedData.formContent ?? ''
+      if (nextName !== undefined && nextName !== oldName && oldName !== '') {
+        content = content.split(`{{#$output.${oldName}#}}`).join(`{{#$output.${nextName}#}}`)
+      }
+      updateSelectedData({
+        humanInputs: fields.map((field, currentIndex) => currentIndex === index ? { ...field, ...patch } : field),
+        formContent: content,
+      })
+    }
+    const changeFieldType = (index: number, type: StudioHumanInputFieldType): void => {
+      updateFields(fields.map((field, currentIndex) => {
+        if (currentIndex !== index) return field
+        if (type === 'select') {
+          return { ...field, type, options: field.options && field.options.length > 0 ? field.options : ['选项 1', '选项 2'] }
+        }
+        if (type === 'paragraph') {
+          return { ...field, type, defaultSource: field.defaultSource ?? 'constant', defaultValue: field.defaultValue ?? '' }
+        }
+        return { ...field, type }
+      }))
+    }
+    const removeField = (index: number): void => {
+      const current = fields[index]
+      if (!current) return
+      const content = (selectedData.formContent ?? '').split(`{{#$output.${current.name}#}}`).join('')
+      updateSelectedData({
+        humanInputs: fields.filter((_, currentIndex) => currentIndex !== index),
+        formContent: content,
+      })
+    }
+    const addAction = (): void => {
+      if (actions.length >= STUDIO_HUMAN_INPUT_MAX_ACTIONS) return
+      const used = new Set(actions.map((action) => action.id))
+      let index = actions.length + 1
+      let id = `action_${index}`
+      while (used.has(id)) {
+        index += 1
+        id = `action_${index}`
+      }
+      updateActions([...actions, {
+        id,
+        title: `${t('inspector.humanDefaultActionTitle')} ${index}`,
+        buttonStyle: 'default',
+      }])
+    }
+    const changeAction = (index: number, patch: Partial<StudioHumanInputAction>): void => {
+      const current = actions[index]
+      if (!current) return
+      if (patch.id !== undefined && patch.id !== current.id) {
+        setEdges((currentEdges) => currentEdges.map((edge) => (
+          edge.source === selectedId && edge.sourceHandle === current.id
+            ? { ...edge, sourceHandle: patch.id as string }
+            : edge
+        )))
+      }
+      updateActions(actions.map((action, currentIndex) => currentIndex === index ? { ...action, ...patch } : action))
+    }
+    const removeAction = (index: number): void => {
+      const current = actions[index]
+      if (!current) return
+      setEdges((currentEdges) => currentEdges.filter((edge) => !(edge.source === selectedId && edge.sourceHandle === current.id)))
+      updateActions(actions.filter((_, currentIndex) => currentIndex !== index))
+    }
+    const timeout = selectedData.humanTimeout ?? STUDIO_HUMAN_INPUT_DEFAULT_TIMEOUT
+    const timeoutUnit = selectedData.humanTimeoutUnit === 'day' ? 'day' : 'hour'
+    return (
+      <div className="wfc-loop-editor wfc-human-editor">
+        <p className="wfc-inspector-hint">{t('inspector.humanInputHint')}</p>
+        <label className="wfc-field">
+          <span>{t('inspector.humanFormContent')}</span>
+          <textarea
+            rows={6}
+            value={selectedData.formContent ?? ''}
+            onChange={(event) => updateSelectedData({ formContent: event.target.value })}
+            placeholder={'请填写以下内容：\n\n{{#$output.name#}}'}
+            spellCheck={false}
+          />
+          <small>{t('inspector.humanFormContentHint')}</small>
+        </label>
+
+        <div className="wfc-field">
+          <span>{t('inspector.humanFields')}</span>
+          <div className="wfc-loop-variables">
+            {fields.map((field, index) => (
+              <div className="wfc-loop-variable" key={index}>
+                <div className="wfc-loop-variable-head">
+                  <span>#{index + 1}</span>
+                  <button className="wfc-link-danger" type="button" onClick={() => removeField(index)}>
+                    {t('inspector.humanRemoveField')}
+                  </button>
+                </div>
+                <div className="wfc-loop-variable-grid">
+                  <label className="wfc-field">
+                    <span>{t('inspector.humanFieldName')}</span>
+                    <input
+                      value={field.name}
+                      onChange={(event) => changeField(index, { name: event.target.value })}
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="wfc-field">
+                    <span>{t('inspector.humanFieldType')}</span>
+                    <select
+                      value={field.type}
+                      onChange={(event) => changeFieldType(index, event.target.value as StudioHumanInputFieldType)}
+                    >
+                      {STUDIO_HUMAN_INPUT_FIELD_TYPES.map((type) => (
+                        <option key={type} value={type}>{fieldTypeLabel(type)}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {field.type === 'paragraph' && (
+                    <>
+                      <label className="wfc-field">
+                        <span>{t('inspector.humanFieldDefaultSource')}</span>
+                        <select
+                          value={field.defaultSource ?? 'constant'}
+                          onChange={(event) => changeField(index, {
+                            defaultSource: event.target.value === 'variable' ? 'variable' : 'constant',
+                            ...(event.target.value === 'variable' && (field.defaultValue ?? '').trim() === ''
+                              ? { defaultValue: '{{input}}' }
+                              : {}),
+                          })}
+                        >
+                          <option value="constant">{t('inspector.humanFieldDefaultConstant')}</option>
+                          <option value="variable">{t('inspector.humanFieldDefaultVariable')}</option>
+                        </select>
+                      </label>
+                      <label className="wfc-field wfc-loop-variable-value">
+                        <span>{(field.defaultSource ?? 'constant') === 'variable'
+                          ? t('inspector.humanFieldDefaultRef')
+                          : t('inspector.humanFieldDefaultValue')}</span>
+                        <input
+                          value={field.defaultValue ?? ''}
+                          onChange={(event) => changeField(index, { defaultValue: event.target.value })}
+                          placeholder={(field.defaultSource ?? 'constant') === 'variable' ? '{{input}}' : ''}
+                          spellCheck={false}
+                        />
+                      </label>
+                    </>
+                  )}
+                  {field.type === 'select' && (
+                    <label className="wfc-field wfc-loop-variable-value">
+                      <span>{t('inspector.humanFieldOptions')}</span>
+                      <textarea
+                        rows={3}
+                        value={(field.options ?? []).join('\n')}
+                        onChange={(event) => changeField(index, {
+                          options: event.target.value.split(/\r?\n/).map((item) => item.trim()).filter((item) => item !== ''),
+                        })}
+                        spellCheck={false}
+                      />
+                    </label>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+          <button
+            className="wfc-btn"
+            type="button"
+            onClick={addField}
+            disabled={fields.length >= STUDIO_HUMAN_INPUT_MAX_FIELDS}
+          >
+            {t('inspector.humanAddField')}
+          </button>
+          <small>{t('inspector.humanFieldsHint')}</small>
+        </div>
+
+        <div className="wfc-field">
+          <span>{t('inspector.humanActions')}</span>
+          <div className="wfc-loop-variables">
+            {actions.map((action, index) => (
+              <div className="wfc-loop-variable" key={index}>
+                <div className="wfc-loop-variable-head">
+                  <span>#{index + 1}</span>
+                  <button className="wfc-link-danger" type="button" onClick={() => removeAction(index)}>
+                    {t('inspector.humanRemoveAction')}
+                  </button>
+                </div>
+                <div className="wfc-loop-variable-grid">
+                  <label className="wfc-field">
+                    <span>{t('inspector.humanActionId')}</span>
+                    <input
+                      value={action.id}
+                      onChange={(event) => changeAction(index, { id: event.target.value })}
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="wfc-field">
+                    <span>{t('inspector.humanActionTitle')}</span>
+                    <input
+                      value={action.title}
+                      onChange={(event) => changeAction(index, { title: event.target.value })}
+                    />
+                  </label>
+                  <label className="wfc-field">
+                    <span>{t('inspector.humanActionStyle')}</span>
+                    <select
+                      value={action.buttonStyle ?? 'default'}
+                      onChange={(event) => changeAction(index, {
+                        buttonStyle: event.target.value as StudioHumanInputAction['buttonStyle'],
+                      })}
+                    >
+                      {STUDIO_HUMAN_INPUT_ACTION_STYLES.map((style) => (
+                        <option key={style} value={style}>{actionStyleLabel(style)}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
+            ))}
+          </div>
+          <button
+            className="wfc-btn"
+            type="button"
+            onClick={addAction}
+            disabled={actions.length >= STUDIO_HUMAN_INPUT_MAX_ACTIONS}
+          >
+            {t('inspector.humanAddAction')}
+          </button>
+          <small>{t('inspector.humanActionsHint')}</small>
+        </div>
+
+        <div className="wfc-field">
+          <span>{t('inspector.humanTimeout')}</span>
+          <div className="wfc-loop-variable-grid">
+            <label className="wfc-field">
+              <span>{t('inspector.humanTimeout')}</span>
+              <input
+                type="number"
+                min={1}
+                max={STUDIO_HUMAN_INPUT_MAX_TIMEOUT}
+                step={1}
+                value={timeout}
+                onChange={(event) => updateSelectedData({
+                  humanTimeout: Math.min(
+                    STUDIO_HUMAN_INPUT_MAX_TIMEOUT,
+                    Math.max(1, Math.floor(Number(event.target.value) || 1)),
+                  ),
+                })}
+              />
+            </label>
+            <label className="wfc-field">
+              <span>{t('inspector.humanTimeoutUnit')}</span>
+              <select
+                value={timeoutUnit}
+                onChange={(event) => updateSelectedData({
+                  humanTimeoutUnit: event.target.value === 'day' ? 'day' : 'hour',
+                })}
+              >
+                <option value="hour">{t('inspector.humanTimeoutUnitHour')}</option>
+                <option value="day">{t('inspector.humanTimeoutUnitDay')}</option>
+              </select>
+            </label>
+          </div>
+          <small>{t('inspector.humanTimeoutHint')}</small>
+        </div>
+      </div>
+    )
+  }
+
   const llmRoleLabel = (role: LlmPromptRole): string => {
     if (role === 'system') return t('inspector.roleSystem')
     if (role === 'assistant') return t('inspector.roleAssistant')
@@ -5592,6 +6063,7 @@ function StudioPage({ locale }: StudioPageProps) {
       iteration: t('palette.iteration'),
       loop: t('palette.loop'),
       loopEnd: t('palette.loopEnd'),
+      humanInput: t('palette.humanInput'),
       classifier: t('palette.questionClassifier'),
       extractor: t('palette.parameterExtractor'),
       aggregator: t('palette.aggregator'),
@@ -5697,6 +6169,33 @@ function StudioPage({ locale }: StudioPageProps) {
     }
   }, [busy, currentId, errorText, t, toWorkflow])
 
+  const showHumanPrompt = useCallback((prompt: StudioHumanInputPrompt): void => {
+    setHumanPause(prompt)
+    setHumanValues({ ...(prompt.defaults ?? {}) })
+    setRunMarks((current) => ({ ...current, [prompt.nodeId]: 'waiting' }))
+    setStatus(t('run.awaitingHuman'))
+  }, [t])
+
+  const refreshPending = useCallback(async (): Promise<void> => {
+    try {
+      const payload = await callStudio<{ appId: string; pauses: StudioHumanInputPrompt[] }>(
+        'human-pending',
+        { id: currentId },
+        30_000,
+      )
+      const pending = payload.pauses ?? []
+      setHumanPendingCount(pending.length)
+      if (pending.length > 0) {
+        showHumanPrompt(pending[0])
+      } else {
+        setHumanPause(null)
+        setHumanValues({})
+      }
+    } catch {
+      // Pending forms are auxiliary; a listing failure must not disturb the editor.
+    }
+  }, [currentId, showHumanPrompt])
+
   const handleReload = useCallback(async () => {
     if (busy !== null) return
     if (dirty && !window.confirm(t('run.confirmReload'))) return
@@ -5715,13 +6214,14 @@ function StudioPage({ locale }: StudioPageProps) {
       setWarning(payload.warning ?? null)
       setDirty(false)
       setStatus('')
+      void refreshPending()
     } catch (reason) {
       setError(errorText(reason))
       setStatus('')
     } finally {
       setBusy(null)
     }
-  }, [applyWorkflow, busy, dirty, errorText, t])
+  }, [applyWorkflow, busy, dirty, errorText, refreshPending, t])
 
   const refreshHistory = useCallback(async (): Promise<void> => {
     try {
@@ -5749,6 +6249,11 @@ function StudioPage({ locale }: StudioPageProps) {
   }, [currentId, hydrated])
 
   useEffect(() => {
+    if (!hydrated) return
+    void refreshPending()
+  }, [currentId, hydrated, refreshPending])
+
+  useEffect(() => {
     selectedIdRef.current = selectedId
     setLlmAiDescription('')
     setLlmAiError(null)
@@ -5762,33 +6267,56 @@ function StudioPage({ locale }: StudioPageProps) {
   const executeRun = useCallback(async (
     preview?: { nodeId: string; title: string; kind: 'to' | 'single' },
     inputOverride?: string,
+    resume?: { pauseId: string; actionId: string; values: Record<string, string> },
   ) => {
     if (busy !== null) return
+    const isResume = resume !== undefined
     const controller = new AbortController()
     runAbortRef.current = controller
     setBusy('run')
     setError(null)
-    setRunResult(null)
-    setLiveRun(null)
+    if (!isResume) {
+      setRunResult(null)
+      setLiveRun(null)
+      setRunMarks({})
+      setPreviewTarget(preview ?? null)
+      setHumanPause(null)
+      setHumanValues({})
+    } else {
+      setPreviewTarget(null)
+      setHumanSubmitting(true)
+    }
     setHistoryOpen(false)
     setViewingHistoryId(null)
-    setPreviewTarget(preview ?? null)
-    setRunMarks({})
     const previewKey = preview?.kind === 'single' ? 'Single' : 'To'
-    setStatus(preview ? `${t(`status.running${previewKey}`)}「${preview.title}」` : t('status.running'))
+    setStatus(
+      isResume
+        ? t('status.resumingHuman')
+        : preview
+          ? `${t(`status.running${previewKey}`)}「${preview.title}」`
+          : t('status.running'),
+    )
     try {
       const workflow = toWorkflow()
       const startNode = workflow.workflow.graph.nodes.find((node) => node.type === 'start')
-      const final: { result: StudioRunResult | null } = { result: null }
-      await callStudioStream('run-stream', {
-        workflow,
-        id: currentId,
-        input: inputOverride ?? startNode?.data.input ?? '',
-        ...(preview ? (preview.kind === 'single' ? { onlyNodeId: preview.nodeId } : { stopAtNodeId: preview.nodeId }) : {}),
-      }, (event) => {
+      const final: { result: StudioRunResult | null; pause: StudioHumanInputPrompt | null } = { result: null, pause: null }
+      const streamEndpoint = resume ? 'human-resume-stream' : 'run-stream'
+      const streamArgs = resume
+        ? { pauseId: resume.pauseId, actionId: resume.actionId, values: resume.values }
+        : {
+            workflow,
+            id: currentId,
+            input: inputOverride ?? startNode?.data.input ?? '',
+            ...(preview ? (preview.kind === 'single' ? { onlyNodeId: preview.nodeId } : { stopAtNodeId: preview.nodeId }) : {}),
+          }
+      await callStudioStream(streamEndpoint, streamArgs, (event) => {
         if (event.type === 'run-start') {
-          setLiveRun({ startedAt: event.at, nodes: [], tokens: {}, reasoning: {}, retries: {} })
-          setRunMarks({})
+          if (isResume) {
+            setLiveRun((current) => current ?? { startedAt: event.at, nodes: [], tokens: {}, reasoning: {}, retries: {} })
+          } else {
+            setLiveRun({ startedAt: event.at, nodes: [], tokens: {}, reasoning: {}, retries: {} })
+            setRunMarks({})
+          }
         } else if (event.type === 'node-start') {
           setRunMarks((current) => ({ ...current, [event.nodeId]: 'running' }))
           setLiveRun((current) => {
@@ -5855,6 +6383,18 @@ function StudioPage({ locale }: StudioPageProps) {
                 : node),
             }
           })
+        } else if (event.type === 'run-paused') {
+          final.pause = event.pause
+          showHumanPrompt(event.pause)
+          setLiveRun((current) => {
+            if (!current) return current
+            return {
+              ...current,
+              nodes: current.nodes.map((node) => node.nodeId === event.pause.nodeId
+                ? { ...node, status: 'waiting' }
+                : node),
+            }
+          })
         } else if (event.type === 'run-end') {
           final.result = event.result
           setRunMarks((current) => {
@@ -5865,15 +6405,39 @@ function StudioPage({ locale }: StudioPageProps) {
             return next
           })
           setRunResult(event.result)
+          setHumanPause(null)
+          setHumanValues({})
         }
       }, 600_000, controller.signal)
-      if (!final.result) throw new StudioApiError('运行流意外结束（未收到 run-end）', 'STREAM_INCOMPLETE')
-      setStatus(preview ? `${t(`status.ran${previewKey}`)}「${preview.title}」` : t('status.done'))
-      setLiveRun(null)
+      if (final.pause) {
+        // Paused runs have no run-end and are not written to history yet.
+        setStatus(t('run.awaitingHuman'))
+      } else {
+        if (!final.result) throw new StudioApiError('运行流意外结束（未收到 run-end）', 'STREAM_INCOMPLETE')
+        setStatus(preview ? `${t(`status.ran${previewKey}`)}「${preview.title}」` : t('status.done'))
+        setHumanPause(null)
+        setHumanValues({})
+        setLiveRun(null)
+      }
     } catch (reason) {
       setError(controller.signal.aborted ? t('run.cancelled') : errorText(reason))
       setStatus('')
       setLiveRun(null)
+      if (resume) {
+        // The checkpoint may have been consumed before the failure (e.g. a
+        // downstream node failed) or may still be waiting for corrected form
+        // values. Reconcile with the Host instead of blindly discarding input.
+        try {
+          const payload = await callStudio<{ pauses: StudioHumanInputPrompt[] }>('human-pending', { id: currentId }, 30_000)
+          const stillPending = (payload.pauses ?? []).some((item) => item.pauseId === resume.pauseId)
+          if (!stillPending) {
+            setHumanPause(null)
+            setHumanValues({})
+          }
+        } catch {
+          // Keep the current form if the pending list cannot be read.
+        }
+      }
       setRunMarks((current) => {
         const next: Record<string, RunMark> = { ...current }
         for (const key of Object.keys(next)) {
@@ -5884,6 +6448,7 @@ function StudioPage({ locale }: StudioPageProps) {
     } finally {
       if (runAbortRef.current === controller) runAbortRef.current = null
       setBusy(null)
+      setHumanSubmitting(false)
       if (!preview) {
         // The Host records a cancelled streaming run while closing the
         // connection; give it a moment before refreshing the history list.
@@ -5891,11 +6456,54 @@ function StudioPage({ locale }: StudioPageProps) {
         else void refreshHistory()
       }
     }
-  }, [busy, currentId, errorText, refreshHistory, t, toWorkflow])
+  }, [busy, currentId, errorText, refreshHistory, showHumanPrompt, t, toWorkflow])
 
   const handleRun = useCallback(() => {
     void executeRun()
   }, [executeRun])
+
+  const handleHumanSubmit = useCallback((actionId: string) => {
+    if (!humanPause || busy !== null || humanSubmitting) return
+    if (humanPause.actions.length === 0) {
+      setError(t('run.humanNoActions'))
+      return
+    }
+    const values: Record<string, string> = {}
+    for (const field of humanPause.inputs) {
+      const value = humanValues[field.name] ?? ''
+      if (field.type === 'select' && value === '') {
+        setError(`${t('run.humanFieldInvalid')}：${field.name}`)
+        return
+      }
+      values[field.name] = value
+    }
+    setError(null)
+    void executeRun(undefined, undefined, {
+      pauseId: humanPause.pauseId,
+      actionId,
+      values,
+    })
+  }, [busy, executeRun, humanPause, humanSubmitting, humanValues, t])
+
+  const handleHumanCancel = useCallback(async () => {
+    if (!humanPause || busy !== null || humanSubmitting) return
+    setHumanSubmitting(true)
+    setError(null)
+    try {
+      await callStudio('human-cancel', { pauseId: humanPause.pauseId }, 30_000)
+      setHumanPause(null)
+      setHumanValues({})
+      setLiveRun(null)
+      setRunMarks({})
+      setHumanPendingCount(0)
+      setStatus(t('run.humanCancelled'))
+      void refreshPending()
+    } catch (reason) {
+      setError(errorText(reason))
+    } finally {
+      setHumanSubmitting(false)
+    }
+  }, [busy, errorText, humanPause, humanSubmitting, refreshPending, t])
 
   const handleRunToSelected = useCallback(() => {
     if (!selectedNode || !selectedData || busy !== null) return
@@ -6474,6 +7082,125 @@ function StudioPage({ locale }: StudioPageProps) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [busy, hydrated, redo, undo])
 
+  const renderHumanInputForm = () => {
+    if (!humanPause) return null
+    const preview = humanPause.formContent.replace(
+      /\{\{\s*#\s*\$output\.([A-Za-z_][A-Za-z0-9_]{0,29})\s*#\s*\}\}/g,
+      (_match, name: string) => `〔${name}〕`,
+    )
+    let expires = humanPause.expiresAt
+    try {
+      expires = new Date(humanPause.expiresAt).toLocaleString()
+    } catch {
+      // Keep the ISO timestamp if locale formatting fails.
+    }
+    const disabled = busy !== null || humanSubmitting
+    return (
+      <section className="wfc-human-form" aria-label={t('run.humanTitle')}>
+        <div className="wfc-human-form-head">
+          <div className="wfc-human-form-titles">
+            <strong>{t('run.humanTitle')} · {humanPause.nodeTitle}</strong>
+            <span className="wfc-human-form-meta">
+              {t('run.humanExpires')} {expires}
+              {humanPendingCount > 1 ? ` · ${t('run.humanPending')} ${humanPendingCount}` : ''}
+            </span>
+          </div>
+          <span className="wfc-human-form-snapshot">{t('run.humanSnapshot')}</span>
+        </div>
+        <p className="wfc-human-form-hint">{t('run.humanHint')}</p>
+        {preview.trim() !== '' && (
+          <pre className="wfc-human-form-content">{preview}</pre>
+        )}
+        {humanPause.inputs.length === 0 ? (
+          <div className="wfc-human-form-empty">{t('run.humanNoFields')}</div>
+        ) : (
+          <div className="wfc-human-form-fields">
+            {humanPause.inputs.map((field) => (
+              <label className="wfc-field" key={field.name}>
+                <span>{field.name}</span>
+                {field.type === 'paragraph' && (
+                  <textarea
+                    rows={2}
+                    value={humanValues[field.name] ?? ''}
+                    onChange={(event) => setHumanValues((current) => ({
+                      ...current,
+                      [field.name]: event.target.value,
+                    }))}
+                    disabled={humanSubmitting}
+                  />
+                )}
+                {field.type === 'select' && (
+                  <select
+                    value={humanValues[field.name] ?? ''}
+                    onChange={(event) => setHumanValues((current) => ({
+                      ...current,
+                      [field.name]: event.target.value,
+                    }))}
+                    disabled={humanSubmitting}
+                  >
+                    <option value="">{t('run.humanSelectPlaceholder')}</option>
+                    {(field.options ?? []).map((option) => (
+                      <option key={option} value={option}>{option}</option>
+                    ))}
+                  </select>
+                )}
+                {field.type === 'file' && (
+                  <input
+                    value={humanValues[field.name] ?? ''}
+                    onChange={(event) => setHumanValues((current) => ({
+                      ...current,
+                      [field.name]: event.target.value,
+                    }))}
+                    placeholder={t('run.humanFilePlaceholder')}
+                    disabled={humanSubmitting}
+                    spellCheck={false}
+                  />
+                )}
+                {field.type === 'file-list' && (
+                  <textarea
+                    rows={2}
+                    value={humanValues[field.name] ?? ''}
+                    onChange={(event) => setHumanValues((current) => ({
+                      ...current,
+                      [field.name]: event.target.value,
+                    }))}
+                    placeholder={t('run.humanFileListPlaceholder')}
+                    disabled={humanSubmitting}
+                    spellCheck={false}
+                  />
+                )}
+              </label>
+            ))}
+          </div>
+        )}
+        <div className="wfc-human-form-actions">
+          {humanPause.actions.length === 0 && (
+            <span className="wfc-human-form-noaction">{t('run.humanNoActions')}</span>
+          )}
+          {humanPause.actions.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              className={`wfc-btn wfc-human-action is-${action.buttonStyle ?? 'default'}`}
+              onClick={() => handleHumanSubmit(action.id)}
+              disabled={disabled}
+            >
+              {action.title}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="wfc-btn is-ghost"
+            onClick={() => { void handleHumanCancel() }}
+            disabled={disabled}
+          >
+            {t('run.humanCancel')}
+          </button>
+        </div>
+      </section>
+    )
+  }
+
   const savedLabel = savedAt
     ? `${t('toolbar.saved')} ${((): string => {
       try { return new Date(savedAt).toLocaleTimeString() } catch { return '' }
@@ -6508,6 +7235,7 @@ function StudioPage({ locale }: StudioPageProps) {
         { kind: 'if-else' as const, label: t('palette.ifElse'), desc: t('palette.ifElseDesc'), glyph: 'IF' },
         { kind: 'iteration' as const, label: t('palette.iteration'), desc: t('palette.iterationDesc'), glyph: 'ITER' },
         { kind: 'loop' as const, label: t('palette.loop'), desc: t('palette.loopDesc'), glyph: 'LOOP' },
+        { kind: 'human-input' as const, label: t('palette.humanInput'), desc: t('palette.humanInputDesc'), glyph: 'HUMAN' },
         { kind: 'variable-assigner' as const, label: t('palette.assigner'), desc: t('palette.assignerDesc'), glyph: 'VAR' },
         { kind: 'variable-aggregator' as const, label: t('palette.aggregator'), desc: t('palette.aggregatorDesc'), glyph: 'AGG' },
         { kind: 'document-extractor' as const, label: t('palette.documentExtractor'), desc: t('palette.documentExtractorDesc'), glyph: 'DOC' },
@@ -6717,7 +7445,7 @@ function StudioPage({ locale }: StudioPageProps) {
               <div className="wfc-inspector-head">
                 <span className={`wfc-kind-pill wfc-kind-${selectedData.kind}`}>{selectedData.kind.toUpperCase()}</span>
                 <span className="wfc-inspector-head-actions">
-                  {!selectedNode.containerId && (
+              {!selectedNode.containerId && selectedData.kind !== 'human-input' && (
                     <>
                       <button
                         className="wfc-btn wfc-btn-run-to"
@@ -6865,6 +7593,7 @@ function StudioPage({ locale }: StudioPageProps) {
               {selectedData.kind === 'list-operator' && renderListOperatorEditor()}
               {selectedData.kind === 'iteration' && renderIterationEditor()}
               {selectedData.kind === 'loop' && renderLoopEditor()}
+              {selectedData.kind === 'human-input' && renderHumanInputEditor()}
               {selectedData.kind === 'loop-end' && (
                 <p className="wfc-inspector-hint">{t('inspector.loopEndHint')}</p>
               )}
@@ -7342,7 +8071,7 @@ function StudioPage({ locale }: StudioPageProps) {
         </aside>
       </div>
 
-      <footer className="wfc-run">
+      <footer className={`wfc-run${humanPause ? ' is-human' : ''}`}>
         <div className="wfc-run-head">
           <span>{historyOpen ? t('run.historyTitle') : t('run.title')}</span>
           <span className="wfc-run-head-actions">
@@ -7388,6 +8117,7 @@ function StudioPage({ locale }: StudioPageProps) {
         </div>
         <div className="wfc-run-scroll">
           {error && !historyOpen && <div className="wfc-banner is-error" role="alert">{error}</div>}
+          {!historyOpen && renderHumanInputForm()}
           {historyOpen ? (
             history.length > 0 ? (
               <div className="wfc-history-list">
@@ -7555,7 +8285,11 @@ function StudioPage({ locale }: StudioPageProps) {
                           ? retry
                             ? `${t('run.retrying')} ${retry.attempt}/${retry.maxRetries}`
                             : t('run.nodeRunning')
-                          : node.status === 'error' ? t('run.nodeError') : t('run.nodeDone')}
+                          : node.status === 'error'
+                            ? t('run.nodeError')
+                            : node.status === 'waiting'
+                              ? t('run.nodeWaiting')
+                              : t('run.nodeDone')}
                       </span>
                     </div>
                   )

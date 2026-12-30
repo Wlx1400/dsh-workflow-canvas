@@ -11,11 +11,13 @@
  *   (lossy: local knowledge bases cannot be derived from Dify dataset_ids),
  *   question-classifier (classes map to branch handles), parameter-extractor
  *   variable-aggregator, document-extractor (local paths instead of files) and
- *   list-operator (JSON array text instead of typed arrays), plus iteration and
- *   loop (linear body steps only; nested/branching bodies are lossy).
+ *   list-operator (JSON array text instead of typed arrays), plus iteration,
+ *   loop (linear body steps only; nested/branching bodies are lossy) and
+ *   human-input (local form plus action branches; external delivery channels
+ *   and file uploads are not migrated).
  *
- * Every other Dify node type (tool, agent-v2, human-input,
- * trigger-*, ...) is skipped: the node is dropped, edges touching it are
+ * Every other Dify node type (tool, agent-v2, trigger-*, ...) is skipped:
+ * the node is dropped, edges touching it are
  * removed, and a warning plus a `skippedNodes` entry explains why. Studio's
  * Tool node (a DSH Agent bridge) has no Dify import counterpart, but exports
  * as a non-runnable Dify `tool` placeholder that must be reconfigured there.
@@ -34,6 +36,12 @@ import {
   HTTP_METHODS,
   STUDIO_ITERATION_ERROR_MODES,
   STUDIO_ITERATION_MAX_PARALLEL,
+  STUDIO_HUMAN_INPUT_ACTION_STYLES,
+  STUDIO_HUMAN_INPUT_DEFAULT_TIMEOUT,
+  STUDIO_HUMAN_INPUT_FIELD_TYPES,
+  STUDIO_HUMAN_INPUT_MAX_ACTIONS,
+  STUDIO_HUMAN_INPUT_MAX_FIELDS,
+  STUDIO_HUMAN_INPUT_MAX_TIMEOUT,
   STUDIO_LOOP_MAX_COUNT,
   STUDIO_LOOP_VARIABLE_TYPES,
   STUDIO_LIST_ITEM_TYPES,
@@ -55,6 +63,9 @@ import type {
   ComparisonOperator,
   HttpMethod,
   IfElseCondition,
+  StudioHumanInputAction,
+  StudioHumanInputField,
+  StudioHumanInputFieldType,
   LlmJinja2Variable,
   LlmPromptMessage,
   LlmPromptRole,
@@ -351,6 +362,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   iteration: 'iteration',
   loop: 'loop',
   'loop-end': 'loop-end',
+  'human-input': 'human-input',
   'question-classifier': 'question-classifier',
   'parameter-extractor': 'parameter-extractor',
   'variable-aggregator': 'variable-aggregator',
@@ -358,6 +370,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   'list-operator': 'list-operator',
   assigner: 'variable-assigner', // legacy alias
   'knowledge-retrieval': 'knowledge-retrieval',
+  'human-input-v2': 'human-input',
 }
 
 /** Studio node kind -> Dify block type emitted by export. */
@@ -376,6 +389,7 @@ const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   iteration: 'iteration',
   loop: 'loop',
   'loop-end': 'loop-end',
+  'human-input': 'human-input',
   'question-classifier': 'question-classifier',
   'parameter-extractor': 'parameter-extractor',
   'variable-aggregator': 'variable-aggregator',
@@ -924,6 +938,173 @@ function convertDifyLoopBreakConditions(raw: unknown, ctx: ImportRefContext): If
     out.push(condition)
   }
   return out
+}
+
+const HUMAN_FIELD_TYPE_ALIASES: Readonly<Record<string, StudioHumanInputFieldType>> = {
+  paragraph: 'paragraph',
+  'text-input': 'paragraph',
+  text: 'paragraph',
+  select: 'select',
+  file: 'file',
+  'file-list': 'file-list',
+  file_list: 'file-list',
+}
+
+function convertDifyHumanInputFields(raw: unknown, ctx: ImportRefContext): StudioHumanInputField[] {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) {
+    ctx.warnings.push('人工介入节点的 inputs 不是数组，已忽略表单字段')
+    return []
+  }
+  if (raw.length > STUDIO_HUMAN_INPUT_MAX_FIELDS) {
+    ctx.warnings.push(`人工介入表单字段超过 ${STUDIO_HUMAN_INPUT_MAX_FIELDS} 个，已在导入时截断`)
+  }
+  const out: StudioHumanInputField[] = []
+  const names = new Set<string>()
+  let fileWarned = false
+  for (const item of raw.slice(0, STUDIO_HUMAN_INPUT_MAX_FIELDS)) {
+    if (!isRecord(item)) {
+      ctx.warnings.push('人工介入表单字段不是对象，已跳过')
+      continue
+    }
+    const name = (asString(item.output_variable_name) ?? asString(item.name) ?? '').trim()
+    if (name.length > 30 || !VARIABLE_NAME.test(name)) {
+      ctx.warnings.push(`人工介入字段名「${name || '(空)'}」不合法（需为最长 30 字符的标识符），已跳过`)
+      continue
+    }
+    if (names.has(name)) {
+      ctx.warnings.push(`人工介入字段「${name}」重复，已跳过`)
+      continue
+    }
+    const typeRaw = (asString(item.type) ?? 'paragraph').trim().toLowerCase()
+    const type = HUMAN_FIELD_TYPE_ALIASES[typeRaw]
+    if (!type) {
+      ctx.warnings.push(`人工介入字段「${name}」的类型「${typeRaw || '(空)'}」不支持，已跳过`)
+      continue
+    }
+    const field: StudioHumanInputField = { name, type }
+    if (type === 'paragraph') {
+      const def = isRecord(item.default) ? item.default : undefined
+      const source = def?.type === 'variable' ? 'variable' : 'constant'
+      let value = def?.value === undefined || def?.value === null ? '' : String(def.value)
+      if (source === 'variable') {
+        const selector = Array.isArray(def?.selector)
+          ? def.selector.filter((part): part is string => typeof part === 'string')
+          : []
+        const ref = selector.length > 0 ? selectorToRef(selector, ctx) : ''
+        if (ref.trim() === '') {
+          ctx.warnings.push(`人工介入字段「${name}」的变量默认值没有可映射的 selector，已按空常量导入`)
+          value = ''
+        } else {
+          value = ref
+        }
+        field.defaultSource = 'variable'
+        field.defaultValue = value
+      } else {
+        field.defaultSource = 'constant'
+        field.defaultValue = convertImportText(value, ctx)
+      }
+    } else if (type === 'select') {
+      const optionSource = isRecord(item.option_source) ? item.option_source : undefined
+      if (optionSource?.type === 'variable') {
+        ctx.warnings.push(`人工介入字段「${name}」的选项来自变量，Studio 仅支持常量选项；请导入后补全选项`)
+        field.options = []
+      } else {
+        const options: string[] = []
+        const rawOptions = Array.isArray(optionSource?.value) ? optionSource.value : []
+        for (const optionRaw of rawOptions.slice(0, 50)) {
+          const option = typeof optionRaw === 'string'
+            ? optionRaw
+            : optionRaw === undefined || optionRaw === null
+              ? ''
+              : String(optionRaw)
+          if (option.trim() === '' || options.includes(option)) continue
+          options.push(option)
+        }
+        field.options = options
+      }
+    } else if (!fileWarned) {
+      ctx.warnings.push('人工介入文件/文件列表字段仅按本地路径文本导入导出；Dify 的文件上传配置不会迁移')
+      fileWarned = true
+    }
+    names.add(name)
+    out.push(field)
+  }
+  return out
+}
+
+function convertDifyHumanInputActions(raw: unknown, ctx: ImportRefContext): StudioHumanInputAction[] {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) {
+    ctx.warnings.push('人工介入节点的 user_actions 不是数组，已忽略动作按钮')
+    return []
+  }
+  if (raw.length > STUDIO_HUMAN_INPUT_MAX_ACTIONS) {
+    ctx.warnings.push(`人工介入动作超过 ${STUDIO_HUMAN_INPUT_MAX_ACTIONS} 个，已在导入时截断`)
+  }
+  const out: StudioHumanInputAction[] = []
+  const ids = new Set<string>()
+  for (const item of raw.slice(0, STUDIO_HUMAN_INPUT_MAX_ACTIONS)) {
+    if (!isRecord(item)) {
+      ctx.warnings.push('人工介入动作不是对象，已跳过')
+      continue
+    }
+    const id = (asString(item.id) ?? '').trim()
+    if (id === '__timeout') {
+      ctx.warnings.push('人工介入动作 __timeout 是 Dify 保留值，已跳过')
+      continue
+    }
+    if (id.length > 20 || !VARIABLE_NAME.test(id)) {
+      ctx.warnings.push(`人工介入动作 id「${id || '(空)'}」不合法，已跳过`)
+      continue
+    }
+    if (ids.has(id)) {
+      ctx.warnings.push(`人工介入动作 id「${id}」重复，已跳过`)
+      continue
+    }
+    const titleRaw = (asString(item.title) ?? '').trim()
+    const title = titleRaw === '' ? id : titleRaw
+    if (titleRaw === '') {
+      ctx.warnings.push(`人工介入动作「${id}」缺少标题，已用 id 代替`)
+    }
+    const styleRaw = (asString(item.button_style) ?? 'default').trim()
+    const buttonStyle = (STUDIO_HUMAN_INPUT_ACTION_STYLES as readonly string[]).includes(styleRaw)
+      ? styleRaw as StudioHumanInputAction['buttonStyle']
+      : 'default'
+    if (buttonStyle !== styleRaw) {
+      ctx.warnings.push(`人工介入动作「${id}」的按钮样式「${styleRaw}」不支持，已按 default 导入`)
+    }
+    ids.add(id)
+    out.push({ id, title, ...(buttonStyle ? { buttonStyle } : {}) })
+  }
+  return out
+}
+
+function convertDifyHumanTimeout(
+  raw: unknown,
+  unitRaw: unknown,
+  ctx: ImportRefContext,
+  label: string,
+): { timeout: number; unit: 'hour' | 'day' } {
+  let timeout = STUDIO_HUMAN_INPUT_DEFAULT_TIMEOUT
+  const rawNumber = asFiniteNumber(raw)
+  if (raw !== undefined && raw !== null) {
+    if (rawNumber === undefined || !Number.isInteger(rawNumber) || rawNumber < 1) {
+      ctx.warnings.push(`${label} 的 timeout 不是正整数，已按 ${STUDIO_HUMAN_INPUT_DEFAULT_TIMEOUT} 小时导入`)
+    } else if (rawNumber > STUDIO_HUMAN_INPUT_MAX_TIMEOUT) {
+      ctx.warnings.push(`${label} 的 timeout=${rawNumber} 超过 ${STUDIO_HUMAN_INPUT_MAX_TIMEOUT}，已限制`)
+      timeout = STUDIO_HUMAN_INPUT_MAX_TIMEOUT
+    } else {
+      timeout = rawNumber
+    }
+  }
+  const unitRawText = (asString(unitRaw) ?? 'hour').trim().toLowerCase()
+  let unit: 'hour' | 'day' = 'hour'
+  if (unitRawText === 'day') unit = 'day'
+  else if (unitRawText !== 'hour') {
+    ctx.warnings.push(`${label} 的 timeout_unit「${unitRawText}」不支持，已按 hour 导入`)
+  }
+  return { timeout, unit }
 }
 
 function convertAssignerItems(
@@ -1702,6 +1883,34 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         }
         break
       }
+      case 'human-input': {
+        nodeData.formContent = convertImportText(asString(entry.data.form_content) ?? '', ctx)
+        nodeData.humanInputs = convertDifyHumanInputFields(entry.data.inputs, ctx)
+        nodeData.humanActions = convertDifyHumanInputActions(entry.data.user_actions, ctx)
+        const timeout = convertDifyHumanTimeout(
+          entry.data.timeout,
+          entry.data.timeout_unit,
+          ctx,
+          `人工介入节点「${entry.data.title || entry.id}」`,
+        )
+        nodeData.humanTimeout = timeout.timeout
+        nodeData.humanTimeoutUnit = timeout.unit
+        if (nodeData.humanActions.length === 0) {
+          warnings.push(`人工介入节点「${entry.data.title || entry.id}」没有动作按钮；导入后需在 Studio 添加动作并连接出线`)
+        }
+        if (Array.isArray(entry.data.delivery_methods) && entry.data.delivery_methods.length > 0) {
+          warnings.push(`人工介入节点「${entry.data.title || entry.id}」的 delivery_methods（WebApp/Email/Slack 等投递）不迁移；Studio 仅提供本地表单停靠`)
+        }
+        if (
+          entry.data.version === '2'
+          || entry.data.version === 2
+          || entry.data.recipients_spec !== undefined
+          || entry.data.message_template !== undefined
+        ) {
+          warnings.push(`人工介入节点「${entry.data.title || entry.id}」的 v2 收件人/消息模板/调试通道不迁移；表单字段、动作与超时仍按 v1 表单导入`)
+        }
+        break
+      }
       case 'loop': {
         const rawCount = asFiniteNumber(entry.data.loop_count)
         let loopCount = 10
@@ -2073,6 +2282,23 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
           warnings.push(`问题分类器的连线缺少出线句柄，已按唯一分类「${classes[0].label}」映射`)
         } else {
           warnings.push(`问题分类器的出线句柄 "${rawHandle}" 不属于任何分类，已删除该连线`)
+          continue
+        }
+      }
+    } else if (kindById.get(source) === 'human-input') {
+      const actions = nodeById.get(source)?.data.humanActions ?? []
+      if (rawHandle !== '' && actions.some((item) => item.id === rawHandle)) {
+        sourceHandle = rawHandle
+      } else {
+        const byTitle = actions.find((item) => item.title === rawHandle)
+        if (byTitle) {
+          sourceHandle = byTitle.id
+          warnings.push(`人工介入出线句柄 "${rawHandle}" 是动作标题而非 id，已按动作「${byTitle.title}」映射`)
+        } else if (rawHandle === '' && actions.length === 1) {
+          sourceHandle = actions[0].id
+          warnings.push(`人工介入的连线缺少出线句柄，已按唯一动作「${actions[0].title}」映射`)
+        } else {
+          warnings.push(`人工介入的出线句柄 "${rawHandle}" 不属于任何动作，已删除该连线`)
           continue
         }
       }
@@ -2665,6 +2891,71 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
           position: { x: node.position.x, y: node.position.y },
           data: { ...base },
         })
+        break
+      }
+      case 'human-input': {
+        let hasFileField = false
+        const humanInputs = (data.humanInputs ?? []).map((field) => {
+          const common = {
+            output_variable_name: field.name,
+            type: field.type,
+          }
+          if (field.type === 'paragraph') {
+            if (field.defaultSource === 'variable') {
+              const selector = refToSelector(field.defaultValue ?? '')
+              if (selector) {
+                return {
+                  ...common,
+                  default: { type: 'variable', selector, value: '' },
+                }
+              }
+              warnings.push(`人工介入字段「${field.name}」的变量默认值不是单一引用，已按常量文本导出，Dify 侧需核对`)
+            }
+            return {
+              ...common,
+              default: { type: 'constant', selector: [], value: field.defaultValue ?? '' },
+            }
+          }
+          if (field.type === 'select') {
+            return {
+              ...common,
+              option_source: { type: 'constant', selector: [], value: [...(field.options ?? [])] },
+            }
+          }
+          hasFileField = true
+          return {
+            ...common,
+            allowed_file_types: ['image'],
+            allowed_file_extensions: [],
+            allowed_file_upload_methods: ['local_file', 'remote_url'],
+            ...(field.type === 'file-list' ? { number_limits: 5 } : {}),
+          }
+        })
+        const userActions = (data.humanActions ?? []).map((action) => ({
+          id: action.id,
+          title: action.title,
+          button_style: action.buttonStyle ?? 'default',
+        }))
+        if (userActions.length === 0) {
+          warnings.push(`人工介入节点「${data.title || node.id}」没有动作按钮，导出的 Dify 表单无法提交`)
+        }
+        if (hasFileField) {
+          warnings.push(`人工介入节点「${data.title || node.id}」的文件字段在 Studio 中是本地路径文本；导出按 Dify 文件上传占位（图片），需在 Dify 侧重新配置文件类型/上传方式`)
+        }
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            form_content: convertExportText(data.formContent ?? ''),
+            inputs: humanInputs,
+            user_actions: userActions,
+            timeout: data.humanTimeout ?? STUDIO_HUMAN_INPUT_DEFAULT_TIMEOUT,
+            timeout_unit: data.humanTimeoutUnit === 'day' ? 'day' : 'hour',
+          },
+        })
+        warnings.push(`人工介入节点「${data.title || node.id}」导出为 Dify human-input v1：表单字段、动作分支与超时已映射；投递渠道、v2 收件人/消息模板以及文件上传不迁移，Dify 侧需重新配置触发/投递`)
         break
       }
       case 'iteration': {

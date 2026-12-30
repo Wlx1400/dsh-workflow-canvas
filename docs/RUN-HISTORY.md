@@ -60,6 +60,7 @@ dsh-workflow-canvas 的 Host 侧为每个工作流维护一份**最近运行历�
 
 - `POST /run`：`runWorkflow` 成功 → 记录 `status:'success', source:'run'` + 完整 `result`；抛错 → 记录 `status:'error', source:'run'` + `error:{message, code}`，随后**原错误照旧**走外层错误响应（502/400 等，语义不变）。
 - `POST /run-stream`：同上，`source:'stream'`；失败时记录后仍由外层 catch 发送 `run-error` NDJSON 事件，**事件流行为不变**。
+- **人工介入暂停不写历史**：`/run` 返回 `result.paused` 或 `/run-stream` 发出 `run-paused` 时，本次调用不记录运行；暂停状态持久化在 `pauses/`。提交后由 `human-resume`/`human-resume-stream` 在到达终端或失败时写一条记录，`source` 和 `startedAt` 沿用暂停前的值，因此 `ms` 包含人工等待时间。提交校验失败（动作/字段错误）和过期响应不写历史；暂停被成功认领后的运行失败会写 `status:'error'`。放弃等待不写历史。
 - `appId` 解析：`args.id` 存在则用之（不校验格式，非法时记录静默失败）；否则用已加载/active app 的 id。`appName` 取已解析 workflow 的 `app.name`。
 - `input` 记录引擎实际使用的输入：请求未提供 `input` 时取 start 节点默认输入。
 - `startedAt` 在 `runWorkflow` 调用前取值，`finishedAt` 在完成/失败时取值。

@@ -123,4 +123,4 @@ LLM Inspector 的每条提示消息在角色下拉旁新增 **Jinja2** 切换：
 
 - **Block D：上下文与引用** —— 已完成（见 [CONTEXT-CITATIONS.md](./CONTEXT-CITATIONS.md)）。
 - **Block F 剩余**：Dify 文件变量/运行前上传与通用文件内容块（视觉已完成，见 [VISION.md](./VISION.md)）。
-- 后续 Dify 对齐：Question Classifier、Parameter Extractor、Tool、Iteration、Loop、Document Extractor、List Operator 等节点均已实现（见各节点文档）；Human-Input、Trigger 与 Chatflow 专属记忆/对话变量仍待实现。
+- 后续 Dify 对齐：Question Classifier、Parameter Extractor、Tool、Iteration、Loop、Human-Input、Document Extractor、List Operator 等节点均已实现（见各节点文档）；Trigger 类节点与 Chatflow 专属记忆/对话变量仍待实现。

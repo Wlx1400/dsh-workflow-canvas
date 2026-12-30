@@ -23,6 +23,7 @@ export type StudioNodeKind =
   | 'iteration'
   | 'loop'
   | 'loop-end'
+  | 'human-input'
   | 'question-classifier'
   | 'parameter-extractor'
   | 'variable-aggregator'
@@ -45,6 +46,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'iteration',
   'loop',
   'loop-end',
+  'human-input',
   'question-classifier',
   'parameter-extractor',
   'variable-aggregator',
@@ -297,6 +299,78 @@ export interface StudioLoopVariable {
 /** Upper bound for loop_count protection. */
 export const STUDIO_LOOP_MAX_COUNT = 100
 
+/**
+ * Human Input node form fields. Dify distinguishes paragraph/select text
+ * inputs and file/file-list uploads; Studio keeps files as local path text
+ * because its runs are local and files are not uploaded to a remote service.
+ */
+export const STUDIO_HUMAN_INPUT_FIELD_TYPES = ['paragraph', 'select', 'file', 'file-list'] as const
+export type StudioHumanInputFieldType = (typeof STUDIO_HUMAN_INPUT_FIELD_TYPES)[number]
+export const STUDIO_HUMAN_INPUT_MAX_FIELDS = 20
+export const STUDIO_HUMAN_INPUT_MAX_ACTIONS = 10
+export const STUDIO_HUMAN_INPUT_MAX_TIMEOUT = 720
+export const STUDIO_HUMAN_INPUT_DEFAULT_TIMEOUT = 24
+export const STUDIO_HUMAN_INPUT_ACTION_STYLES = ['default', 'primary', 'accent', 'ghost'] as const
+export type StudioHumanInputActionStyle = (typeof STUDIO_HUMAN_INPUT_ACTION_STYLES)[number]
+
+export interface StudioHumanInputField {
+  /** Output variable name exposed after submission (Dify output_variable_name). */
+  name: string
+  type: StudioHumanInputFieldType
+  /** Paragraph only: constant value or a single template reference. */
+  defaultSource?: 'constant' | 'variable'
+  defaultValue?: string
+  /** Select only: literal option list (Dify option_source.type=constant). */
+  options?: string[]
+}
+
+export interface StudioHumanInputAction {
+  /** Stable action id, also used as the source handle of the matching out edge. */
+  id: string
+  title: string
+  buttonStyle?: StudioHumanInputActionStyle
+}
+
+/**
+ * Public description of a paused Human Input node. It is returned by runs and
+ * by /human-pending and contains no execution checkpoint internals.
+ */
+export interface StudioHumanInputPrompt {
+  pauseId: string
+  appId: string
+  appName: string
+  nodeId: string
+  nodeTitle: string
+  formContent: string
+  inputs: StudioHumanInputField[]
+  actions: StudioHumanInputAction[]
+  /** Paragraph variable defaults resolved when the node paused. */
+  defaults: Record<string, string>
+  createdAt: string
+  expiresAt: string
+  /** Steps completed before this pause (for context/display only). */
+  steps: StudioRunStep[]
+}
+
+/** Serializable engine state captured immediately before the paused node. */
+export interface StudioHumanResumeCheckpoint {
+  nodeId: string
+  input: string
+  outputs: Record<string, Record<string, string>>
+  resultOutputs: Record<string, unknown>
+  variables: Record<string, string>
+  steps: StudioRunStep[]
+  /** Visited top-level node ids before the paused node. */
+  visited: string[]
+  order: number
+  usage: {
+    inputTokens: number
+    outputTokens: number
+    totalTokens: number
+    hasUsage: boolean
+  }
+}
+
 export const STUDIO_ITERATION_ERROR_MODES = [
   'terminated',
   'continue-on-error',
@@ -523,6 +597,16 @@ export interface StudioNodeData {
   breakConditions?: IfElseCondition[]
   /** loop node: whether breakConditions are combined with AND or OR. */
   breakLogic?: 'and' | 'or'
+  /** human-input node: Markdown/plain-text form body; `{{#$output.<name>#}}` marks input positions. */
+  formContent?: string
+  /** human-input node: ordered form fields; submitted values become node fields and `$output` slots. */
+  humanInputs?: StudioHumanInputField[]
+  /** human-input node: ordered action buttons; each action id is an outgoing branch handle. */
+  humanActions?: StudioHumanInputAction[]
+  /** human-input node: pause expiry amount (1..720). */
+  humanTimeout?: number
+  /** human-input node: pause expiry unit. */
+  humanTimeoutUnit?: 'hour' | 'day'
   /** knowledge-retrieval node: local knowledge base id (required at run time). */
   knowledgeBaseId?: string
   /** knowledge-retrieval / question-classifier / parameter-extractor: query template; defaults to `'{{input}}'`. */
@@ -626,6 +710,8 @@ export interface StudioRunResult {
   }
   /** Only present for preview/debug runs ("run to this node"): the node id where the run stopped early. */
   stoppedAt?: string
+  /** Present when execution paused at a Human Input node; resume with /human-resume. */
+  paused?: StudioHumanInputPrompt
 }
 
 export const STUDIO_WORKFLOW_VERSION = '0.2.0'
@@ -688,6 +774,7 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   iteration: '迭代',
   loop: '循环',
   'loop-end': '跳出循环',
+  'human-input': '人工介入',
   'question-classifier': '问题分类器',
   'parameter-extractor': '参数提取器',
   'variable-aggregator': '变量聚合器',
@@ -1328,6 +1415,110 @@ function normalizeLoopBreakConditions(raw: unknown): IfElseCondition[] {
   return out
 }
 
+const HUMAN_INPUT_REF = /^\{\{\s*(?:input|#[^{}]+#)\s*\}\}$/
+const HUMAN_ACTION_ID = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+function normalizeHumanInputFields(raw: unknown): StudioHumanInputField[] {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) throw new StudioValidationError('人工介入的表单字段必须是数组')
+  if (raw.length > STUDIO_HUMAN_INPUT_MAX_FIELDS) {
+    throw new StudioValidationError(`人工介入的表单字段过多（上限 ${STUDIO_HUMAN_INPUT_MAX_FIELDS}）`)
+  }
+  const out: StudioHumanInputField[] = []
+  const names = new Set<string>()
+  for (const [index, item] of raw.entries()) {
+    if (!isRecord(item)) throw new StudioValidationError(`人工介入第 ${index + 1} 个表单字段必须是对象`)
+    const name = (boundedString(item.name, 60) ?? '').trim()
+    if (name.length > 30 || !VARIABLE_NAME.test(name)) {
+      throw new StudioValidationError(`人工介入字段名不合法：${name || '（空）'}（需以字母/下划线开头，仅含字母、数字、下划线，最长 30 字符）`)
+    }
+    if (names.has(name)) throw new StudioValidationError(`人工介入字段名重复：${name}`)
+    names.add(name)
+    const typeRaw = (boundedString(item.type, 30) ?? '').trim()
+    if (!(STUDIO_HUMAN_INPUT_FIELD_TYPES as readonly string[]).includes(typeRaw)) {
+      throw new StudioValidationError(`人工介入字段「${name}」的类型不支持：${typeRaw || '（空）'}`)
+    }
+    const type = typeRaw as StudioHumanInputFieldType
+    const field: StudioHumanInputField = { name, type }
+    if (type === 'paragraph') {
+      const source = item.defaultSource === 'variable' ? 'variable' : 'constant'
+      const value = boundedString(item.defaultValue, 20_000) ?? ''
+      if (source === 'variable' && !HUMAN_INPUT_REF.test(value.trim())) {
+        throw new StudioValidationError(`人工介入字段「${name}」的变量默认值必须是单个引用（如 {{input}} 或 {{#nodes.<id>.<field>#}}）`)
+      }
+      field.defaultSource = source
+      field.defaultValue = source === 'variable' ? value.trim() : value
+    }
+    if (type === 'select') {
+      const options: string[] = []
+      if (Array.isArray(item.options)) {
+        for (const rawOption of item.options.slice(0, 50)) {
+          const option = boundedString(rawOption, 500) ?? ''
+          if (option.trim() === '' || options.includes(option)) continue
+          options.push(option)
+        }
+      }
+      field.options = options
+    }
+    out.push(field)
+  }
+  return out
+}
+
+function normalizeHumanInputActions(raw: unknown): StudioHumanInputAction[] {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) throw new StudioValidationError('人工介入的动作必须是数组')
+  if (raw.length > STUDIO_HUMAN_INPUT_MAX_ACTIONS) {
+    throw new StudioValidationError(`人工介入的动作过多（上限 ${STUDIO_HUMAN_INPUT_MAX_ACTIONS}）`)
+  }
+  const out: StudioHumanInputAction[] = []
+  const ids = new Set<string>()
+  for (const [index, item] of raw.entries()) {
+    if (!isRecord(item)) throw new StudioValidationError(`人工介入第 ${index + 1} 个动作必须是对象`)
+    const id = (boundedString(item.id, 40) ?? '').trim()
+    if (id.length > 20 || !HUMAN_ACTION_ID.test(id)) {
+      throw new StudioValidationError(`人工介入动作 id 不合法：${id || '（空）'}（需以字母/下划线开头，仅含字母、数字、下划线，最长 20 字符）`)
+    }
+    if (id === '__timeout') {
+      throw new StudioValidationError('人工介入动作 id 不能使用保留值 __timeout')
+    }
+    if (ids.has(id)) throw new StudioValidationError(`人工介入动作 id 重复：${id}`)
+    ids.add(id)
+    const title = (boundedString(item.title, 100) ?? '').trim()
+    if (title === '') throw new StudioValidationError(`人工介入动作「${id}」缺少按钮标题`)
+    const styleRaw = boundedString(item.buttonStyle, 20) ?? 'default'
+    if (!(STUDIO_HUMAN_INPUT_ACTION_STYLES as readonly string[]).includes(styleRaw)) {
+      throw new StudioValidationError(`人工介入动作「${id}」的按钮样式不支持：${styleRaw}`)
+    }
+    out.push({ id, title, buttonStyle: styleRaw as StudioHumanInputActionStyle })
+  }
+  return out
+}
+
+function normalizeHumanInputTimeout(
+  raw: unknown,
+  unitRaw: unknown,
+): { timeout: number; unit: 'hour' | 'day' } {
+  let timeout = STUDIO_HUMAN_INPUT_DEFAULT_TIMEOUT
+  if (raw !== undefined) {
+    if (
+      typeof raw !== 'number'
+      || !Number.isFinite(raw)
+      || !Number.isInteger(raw)
+      || raw < 1
+      || raw > STUDIO_HUMAN_INPUT_MAX_TIMEOUT
+    ) {
+      throw new StudioValidationError(`人工介入超时时间必须为 1–${STUDIO_HUMAN_INPUT_MAX_TIMEOUT} 的整数`)
+    }
+    timeout = raw
+  }
+  const unitText = typeof unitRaw === 'string' ? unitRaw.trim() : ''
+  if (unitText !== '' && unitText !== 'hour' && unitText !== 'day') {
+    throw new StudioValidationError(`人工介入超时单位不支持：${unitText}`)
+  }
+  return { timeout, unit: unitText === 'day' ? 'day' : 'hour' }
+}
+
 function normalizeHeaders(value: unknown): VariableAssignment[] {
   if (!Array.isArray(value)) return []
   const out: VariableAssignment[] = []
@@ -1614,6 +1805,17 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
         }
         nodeData.bodyOrder = order
       }
+    }
+    if (nodeKind === 'human-input') {
+      nodeData.formContent = boundedString(data.formContent, 20_000) ?? ''
+      nodeData.humanInputs = normalizeHumanInputFields(data.humanInputs)
+      nodeData.humanActions = normalizeHumanInputActions(data.humanActions)
+      const { timeout, unit } = normalizeHumanInputTimeout(
+        data.humanTimeout,
+        data.humanTimeoutUnit,
+      )
+      nodeData.humanTimeout = timeout
+      nodeData.humanTimeoutUnit = unit
     }
     if (nodeKind === 'knowledge-retrieval') {
       // Empty string is kept (the executor reports KNOWLEDGE_BASE_REQUIRED);

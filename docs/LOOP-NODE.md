@@ -103,7 +103,7 @@
 
 - `tests/loop-node-smoke.mjs`（纳入 `npm run check`）：归一化与持久化、loopCount/循环变量/终止条件边界、循环体种类与 loop-end 归属校验、固定轮次、循环变量同名写回与同轮可见、外层变量不泄漏、AND/OR 终止条件（含子步骤输出与最后一轮 break 优先级）、显式 loop-end 跳过后续步骤、变量/常量/多类型初始化、Agent 子步骤用量汇总、子步骤失败、空循环体、预览子步骤拒绝与运行到循环节点。
 - `tests/dify-dsl-smoke.mjs`：Dify loop 导入（loop-start 跳过、循环变量常量/变量模式、break conditions、loop-end、循环变量目标的 variable-assigner）、字段映射、warning、导出 loop-start/loop-end/子步骤归属与顺序边、往返。
-- 当前 `npm run check` 为 **30 个 smoke + 客户端 smoke**。
+- 当前 `npm run check` 为 **31 个 smoke + 客户端 smoke**。
 
 ## 8. 真实 DSH 验证（2026-12-30）
 

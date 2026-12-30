@@ -1,4 +1,4 @@
-import type { StudioNodeKind, StudioRunResult, StudioRunStep } from './workflow'
+import type { StudioHumanInputPrompt, StudioNodeKind, StudioRunResult, StudioRunStep } from './workflow'
 
 /**
  * Streaming run events emitted by the Host NDJSON endpoint
@@ -36,5 +36,7 @@ export type StudioRunEvent =
     error: { message: string; code: string }
   }
   | { type: 'node-end'; at: number; nodeId: string; step: StudioRunStep }
+  /** Execution paused at a Human Input node; resume through /human-resume or /human-resume-stream. */
+  | { type: 'run-paused'; at: number; pause: StudioHumanInputPrompt }
   | { type: 'run-end'; at: number; result: StudioRunResult }
   | { type: 'run-error'; at: number; error: { message: string; code: string } }

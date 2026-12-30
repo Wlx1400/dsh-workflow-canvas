@@ -28,6 +28,8 @@ import {
   STUDIO_DEFAULT_VALUE_TYPES,
   STUDIO_NODE_KINDS,
   STUDIO_OUTPUT_VALUE_TYPES,
+  STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS,
+  STUDIO_PARAMETER_EXTRACTOR_TYPES,
   STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES,
   STUDIO_RETRY_DEFAULTS,
   defaultWorkflow,
@@ -47,6 +49,7 @@ import {
   type StudioNodeData,
   type StudioNodeKind,
   type StudioOutputVariable,
+  type StudioParameterExtractorParameter,
   type StudioQuestionClassifierClass,
   type StudioRetryConfig,
   type StudioRunResult,
@@ -101,6 +104,50 @@ function sanitizeModelVariableName(raw: string, taken: Set<string>, fallback = '
   return candidate
 }
 
+/** Local-draft enum editor: commit comma/newline separated options on blur. */
+function ParameterOptionsInput({
+  value,
+  onChange,
+  ariaLabel,
+  placeholder,
+}: {
+  value: string[]
+  onChange: (next: string[]) => void
+  ariaLabel: string
+  placeholder?: string
+}) {
+  const joined = value.join('\n')
+  const [draft, setDraft] = useState(joined)
+  const committed = useRef(joined)
+  useEffect(() => {
+    if (joined === committed.current) return
+    committed.current = joined
+    setDraft(joined)
+  }, [joined])
+  const commit = () => {
+    const parsed = Array.from(new Set(
+      draft.split(/[\n,，]/).map((item) => item.trim()).filter((item) => item !== ''),
+    )).slice(0, 50)
+    const normalized = parsed.join('\n')
+    setDraft(normalized)
+    if (normalized !== committed.current) {
+      committed.current = normalized
+      onChange(parsed)
+    }
+  }
+  return (
+    <textarea
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      rows={2}
+      aria-label={ariaLabel}
+      placeholder={placeholder}
+      spellCheck={false}
+    />
+  )
+}
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -153,11 +200,13 @@ const zh = {
   'palette.llm': 'LLM',
   'palette.agent': 'Agent',
   'palette.questionClassifier': '问题分类器',
+  'palette.parameterExtractor': '参数提取器',
   'palette.end': '输出',
   'palette.answer': '回答',
   'palette.startDesc': '工作流入口与用户输入',
   'palette.llmDesc': '调用 DSH 模型',
   'palette.questionClassifierDesc': '用 LLM 将输入分到预设类别',
+  'palette.parameterExtractorDesc': '从输入中提取结构化参数',
   'palette.endDesc': '将工作流结果返回给调用者',
   'palette.answerDesc': '终端输出回答文本（Chatflow 风格）',
   'palette.hint': '点击或拖拽节点到画布，拖拽圆点连线。选中节点后在右侧编辑。',
@@ -246,6 +295,27 @@ const zh = {
   'inspector.classifierMoveDown': '下移',
   'inspector.classifierDefaultLabel': '分类',
   'inspector.classifierModelHint': '留空使用 DSH 默认模型；可设置模型、温度、最大 Token 与推理强度。',
+  'inspector.extractorHint': '调用模型从输入中提取参数。每个参数作为输出字段；下游输入为全部参数的 JSON。可用变量：各参数名、__is_success、__reason、__usage；成功时 __is_success 为 1。',
+  'inspector.extractorQuery': '输入变量',
+  'inspector.extractorQueryHint': '支持 {{input}}、{{#nodes.<id>.<field>#}}、{{#vars.<name>#}}；默认 {{input}}。',
+  'inspector.extractorInstruction': '指令（可选）',
+  'inspector.extractorInstructionHint': '补充提取规则，可引用变量。',
+  'inspector.extractorParameters': '提取参数',
+  'inspector.extractorParametersHint': '名称需以字母/下划线开头，最长 30 字符；描述会随 Schema 发给模型；必填用于模型提示与结果校验。',
+  'inspector.extractorAddParameter': '+ 添加提取参数',
+  'inspector.extractorRemoveParameter': '删除',
+  'inspector.extractorMoveUp': '上移',
+  'inspector.extractorMoveDown': '下移',
+  'inspector.extractorParameterName': '名称',
+  'inspector.extractorParameterType': '类型',
+  'inspector.extractorParameterDescription': '描述',
+  'inspector.extractorParameterRequired': '必填',
+  'inspector.extractorParameterOptions': '枚举选项（逗号分隔，可选）',
+  'inspector.extractorParameterOptionsHint': '仅字符串类型使用；填写后作为模型枚举约束与结果校验，导出为 select 类型。',
+  'inspector.extractorParameterDescriptionPlaceholder': '描述要提取的参数，例如：用户姓名',
+  'inspector.extractorParameterDefaultDescription': '请描述要提取的参数',
+  'inspector.extractorEmpty': '尚未配置提取参数；至少添加一个后才能保存和运行。',
+  'inspector.extractorModelHint': '留空使用 DSH 默认模型；可设置模型、温度、最大 Token 与推理强度。',
   'inspector.answer': '回答内容',
   'inspector.answerHint': '支持变量（如 {{input}}、{{#nodes.<id>.text#}}）；「回答」是终端节点，没有出线；可同时存在多个回答分支。',
   'inspector.delete': '删除节点',
@@ -353,6 +423,7 @@ const zh = {
   'run.reasoning': '推理过程',
   'run.citations': '引用来源',
   'run.classBranch': '分类',
+  'run.extractFailed': '提取校验未通过',
   'run.outputs': '输出变量',
   'run.nodeRunning': '执行中…',
   'run.nodeDone': '完成',
@@ -582,11 +653,13 @@ const en: Record<keyof typeof zh, string> = {
   'palette.llm': 'LLM',
   'palette.agent': 'Agent',
   'palette.questionClassifier': 'Question Classifier',
+  'palette.parameterExtractor': 'Parameter Extractor',
   'palette.end': 'Output',
   'palette.answer': 'Answer',
   'palette.startDesc': 'Workflow entry and user input',
   'palette.llmDesc': 'Call a DSH model',
   'palette.questionClassifierDesc': 'Classify input into preset categories with an LLM',
+  'palette.parameterExtractorDesc': 'Extract structured parameters from input',
   'palette.endDesc': 'Return workflow results to the caller',
   'palette.answerDesc': 'Terminal answer output (Chatflow style)',
   'palette.hint': 'Click or drag a node onto the canvas, then connect handles. Select a node to edit it on the right.',
@@ -675,6 +748,27 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.classifierMoveDown': 'Move down',
   'inspector.classifierDefaultLabel': 'Class',
   'inspector.classifierModelHint': 'Leave empty to use the DSH default model; model, temperature, max tokens and reasoning effort can be overridden.',
+  'inspector.extractorHint': 'Uses a model to extract parameters from the input. Each parameter becomes an output field; downstream input is the JSON of all parameters. Available variables: each parameter name, __is_success, __reason, __usage; __is_success is 1 on success.',
+  'inspector.extractorQuery': 'Input variable',
+  'inspector.extractorQueryHint': 'Supports {{input}}, {{#nodes.<id>.<field>#}} and {{#vars.<name>#}}; defaults to {{input}}.',
+  'inspector.extractorInstruction': 'Instruction (optional)',
+  'inspector.extractorInstructionHint': 'Additional extraction rules; variable references are supported.',
+  'inspector.extractorParameters': 'Parameters to extract',
+  'inspector.extractorParametersHint': 'Names start with a letter or underscore and are at most 30 characters. Descriptions are sent to the model in the schema; Required is used for prompting and result validation.',
+  'inspector.extractorAddParameter': '+ Add parameter',
+  'inspector.extractorRemoveParameter': 'Remove',
+  'inspector.extractorMoveUp': 'Move up',
+  'inspector.extractorMoveDown': 'Move down',
+  'inspector.extractorParameterName': 'Name',
+  'inspector.extractorParameterType': 'Type',
+  'inspector.extractorParameterDescription': 'Description',
+  'inspector.extractorParameterRequired': 'Required',
+  'inspector.extractorParameterOptions': 'Enum options (comma separated, optional)',
+  'inspector.extractorParameterOptionsHint': 'String parameters only; used as an enum constraint for the model and result validation, exported as the select type.',
+  'inspector.extractorParameterDescriptionPlaceholder': 'Describe the parameter, e.g. user name',
+  'inspector.extractorParameterDefaultDescription': 'Describe the parameter to extract',
+  'inspector.extractorEmpty': 'No parameters configured; add at least one before saving or running.',
+  'inspector.extractorModelHint': 'Leave empty to use the DSH default model; model, temperature, max tokens and reasoning effort can be overridden.',
   'inspector.answer': 'Answer',
   'inspector.answerHint': 'Supports variables (for example {{input}}, {{#nodes.<id>.text#}}); Answer is a terminal node with no outgoing edge. Multiple answer branches are allowed.',
   'inspector.delete': 'Delete node',
@@ -782,6 +876,7 @@ const en: Record<keyof typeof zh, string> = {
   'run.reasoning': 'Reasoning',
   'run.citations': 'Citations',
   'run.classBranch': 'Class',
+  'run.extractFailed': 'Extraction validation failed',
   'run.outputs': 'Output variables',
   'run.nodeRunning': 'running…',
   'run.nodeDone': 'done',
@@ -1237,6 +1332,7 @@ interface NodeLabels {
   http: string
   agent: string
   classifier: string
+  extractor: string
   classLabel: string
   knowledge: string
   input: string
@@ -1254,6 +1350,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   http: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
   agent: 'var(--dsw-alias-button-info-fill, #4d7cff)',
   'question-classifier': 'var(--dsw-alias-state-success-primary, #3aa675)',
+  'parameter-extractor': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   'knowledge-retrieval': 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
 }
 
@@ -1269,6 +1366,7 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   http: 'HTTP',
   agent: 'AGENT',
   'question-classifier': 'QC',
+  'parameter-extractor': 'PE',
   'knowledge-retrieval': 'KB',
 }
 
@@ -1335,6 +1433,14 @@ function makeNode(
         { id: 'class-2', name: `${label} 2`, label: `${label} 2` },
       ],
     }
+  } else if (kind === 'parameter-extractor') {
+    data = {
+      kind,
+      title: labels.extractor,
+      query: '{{input}}',
+      instruction: '',
+      parameters: [],
+    }
   } else if (kind === 'answer') {
     data = { kind, title: labels.answer, answer: '{{input}}' }
   } else if (kind === 'knowledge-retrieval') {
@@ -1368,6 +1474,10 @@ function nodePreview(data: StudioNodeData): string {
   if (data.kind === 'question-classifier') {
     const classes = data.classes ?? []
     return classes.map((item) => item.label || item.name).join(' / ') || '—'
+  }
+  if (data.kind === 'parameter-extractor') {
+    const parameters = data.parameters ?? []
+    return parameters.length > 0 ? parameters.map((item) => `${item.name}: ${item.type}`).join(' · ') : '—'
   }
   if (data.kind === 'template-transform') return data.template?.trim() || '{{input}}'
   if (data.kind === 'if-else') {
@@ -1868,6 +1978,7 @@ const nodeTypes = {
   http: StudioNodeView,
   agent: StudioNodeView,
   'question-classifier': StudioNodeView,
+  'parameter-extractor': StudioNodeView,
   'knowledge-retrieval': StudioNodeView,
 }
 
@@ -2098,6 +2209,7 @@ function StudioPage({ locale }: StudioPageProps) {
       http: t('palette.http'),
       agent: t('palette.agent'),
       classifier: t('palette.questionClassifier'),
+      extractor: t('palette.parameterExtractor'),
       classLabel: t('inspector.classifierDefaultLabel'),
       knowledge: t('palette.knowledge'),
       input: t('run.defaultInput'),
@@ -2137,7 +2249,7 @@ function StudioPage({ locale }: StudioPageProps) {
     [nodes, selectedId],
   )
   const selectedData = selectedNode ? (selectedNode.data as unknown as StudioNodeData) : null
-  const selectedLlmEnvVariable = (selectedData?.kind === 'llm' || selectedData?.kind === 'question-classifier')
+  const selectedLlmEnvVariable = (selectedData?.kind === 'llm' || selectedData?.kind === 'question-classifier' || selectedData?.kind === 'parameter-extractor')
     && selectedData.modelSelector?.[0] === 'env'
     ? environmentVariables.find((item) => item.name === selectedData.modelSelector![1])
     : undefined
@@ -2153,7 +2265,7 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'question-classifier', 'answer', 'end', 'knowledge-retrieval']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'question-classifier', 'parameter-extractor', 'answer', 'end', 'knowledge-retrieval']
     if (!templateKinds.includes(selectedData.kind)) return []
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
     if (selectedData.kind === 'llm' && selectedData.context?.enabled) {
@@ -2169,6 +2281,14 @@ function StudioPage({ locale }: StudioPageProps) {
       if (data.kind === 'if-else') refs.push({ ref: `{{#nodes.${item.id}.result#}}`, label: `${title} · result` })
       if (data.kind === 'question-classifier') {
         for (const field of ['class_name', 'class_label', 'class_id', 'usage']) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
+        }
+      }
+      if (data.kind === 'parameter-extractor') {
+        for (const parameter of data.parameters ?? []) {
+          refs.push({ ref: `{{#nodes.${item.id}.${parameter.name}#}}`, label: `${title} · ${parameter.name}` })
+        }
+        for (const field of ['__is_success', '__reason', '__usage']) {
           refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
         }
       }
@@ -2337,7 +2457,7 @@ function StudioPage({ locale }: StudioPageProps) {
     setEnvironmentVariables((current) => current.filter((item) => item.id !== id))
     setNodes((nds) => nds.map((node) => {
       const data = node.data as unknown as StudioNodeData
-      if ((data.kind === 'llm' || data.kind === 'question-classifier')
+      if ((data.kind === 'llm' || data.kind === 'question-classifier' || data.kind === 'parameter-extractor')
         && data.modelSelector?.[0] === 'env'
         && data.modelSelector[1] === target.name) {
         return { ...node, data: { ...node.data, modelSelector: undefined } }
@@ -2359,7 +2479,7 @@ function StudioPage({ locale }: StudioPageProps) {
     setEnvironmentVariables((current) => current.map((item) => item.id === id ? { ...item, name: nextName } : item))
     setNodes((nds) => nds.map((node) => {
       const data = node.data as unknown as StudioNodeData
-      if ((data.kind === 'llm' || data.kind === 'question-classifier')
+      if ((data.kind === 'llm' || data.kind === 'question-classifier' || data.kind === 'parameter-extractor')
         && data.modelSelector?.[0] === 'env'
         && data.modelSelector[1] === target.name) {
         return { ...node, data: { ...node.data, modelSelector: ['env', nextName] } }
@@ -2370,7 +2490,7 @@ function StudioPage({ locale }: StudioPageProps) {
   }, [environmentVariables, markDirty, setNodes])
 
   const renderLlmModelSourceEditor = () => {
-    if (!selectedData || (selectedData.kind !== 'llm' && selectedData.kind !== 'question-classifier')) return null
+    if (!selectedData || (selectedData.kind !== 'llm' && selectedData.kind !== 'question-classifier' && selectedData.kind !== 'parameter-extractor')) return null
     const envMode = selectedData.modelSelector?.[0] === 'env'
     const envName = selectedData.modelSelector?.[1] ?? ''
     const envVariable = selectedLlmEnvVariable
@@ -2514,7 +2634,7 @@ function StudioPage({ locale }: StudioPageProps) {
   }
 
   const renderLlmVisionEditor = () => {
-    if (!selectedData || (selectedData.kind !== 'llm' && selectedData.kind !== 'question-classifier')) return null
+    if (!selectedData || (selectedData.kind !== 'llm' && selectedData.kind !== 'question-classifier' && selectedData.kind !== 'parameter-extractor')) return null
     const enabled = selectedData.vision?.enabled === true
     const paths = selectedData.vision?.imagePaths ?? []
     const detail = selectedData.vision?.detail ?? 'high'
@@ -2885,6 +3005,233 @@ function StudioPage({ locale }: StudioPageProps) {
           <p className="wfc-inspector-hint">{t('inspector.modelVariableParamsOverrideHint')}</p>
         )}
         <p className="wfc-inspector-hint">{t('inspector.classifierModelHint')}</p>
+      </div>
+    )
+  }
+
+  const renderExtractorEditor = () => {
+    if (!selectedData || selectedData.kind !== 'parameter-extractor') return null
+    const parameters = selectedData.parameters ?? []
+    const setParameters = (next: StudioParameterExtractorParameter[]): void => {
+      updateSelectedData({ parameters: next })
+    }
+    const changeParameter = (index: number, patch: Partial<StudioParameterExtractorParameter>): void => {
+      setParameters(parameters.map((item, current) => current === index ? { ...item, ...patch } : item))
+    }
+    const addParameter = (): void => {
+      if (parameters.length >= STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS) return
+      const taken = new Set(parameters.map((item) => item.name))
+      const name = sanitizeModelVariableName('param', taken, 'param')
+      setParameters([...parameters, {
+        name,
+        type: 'string',
+        description: t('inspector.extractorParameterDefaultDescription'),
+        required: false,
+      }])
+    }
+    const removeParameter = (index: number): void => {
+      if (parameters.length <= 1) return
+      setParameters(parameters.filter((_, current) => current !== index))
+    }
+    const moveParameter = (index: number, delta: number): void => {
+      const target = index + delta
+      if (target < 0 || target >= parameters.length) return
+      const next = [...parameters]
+      const [item] = next.splice(index, 1)
+      next.splice(target, 0, item)
+      setParameters(next)
+    }
+    return (
+      <div className="wfc-extractor-editor">
+        <p className="wfc-inspector-hint">{t('inspector.extractorHint')}</p>
+        <label className="wfc-field">
+          <span>{t('inspector.extractorQuery')}</span>
+          <input
+            value={selectedData.query ?? '{{input}}'}
+            onChange={(event) => updateSelectedData({ query: event.target.value })}
+            placeholder="{{input}}"
+            spellCheck={false}
+          />
+          <small>{t('inspector.extractorQueryHint')}</small>
+        </label>
+        <label className="wfc-field">
+          <span>{t('inspector.extractorInstruction')}</span>
+          <textarea
+            value={selectedData.instruction ?? ''}
+            onChange={(event) => updateSelectedData({ instruction: event.target.value })}
+            rows={3}
+            placeholder={t('inspector.extractorInstructionHint')}
+          />
+          <small>{t('inspector.extractorInstructionHint')}</small>
+        </label>
+        <div className="wfc-field wfc-extractor-params">
+          <span>{t('inspector.extractorParameters')}</span>
+          {parameters.length === 0 ? (
+            <p className="wfc-output-empty">{t('inspector.extractorEmpty')}</p>
+          ) : (
+            <div className="wfc-extractor-list">
+              {parameters.map((parameter, index) => (
+                <div className="wfc-extractor-item" key={index}>
+                  <div className="wfc-extractor-head">
+                    <strong>{t('inspector.extractorParameters')} {index + 1}</strong>
+                    <span className="wfc-extractor-actions">
+                      <button
+                        type="button"
+                        className="wfc-btn is-ghost wfc-msg-action"
+                        onClick={() => moveParameter(index, -1)}
+                        disabled={index === 0}
+                        aria-label={t('inspector.extractorMoveUp')}
+                        title={t('inspector.extractorMoveUp')}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="wfc-btn is-ghost wfc-msg-action"
+                        onClick={() => moveParameter(index, 1)}
+                        disabled={index === parameters.length - 1}
+                        aria-label={t('inspector.extractorMoveDown')}
+                        title={t('inspector.extractorMoveDown')}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        className="wfc-btn is-ghost wfc-msg-action"
+                        onClick={() => removeParameter(index)}
+                        disabled={parameters.length <= 1}
+                        title={t('inspector.extractorRemoveParameter')}
+                      >
+                        {t('inspector.extractorRemoveParameter')}
+                      </button>
+                    </span>
+                  </div>
+                  <div className="wfc-extractor-row">
+                    <label className="wfc-extractor-field">
+                      <span>{t('inspector.extractorParameterName')}</span>
+                      <input
+                        value={parameter.name}
+                        onChange={(event) => changeParameter(index, { name: event.target.value })}
+                        maxLength={30}
+                        placeholder="param"
+                        spellCheck={false}
+                      />
+                    </label>
+                    <label className="wfc-extractor-field">
+                      <span>{t('inspector.extractorParameterType')}</span>
+                      <select
+                        value={parameter.type}
+                        onChange={(event) => {
+                          const type = event.target.value as StudioParameterExtractorParameter['type']
+                          changeParameter(index, {
+                            type,
+                            ...(type === 'string' ? {} : { options: undefined }),
+                          })
+                        }}
+                        aria-label={t('inspector.extractorParameterType')}
+                      >
+                        {STUDIO_PARAMETER_EXTRACTOR_TYPES.map((type) => (
+                          <option key={type} value={type}>{type}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <label className="wfc-extractor-field">
+                    <span>{t('inspector.extractorParameterDescription')}</span>
+                    <textarea
+                      value={parameter.description}
+                      onChange={(event) => changeParameter(index, { description: event.target.value })}
+                      rows={2}
+                      placeholder={t('inspector.extractorParameterDescriptionPlaceholder')}
+                    />
+                  </label>
+                  <label className="wfc-field wfc-check">
+                    <input
+                      type="checkbox"
+                      checked={parameter.required === true}
+                      onChange={(event) => changeParameter(index, { required: event.target.checked })}
+                    />
+                    <span>{t('inspector.extractorParameterRequired')}</span>
+                  </label>
+                  {parameter.type === 'string' && (
+                    <label className="wfc-extractor-field">
+                      <span>{t('inspector.extractorParameterOptions')}</span>
+                      <ParameterOptionsInput
+                        value={parameter.options ?? []}
+                        onChange={(options) => changeParameter(index, { options: options.length > 0 ? options : undefined })}
+                        ariaLabel={t('inspector.extractorParameterOptions')}
+                        placeholder={t('inspector.extractorParameterOptions')}
+                      />
+                      <small>{t('inspector.extractorParameterOptionsHint')}</small>
+                    </label>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="wfc-msg-add">
+            <button
+              type="button"
+              className="wfc-btn is-ghost"
+              onClick={addParameter}
+              disabled={parameters.length >= STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS}
+            >
+              {t('inspector.extractorAddParameter')}
+            </button>
+          </div>
+          <small>{t('inspector.extractorParametersHint')}</small>
+        </div>
+        {renderLlmVisionEditor()}
+        {renderLlmModelSourceEditor()}
+        <label className="wfc-field">
+          <span>{t('inspector.temperature')}</span>
+          <input
+            type="number"
+            min={0}
+            max={2}
+            step={0.1}
+            value={selectedData.temperature ?? ''}
+            onChange={(event) => updateSelectedData({
+              temperature: event.target.value === '' ? undefined : Number(event.target.value),
+            })}
+            disabled={selectedLlmEnvVariable?.value.completionParams !== undefined}
+            placeholder="—"
+          />
+        </label>
+        <label className="wfc-field">
+          <span>{t('inspector.reasoningEffort')}</span>
+          <input
+            value={selectedData.reasoningEffort ?? ''}
+            onChange={(event) => updateSelectedData({ reasoningEffort: event.target.value === '' ? undefined : event.target.value })}
+            disabled={selectedLlmEnvVariable?.value.completionParams !== undefined}
+            placeholder="off / low / high / max"
+            spellCheck={false}
+          />
+        </label>
+        <label className="wfc-field">
+          <span>{t('inspector.maxTokens')}</span>
+          <input
+            type="number"
+            min={1}
+            step={1}
+            value={selectedData.maxTokens ?? ''}
+            onChange={(event) => {
+              const raw = event.target.value
+              if (raw === '') {
+                updateSelectedData({ maxTokens: undefined })
+                return
+              }
+              const value = Number(raw)
+              updateSelectedData({ maxTokens: Number.isFinite(value) ? value : undefined })
+            }}
+            disabled={selectedLlmEnvVariable?.value.completionParams !== undefined}
+            placeholder="—"
+          />
+        </label>
+        {selectedLlmEnvVariable?.value.completionParams !== undefined && (
+          <p className="wfc-inspector-hint">{t('inspector.modelVariableParamsOverrideHint')}</p>
+        )}
+        <p className="wfc-inspector-hint">{t('inspector.extractorModelHint')}</p>
       </div>
     )
   }
@@ -4528,6 +4875,7 @@ function StudioPage({ locale }: StudioPageProps) {
         { kind: 'template-transform' as const, label: t('palette.template'), desc: t('palette.templateDesc'), glyph: '{ }' },
         { kind: 'if-else' as const, label: t('palette.ifElse'), desc: t('palette.ifElseDesc'), glyph: 'IF' },
         { kind: 'variable-assigner' as const, label: t('palette.assigner'), desc: t('palette.assignerDesc'), glyph: 'VAR' },
+        { kind: 'parameter-extractor' as const, label: t('palette.parameterExtractor'), desc: t('palette.parameterExtractorDesc'), glyph: 'PE' },
       ],
     },
     {
@@ -4855,6 +5203,7 @@ function StudioPage({ locale }: StudioPageProps) {
                 </>
               )}
               {selectedData.kind === 'question-classifier' && renderClassifierEditor()}
+              {selectedData.kind === 'parameter-extractor' && renderExtractorEditor()}
               {selectedData.kind === 'template-transform' && (
                 <label className="wfc-field">
                   <span>{t('inspector.template')}</span>
@@ -5394,6 +5743,14 @@ function StudioPage({ locale }: StudioPageProps) {
                         {step.route && (
                           <span className="wfc-branch-chip is-route" title={t('run.classBranch')}>
                             {step.route}
+                          </span>
+                        )}
+                        {step.nodeType === 'parameter-extractor' && step.fields?.__is_success === '0' && (
+                          <span
+                            className="wfc-branch-chip is-fallback-fail"
+                            title={step.fields.__reason ?? ''}
+                          >
+                            {t('run.extractFailed')}
                           </span>
                         )}
                         {step.fallback === 'default-value' && (

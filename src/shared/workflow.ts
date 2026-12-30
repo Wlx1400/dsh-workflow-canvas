@@ -20,6 +20,7 @@ export type StudioNodeKind =
   | 'http'
   | 'agent'
   | 'question-classifier'
+  | 'parameter-extractor'
   | 'knowledge-retrieval'
 
 export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
@@ -34,6 +35,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'http',
   'agent',
   'question-classifier',
+  'parameter-extractor',
   'knowledge-retrieval',
 ]
 
@@ -121,6 +123,29 @@ export interface StudioQuestionClassifierClass {
 }
 
 export const STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES = 20
+
+export const STUDIO_PARAMETER_EXTRACTOR_TYPES = [
+  'string',
+  'number',
+  'boolean',
+  'array[string]',
+  'array[number]',
+  'array[object]',
+  'array[boolean]',
+] as const
+
+export type StudioParameterExtractorType = (typeof STUDIO_PARAMETER_EXTRACTOR_TYPES)[number]
+
+export interface StudioParameterExtractorParameter {
+  name: string
+  type: StudioParameterExtractorType
+  description: string
+  required: boolean
+  /** Optional enum for string parameters (Dify legacy `select`). */
+  options?: string[]
+}
+
+export const STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS = 30
 
 /** Node kinds that expose Dify-style error handling in the editor. */
 export const ERROR_HANDLING_NODE_KINDS: readonly StudioNodeKind[] = ['llm', 'http', 'code', 'agent']
@@ -247,10 +272,12 @@ export interface StudioNodeData {
   context?: LlmContextConfig
   /** LLM node: local image inputs sent through DSH's attachment-aware LLM messages. */
   vision?: LlmVisionConfig
-  /** Question classifier: optional extra instructions appended to the classification prompt. */
+  /** Question classifier / parameter extractor: optional extra instructions. */
   instruction?: string
   /** Question classifier: at least one ordered class; each class id is a branch handle. */
   classes?: StudioQuestionClassifierClass[]
+  /** Parameter extractor: ordered parameters to extract from the input. */
+  parameters?: StudioParameterExtractorParameter[]
   /** LLM node: optional explicit route override; otherwise the DSH default model is used. */
   provider?: string
   model?: string
@@ -291,7 +318,7 @@ export interface StudioNodeData {
   maxSteps?: number
   /** knowledge-retrieval node: local knowledge base id (required at run time). */
   knowledgeBaseId?: string
-  /** knowledge-retrieval / question-classifier node: query template; defaults to `'{{input}}'`. */
+  /** knowledge-retrieval / question-classifier / parameter-extractor: query template; defaults to `'{{input}}'`. */
   query?: string
   /** knowledge-retrieval node: max hits (1..10); defaults to 3. */
   topK?: number
@@ -437,6 +464,7 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   http: 'HTTP',
   agent: 'Agent',
   'question-classifier': '问题分类器',
+  'parameter-extractor': '参数提取器',
   'knowledge-retrieval': '知识检索',
 }
 
@@ -783,6 +811,57 @@ export function normalizeClassifierClasses(value: unknown): StudioQuestionClassi
   return out
 }
 
+const EXTRACTOR_LEGACY_TYPE_MAP: Readonly<Record<string, StudioParameterExtractorType>> = {
+  bool: 'boolean',
+  select: 'string',
+}
+
+/** Normalize parameter extractor parameters; legacy bool/select types are canonicalized. */
+export function normalizeExtractorParameters(value: unknown): StudioParameterExtractorParameter[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new StudioValidationError('参数提取器至少需要一个提取参数')
+  }
+  if (value.length > STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS) {
+    throw new StudioValidationError(`参数提取器参数过多（上限 ${STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS}）`)
+  }
+  const out: StudioParameterExtractorParameter[] = []
+  const names = new Set<string>()
+  for (const [index, raw] of value.entries()) {
+    if (!isRecord(raw)) throw new StudioValidationError(`参数提取器第 ${index + 1} 个参数必须是对象`)
+    const name = (boundedString(raw.name, 80) ?? '').trim()
+    if (name.length > 30 || !VARIABLE_NAME.test(name)) {
+      throw new StudioValidationError(`提取参数名不合法：${name || '（空）'}（需以字母/下划线开头，仅含字母、数字、下划线，最长 30 字符）`)
+    }
+    if (name.startsWith('__')) {
+      throw new StudioValidationError(`提取参数名「${name}」为保留名称（不能以 __ 开头）`)
+    }
+    if (names.has(name)) throw new StudioValidationError(`提取参数名重复：${name}`)
+    names.add(name)
+    const typeRaw = (boundedString(raw.type, 40) ?? 'string').trim()
+    const canonical = (STUDIO_PARAMETER_EXTRACTOR_TYPES as readonly string[]).includes(typeRaw)
+      ? typeRaw as StudioParameterExtractorType
+      : EXTRACTOR_LEGACY_TYPE_MAP[typeRaw]
+    if (!canonical) throw new StudioValidationError(`提取参数「${name}」类型不支持：${typeRaw || '（空）'}`)
+    const description = (boundedString(raw.description, 4000) ?? '').trim()
+    if (description === '') throw new StudioValidationError(`提取参数「${name}」缺少描述`)
+    const options: string[] = []
+    if (canonical === 'string' && Array.isArray(raw.options)) {
+      for (const rawOption of raw.options.slice(0, 50)) {
+        const option = (boundedString(rawOption, 500) ?? '').trim()
+        if (option !== '' && !options.includes(option)) options.push(option)
+      }
+    }
+    out.push({
+      name,
+      type: canonical,
+      description,
+      required: raw.required === true,
+      ...(options.length > 0 ? { options } : {}),
+    })
+  }
+  return out
+}
+
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
 function normalizeHeaders(value: unknown): VariableAssignment[] {
@@ -1006,6 +1085,53 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
           || !VARIABLE_NAME.test(rawSelector[1].trim())
         ) {
           throw new StudioValidationError('问题分类器 modelSelector 必须为 ["env", 变量名]')
+        }
+        nodeData.modelSelector = ['env', rawSelector[1].trim()]
+      }
+      const temperature = finiteNumber(data.temperature)
+      if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
+      const maxTokens = finiteNumber(data.maxTokens)
+      if (maxTokens !== undefined && maxTokens >= 1 && maxTokens <= 1_000_000) nodeData.maxTokens = Math.floor(maxTokens)
+      if (isRecord(data.vision)) {
+        const rawPaths = Array.isArray(data.vision.imagePaths) ? data.vision.imagePaths : []
+        const imagePaths: string[] = []
+        for (const rawPath of rawPaths.slice(0, 32)) {
+          const path = boundedString(rawPath, 2000)?.trim() ?? ''
+          if (path !== '' && !imagePaths.includes(path)) imagePaths.push(path)
+          if (imagePaths.length >= 8) break
+        }
+        const detail = data.vision.detail === 'low' ? 'low' : data.vision.detail === 'high' ? 'high' : undefined
+        if (data.vision.enabled === true || imagePaths.length > 0) {
+          nodeData.vision = {
+            enabled: data.vision.enabled === true,
+            ...(imagePaths.length > 0 ? { imagePaths } : {}),
+            ...(detail ? { detail } : {}),
+          }
+        }
+      }
+    }
+    if (nodeKind === 'parameter-extractor') {
+      const query = boundedString(data.query, 32_000)
+      nodeData.query = query !== undefined && query.trim() !== '' ? query : '{{input}}'
+      const instruction = boundedString(data.instruction, 32_000)
+      if (instruction !== undefined) nodeData.instruction = instruction
+      nodeData.parameters = normalizeExtractorParameters(data.parameters)
+      const provider = boundedString(data.provider, 200)
+      const model = boundedString(data.model, 200)
+      const reasoningEffort = boundedString(data.reasoningEffort, 100)
+      if (provider !== undefined) nodeData.provider = provider
+      if (model !== undefined) nodeData.model = model
+      if (reasoningEffort !== undefined) nodeData.reasoningEffort = reasoningEffort
+      const rawSelector = data.modelSelector ?? data.model_selector
+      if (rawSelector !== undefined && rawSelector !== null) {
+        if (
+          !Array.isArray(rawSelector)
+          || rawSelector.length !== 2
+          || rawSelector[0] !== 'env'
+          || typeof rawSelector[1] !== 'string'
+          || !VARIABLE_NAME.test(rawSelector[1].trim())
+        ) {
+          throw new StudioValidationError('参数提取器 modelSelector 必须为 ["env", 变量名]')
         }
         nodeData.modelSelector = ['env', rawSelector[1].trim()]
       }

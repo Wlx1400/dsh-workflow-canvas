@@ -9,7 +9,7 @@
  *   start, end, answer, llm, code, http-request, if-else, template-transform,
  *   variable-assigner (and the legacy alias `assigner`), knowledge-retrieval
  *   (lossy: local knowledge bases cannot be derived from Dify dataset_ids),
- *   question-classifier (classes map to branch handles).
+ *   question-classifier (classes map to branch handles) and parameter-extractor.
  *
  * Every other Dify node type (tool, agent-v2, iteration, loop, human-input,
  * trigger-*, ...) is skipped: the node is dropped, edges touching it are
@@ -27,6 +27,8 @@
 import {
   ERROR_HANDLING_NODE_KINDS,
   HTTP_METHODS,
+  STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS,
+  STUDIO_PARAMETER_EXTRACTOR_TYPES,
   STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES,
   STUDIO_OUTPUT_VALUE_TYPES,
   effectiveLlmPromptMessages,
@@ -52,6 +54,7 @@ import type {
   StudioNodeKind,
   StudioOutputValueType,
   StudioOutputVariable,
+  StudioParameterExtractorParameter,
   StudioQuestionClassifierClass,
   StudioWorkflow,
   VariableAssignment,
@@ -326,6 +329,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   'variable-assigner': 'variable-assigner',
   agent: 'agent',
   'question-classifier': 'question-classifier',
+  'parameter-extractor': 'parameter-extractor',
   assigner: 'variable-assigner', // legacy alias
   'knowledge-retrieval': 'knowledge-retrieval',
 }
@@ -343,6 +347,7 @@ const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   'variable-assigner': 'variable-assigner',
   agent: 'agent',
   'question-classifier': 'question-classifier',
+  'parameter-extractor': 'parameter-extractor',
   'knowledge-retrieval': 'knowledge-retrieval',
 }
 
@@ -1158,6 +1163,133 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         }
         break
       }
+      case 'parameter-extractor': {
+        const rawParameters = Array.isArray(entry.data.parameters) ? entry.data.parameters : []
+        if (rawParameters.length > STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS) {
+          warnings.push(`参数提取器有 ${rawParameters.length} 个参数，超过上限 ${STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS}，多余的已忽略`)
+        }
+        const parameters: StudioParameterExtractorParameter[] = []
+        const usedNames = new Set<string>()
+        for (const [index, rawParameter] of rawParameters.slice(0, STUDIO_PARAMETER_EXTRACTOR_MAX_PARAMETERS).entries()) {
+          if (!isRecord(rawParameter)) {
+            warnings.push(`参数提取器第 ${index + 1} 个参数不是对象，已跳过`)
+            continue
+          }
+          const name = (asString(rawParameter.name) ?? '').trim()
+          if (name.length > 30 || !ENV_NAME.test(name) || name.startsWith('__')) {
+            warnings.push(`参数提取器参数名「${name || '(空)'}」不合法或为保留名称，已跳过`)
+            continue
+          }
+          if (usedNames.has(name)) {
+            warnings.push(`参数提取器参数名「${name}」重复，已跳过`)
+            continue
+          }
+          const typeRaw = (asString(rawParameter.type) ?? 'string').trim()
+          let type: StudioParameterExtractorParameter['type'] | undefined
+          if (typeRaw === 'bool') type = 'boolean'
+          else if (typeRaw === 'select') type = 'string'
+          else if ((STUDIO_PARAMETER_EXTRACTOR_TYPES as readonly string[]).includes(typeRaw)) {
+            type = typeRaw as StudioParameterExtractorParameter['type']
+          }
+          if (!type) {
+            warnings.push(`参数提取器参数「${name}」类型 ${typeRaw || '(空)'} 不支持，已跳过`)
+            continue
+          }
+          const options: string[] = []
+          if (type === 'string' && Array.isArray(rawParameter.options)) {
+            for (const rawOption of rawParameter.options.slice(0, 50)) {
+              const option = (asString(rawOption) ?? '').trim()
+              if (option !== '' && !options.includes(option)) options.push(option)
+            }
+          }
+          if (typeRaw === 'select' && options.length === 0) {
+            warnings.push(`参数提取器参数「${name}」为 select 类型但缺少枚举选项，已按普通字符串导入`)
+          }
+          let description = (asString(rawParameter.description) ?? '').trim().slice(0, 4000)
+          if (description === '') {
+            description = `提取参数 ${name}`
+            warnings.push(`参数提取器参数「${name}」缺少描述，已使用默认描述`)
+          }
+          usedNames.add(name)
+          parameters.push({
+            name,
+            type,
+            description,
+            required: rawParameter.required === true,
+            ...(options.length > 0 ? { options } : {}),
+          })
+        }
+        nodeData.parameters = parameters
+        const querySelector = Array.isArray(entry.data.query)
+          ? entry.data.query.filter((part): part is string => typeof part === 'string')
+          : Array.isArray(entry.data.query_variable_selector)
+            ? entry.data.query_variable_selector.filter((part): part is string => typeof part === 'string')
+            : []
+        const queryRef = querySelector.length > 0 ? selectorToRef(querySelector, ctx) : ''
+        nodeData.query = queryRef !== '' ? queryRef : '{{input}}'
+        if (querySelector.length === 0) warnings.push('参数提取器缺少输入变量选择器，已回退为 {{input}}')
+        else if (queryRef === '') warnings.push('参数提取器的输入变量选择器无法映射，已回退为 {{input}}')
+        const instruction = convertImportText(asString(entry.data.instruction) ?? '', ctx)
+        if (instruction.trim() !== '') nodeData.instruction = instruction
+        const reasoningMode = (asString(entry.data.reasoning_mode) ?? 'prompt').trim().toLowerCase()
+        if (reasoningMode === 'function_call') {
+          warnings.push('参数提取器的 reasoning_mode=function_call 暂不支持，将按提示词模式执行')
+        } else if (reasoningMode !== '' && reasoningMode !== 'prompt') {
+          warnings.push(`参数提取器的 reasoning_mode="${reasoningMode}" 不支持，将按提示词模式执行`)
+        }
+        const rawModelSelector = entry.data.model_selector
+        let envModelName: string | undefined
+        if (rawModelSelector !== undefined && rawModelSelector !== null) {
+          if (
+            Array.isArray(rawModelSelector)
+            && rawModelSelector.length === 2
+            && rawModelSelector[0] === 'env'
+            && typeof rawModelSelector[1] === 'string'
+            && ENV_NAME.test(rawModelSelector[1].trim())
+          ) {
+            envModelName = rawModelSelector[1].trim()
+            nodeData.modelSelector = ['env', envModelName]
+            if (!environmentVariables.some((variable) => variable.name === envModelName)) {
+              warnings.push(`参数提取器引用的环境变量模型「${envModelName}」不存在或不是 LLM，运行时会失败`)
+            }
+          } else {
+            warnings.push(`参数提取器 model_selector=${JSON.stringify(rawModelSelector)} 格式不支持，已忽略`)
+          }
+        }
+        const model = isRecord(entry.data.model) ? entry.data.model : undefined
+        if (model) {
+          const provider = asString(model.provider)
+          const modelName = asString(model.name) ?? asString(model.model)
+          if ((provider || modelName) && !envModelName) {
+            warnings.push(`参数提取器模型配置（${provider ?? '?'}/${modelName ?? '?'}）未导入：DSH 使用默认模型路由`)
+          }
+          const completionParams = isRecord(model.completion_params) ? model.completion_params : undefined
+          if (completionParams) {
+            const temperature = asFiniteNumber(completionParams.temperature)
+            if (temperature !== undefined && temperature >= 0 && temperature <= 2) nodeData.temperature = temperature
+            const maxTokens = asFiniteNumber(completionParams.max_tokens) ?? asFiniteNumber(completionParams.maxTokens)
+            if (maxTokens !== undefined && maxTokens >= 1) nodeData.maxTokens = Math.min(1_000_000, Math.floor(maxTokens))
+            const effort = asString(completionParams.reasoning_effort) ?? asString(completionParams.reasoningEffort)
+            if (effort !== undefined) nodeData.reasoningEffort = effort.slice(0, 100)
+            for (const unsupported of ['stop', 'top_p', 'frequency_penalty', 'presence_penalty', 'seed', 'top_k', 'min_p', 'repetition_penalty', 'logit_bias']) {
+              if (completionParams[unsupported] !== undefined) {
+                warnings.push(`参数提取器参数 ${unsupported} 在 DSH 中不支持，已忽略`)
+              }
+            }
+          }
+        }
+        if (isRecord(entry.data.vision) && entry.data.vision.enabled === true) {
+          const configs = isRecord(entry.data.vision.configs) ? entry.data.vision.configs : undefined
+          const detailRaw = asString(configs?.detail)?.toLowerCase()
+          const detail = detailRaw === 'low' ? 'low' : detailRaw === 'high' ? 'high' : undefined
+          nodeData.vision = { enabled: true, ...(detail ? { detail } : {}) }
+          warnings.push('Dify 参数提取器的 vision 已保留启用状态与 detail，但文件变量/选择器不迁移；请在本插件节点填写本地图片路径')
+        }
+        if (entry.data.memory !== undefined) {
+          warnings.push('参数提取器的 memory（对话历史）不支持，已忽略')
+        }
+        break
+      }
       case 'agent': {
         const { system, user } = convertLlmPromptTemplate(entry.data.prompt_template, warnings)
         if (system.length > 0) nodeData.systemPrompt = convertImportText(system.join('\n\n'), ctx)
@@ -1959,6 +2091,72 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
         }
         break
       }
+      case 'parameter-extractor': {
+        const parameters = (data.parameters ?? []).map((item) => {
+          const useSelect = item.type === 'string' && item.options && item.options.length > 0
+          return {
+            name: item.name,
+            type: useSelect ? 'select' : item.type,
+            ...(useSelect ? { options: item.options } : {}),
+            description: item.description,
+            required: item.required,
+          }
+        })
+        let querySelector = refToSelector(data.query ?? '')
+        if (!querySelector) {
+          querySelector = ['sys', 'query']
+          warnings.push(`参数提取器「${data.title || node.id}」的输入变量不是单一引用，导出为 sys.query`)
+        }
+        const completionParams: Record<string, unknown> = {}
+        if (typeof data.temperature === 'number') completionParams.temperature = data.temperature
+        if (typeof data.maxTokens === 'number') completionParams.max_tokens = data.maxTokens
+        if (typeof data.reasoningEffort === 'string' && data.reasoningEffort !== '') {
+          completionParams.reasoning_effort = data.reasoningEffort
+        }
+        const visionData: Record<string, unknown> = { enabled: false }
+        if (data.vision?.enabled === true) {
+          visionData.enabled = true
+          visionData.configs = {
+            variable_selector: ['sys', 'files'],
+            detail: data.vision.detail === 'low' ? 'low' : 'high',
+          }
+          warnings.push(`参数提取器「${data.title || node.id}」的视觉输入使用 DSH 本地图片路径，导出后需在 Dify 侧重新选择文件变量`)
+        }
+        const modelSelectorData: Record<string, unknown> = {}
+        if (data.modelSelector && data.modelSelector[0] === 'env') {
+          const envName = data.modelSelector[1]
+          modelSelectorData.model_selector = ['env', envName]
+          if (!(normalized.workflow.environmentVariables ?? []).some((variable) => variable.name === envName)) {
+            warnings.push(`参数提取器「${data.title || node.id}」引用的环境变量模型「${envName}」不存在，导出后 Dify 运行时将失败`)
+          }
+        }
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            query: querySelector,
+            model: {
+              provider: data.provider ?? 'dsh-default',
+              name: data.model ?? 'dsh-default',
+              mode: 'chat',
+              completion_params: completionParams,
+            },
+            parameters,
+            instruction: convertExportText(data.instruction ?? ''),
+            reasoning_mode: 'prompt',
+            vision: visionData,
+            ...modelSelectorData,
+          },
+        })
+        if (data.modelSelector && data.modelSelector[0] === 'env') {
+          warnings.push(`参数提取器「${data.title || node.id}」使用环境变量模型「${data.modelSelector[1]}」：导出 environment_variables 与 model_selector，Dify 以环境变量中的 provider/model 为准`)
+        } else {
+          warnings.push(`参数提取器「${data.title || node.id}」的模型为占位（dsh-default/dsh-default）：DSH 使用默认模型路由，导出的 provider/model 不代表真实模型`)
+        }
+        break
+      }
       case 'knowledge-retrieval': {
         const topK = typeof data.topK === 'number' ? data.topK : 3
         const scoreThreshold = typeof data.scoreThreshold === 'number' ? data.scoreThreshold : 0
@@ -2007,6 +2205,6 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       graph: { nodes, edges },
     },
   }
-  warnings.push('导出为 Dify DSL 0.7.0 子集：answer 与 question-classifier 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
+  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier 与 parameter-extractor 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；仍不支持 tool/迭代/循环等节点；Studio Agent 导出为占位 Dify agent 节点（策略/工具需在 Dify 侧重配）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
   return { dsl, warnings }
 }

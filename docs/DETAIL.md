@@ -17,6 +17,7 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
   - `HTTP`：GET/POST/PUT/PATCH/DELETE/HEAD；带 SSRF 防护（禁止本机/内网地址），不跟随重定向；
   - `Agent`：通过 DSH 官方 Agent 运行时执行一次真实 Agent（工具循环、权限/审批/沙箱）；可配置任务 Prompt、System Prompt、preset、工作目录、超时与最大步数，以及节点级模型覆盖（provider/model、推理强度；留空跟随 DSH 默认）；返回最终回答以及 sessionId/steps/toolCalls 等字段，会话持久化；
   - `问题分类器`（question-classifier）：调用 LLM 将输入归入预设分类；每个分类的 id 是动态出线句柄，命中后只走对应分支；支持输入模板、分类指令、类别描述/分支标签变量、共享模型变量、模型参数与本地图片视觉；输出 class_name/class_label/class_id/usage，步骤记录命中分类 route。详见 [QUESTION-CLASSIFIER.md](./QUESTION-CLASSIFIER.md)。
+  - `参数提取器`（parameter-extractor）：调用 LLM 按 JSON Schema 从文本中提取多个类型化参数；支持 7 种类型、必填、字符串枚举选项、输入/指令模板、共享模型变量、模型参数与本地图片视觉；输出各参数字段及 `__is_success`/`__reason`/`__usage`，主输出为类型化参数 JSON。详见 [PARAMETER-EXTRACTOR.md](./PARAMETER-EXTRACTOR.md)。
   - `输出`（内部类型仍为 `end`，兼容旧工作流）：配置命名输出变量并映射到 11 种值类型，写入运行结果 `outputs`；未配置变量时透传上游文本。详见 [OUTPUT-NODE.md](./OUTPUT-NODE.md)。
   - `回答`（answer）：Chatflow 风格终端节点，用回答模板（默认 `{{input}}`，支持变量）渲染输出；可替代 End，允许多个回答分支；没有出线。
   - `知识检索`（knowledge-retrieval）：对本地知识库执行 BM25 检索；选择知识库、查询模板（默认 `{{input}}`）、Top K（1–10）、得分阈值；输出格式化的命中块文本（`[n] 标题 (chunk, score)` + 正文），fields 含 kbId/kbName/count/totalChunks/topK/tookMs/sources；可接 LLM/Answer 下游；详见 [KNOWLEDGE-NODE.md](./KNOWLEDGE-NODE.md)。
@@ -80,11 +81,13 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
 18. 在 LLM Inspector 勾选 **启用图片输入（视觉）**，每行填写一个本地图片路径（PNG/JPEG/WebP/GIF，最多 8 张），模型即可接收图片内容；真实 DSH 默认模型已验证能识别测试图片。文本模型会由 DSH 自动降级为占位文本，Dify 文件变量/上传不迁移。
 19. 选中输出节点，在 Inspector 的「输出变量」中添加变量、选择类型并填写数据来源；变量名在全工作流内唯一。运行时按类型校验，失败返回 `OUTPUT_TYPE_MISMATCH`；运行结果面板会显示 `outputs` JSON。
 20. 选中问题分类器，配置输入变量、分类指令和分类列表；每个分类右侧对应一个出线圆点，至少连接一条分类出线，每个分类最多一条。命中分类后步骤摘要显示分类标签，下游输入为 `class_name`；类别描述为空时保存会被拒绝，命中分类未连接出线时返回 `INVALID_GRAPH`。
+21. 选中参数提取器，配置输入变量、指令和提取参数（名称、类型、描述、必填、可选枚举）；至少添加一个参数后才能保存。运行后主输出为全部参数的 JSON，步骤字段给出每个参数及 `__is_success`/`__reason`/`__usage`；校验失败时运行仍成功但 `__is_success=0`，运行步骤的「提取校验未通过」chip 会显示原因。
 
 ## 当前限制（后续阶段补充）
 
-- 仅支持上述 12 种节点（含 Answer、问题分类器、知识检索）；Tool、Human-Input、Trigger、参数提取器等尚未实现；
+- 仅支持上述 13 种节点（含 Answer、问题分类器、参数提取器、知识检索）；Tool、Human-Input、Trigger、变量聚合器、文档提取器、列表操作符等尚未实现；
 - 问题分类器：模型响应无法解析或无法匹配分类时回退到第一个分类；不提供节点级重试/默认值/异常分支、memory 与 reasoning_content；视觉仅支持本地图片路径；每个分类最多一条出线，未连接出线的分类命中时会报错；
+- 参数提取器：模型响应必须为 JSON 对象且键数等于参数数量，否则 `__is_success=0` 并回退空值（仍输出已提取的可用值）；不提供函数/工具调用模式、节点级重试/默认值/异常分支、memory；参数改名不会自动改写下游引用；视觉仅支持本地图片路径；
 - 单节点调试：「运行到此节点」沿用真实上游上下文、目标位于未选中分支会报 `PREVIEW_TARGET_NOT_REACHED`；「仅运行节点」不执行上下游、variables 为空（引用上游/变量会报错）、不写运行历史，但输出节点仍按配置返回 `outputs`；不做图校验、仅 `/run-stream` 支持；两者均不写运行历史；不支持手动注入变量或图形级校验；撤销历史仅在当前页面内存中（不跨重载/切换工作流），且撤销回已保存状态后仍显示「未保存」；
 - 运行历史只保留最近 20 条；超长字段会被截断（input 4000 / 输出与步骤文本 32000 / 错误 2000 字符）；无单条删除/搜索/跨工作流查询，清空需确认；历史记录 best-effort，磁盘故障时可能缺失；
 - 运行监控仅统计保留历史（每工作流最近 20 条），无时间序列/趋势、无跨时间持久聚合；`apps` 行使用当前应用名，`recent` 行使用运行当时的 `appName`；无鉴权（本机同源信任边界）；
@@ -96,7 +99,7 @@ DSH Workflow Canvas 是 DSH 的独立插件：在 DSH 页面内提供 Dify 风�
 - Code 节点运行在 DSH 只读文件沙箱中（不能写文件；不阻断网络）；HTTP 节点不跟随重定向；SSRF 仍存在 DNS rebinding 残余风险；
 - Agent 节点是单轮任务；需要审批的工具调用会挂起等待，须在超时前到对应会话批准；取消与 `timeoutMs` 超时真实路径均已验证（停止/超时会中止 Agent 工具循环并 kill 正在运行的子进程，会话以 aborted(hook) 收敛，见 AGENT-NODE §11/§12）；审批挂起/批准与 preset 错误仍未真实验证；未指定 cwd 时工具运行在 DSH 默认目录（编程任务请填目标仓库）；模型覆盖为自由选择目录中的 provider/model，不校验组合可用性，实际路由错误由运行时报出；
 - 条件分支为单层 if/else（多条件 AND/OR），不是 Dify 的多 case + else 表单；
-- Dify DSL 仅支持 12 类节点的子集映射（Agent 为占位导出/简化导入；知识检索为占位导出、需重绑数据集），存在有损项（多 case、LLM 模型、Dify Code 契约、HTTP 重定向/私网限制、知识检索 datasets/query 选择器等），详见 DIFY-DSL.md；
+- Dify DSL 仅支持 13 类节点的子集映射（Agent 为占位导出/简化导入；知识检索为占位导出、需重绑数据集），存在有损项（多 case、LLM 模型、Dify Code 契约、HTTP 重定向/私网限制、知识检索 datasets/query 选择器等），详见 DIFY-DSL.md；
 - 已通过真实 DSH 0.4.0-rc.1 验证 P0、P1 分支流程与撤销/重做；窄面板（约 175% 界面缩放）已做响应式适配并实测，浅色主题仍需继续检查。
 
 ## 设计说明

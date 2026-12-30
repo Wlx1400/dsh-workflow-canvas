@@ -965,23 +965,27 @@
   line-height: 1.5;
 }
 
-.wfc-classifier-editor {
+.wfc-classifier-editor,
+.wfc-extractor-editor {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.wfc-classifier-editor > .wfc-inspector-hint {
+.wfc-classifier-editor > .wfc-inspector-hint,
+.wfc-extractor-editor > .wfc-inspector-hint {
   margin: 0;
 }
 
-.wfc-classifier-list {
+.wfc-classifier-list,
+.wfc-extractor-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.wfc-classifier-item {
+.wfc-classifier-item,
+.wfc-extractor-item {
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -991,54 +995,77 @@
   background: var(--wfc-surface-2);
 }
 
-.wfc-classifier-head {
+.wfc-classifier-head,
+.wfc-extractor-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
 }
 
-.wfc-classifier-head > strong {
+.wfc-classifier-head > strong,
+.wfc-extractor-head > strong {
   color: var(--wfc-muted);
   font-size: 10px;
   font-weight: 600;
 }
 
-.wfc-classifier-actions {
+.wfc-classifier-actions,
+.wfc-extractor-actions {
   display: flex;
   align-items: center;
   gap: 2px;
 }
 
-.wfc-classifier-actions .wfc-btn {
+.wfc-classifier-actions .wfc-btn,
+.wfc-extractor-actions .wfc-btn {
   padding: 1px 5px;
   font-size: 10px;
   line-height: 1.3;
 }
 
-.wfc-classifier-field {
+.wfc-classifier-field,
+.wfc-extractor-field {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.wfc-classifier-field > span {
+.wfc-classifier-field > span,
+.wfc-extractor-field > span {
   color: var(--wfc-muted);
   font-size: 10px;
 }
 
 .wfc-field .wfc-classifier-field > input,
-.wfc-field .wfc-classifier-field > textarea {
+.wfc-field .wfc-classifier-field > textarea,
+.wfc-field .wfc-extractor-field > input,
+.wfc-field .wfc-extractor-field > textarea,
+.wfc-field .wfc-extractor-field > select {
   min-height: 0;
   padding: 4px 6px;
   font-size: 11px;
 }
 
-.wfc-field .wfc-classifier-field > textarea {
+.wfc-field .wfc-classifier-field > textarea,
+.wfc-field .wfc-extractor-field > textarea {
   min-height: 44px;
 }
 
-.wfc-classifier-classes > small {
+.wfc-extractor-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 128px;
+  gap: 5px;
+}
+
+.wfc-extractor-field > small {
+  color: var(--wfc-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.wfc-classifier-classes > small,
+.wfc-extractor-params > small {
   color: var(--wfc-muted);
   font-size: 10px;
   line-height: 1.5;

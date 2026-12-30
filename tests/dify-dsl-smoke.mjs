@@ -1016,5 +1016,97 @@ assert.deepEqual(
 assert.ok(warningIncluded(remappedClassifier.warnings, /分类 id「bad id」不合法/))
 assert.ok(warningIncluded(remappedClassifier.warnings, /缺少描述/))
 
+// ---------------------------------------------------------------------------
+// Parameter extractor: query selector, typed parameters, enum options and
+// reasoning_mode downgrade.
+// ---------------------------------------------------------------------------
+const extractorDifyDsl = {
+  version: '0.6.0',
+  kind: 'app',
+  app: { name: 'extractor' },
+  workflow: {
+    graph: {
+      nodes: [
+        {
+          id: 's', type: 'custom', position: { x: 0, y: 0 },
+          data: {
+            type: 'start', title: '开始',
+            variables: [{ variable: 'query', type: 'text-input', default: '张三 28 岁' }],
+          },
+        },
+        {
+          id: 'p', type: 'custom', position: { x: 200, y: 0 },
+          data: {
+            type: 'parameter-extractor', title: '参数提取',
+            query: ['sys', 'query'],
+            model: {
+              provider: 'openai', name: 'gpt-4o', mode: 'chat',
+              completion_params: { temperature: 0.2, max_tokens: 333, reasoning_effort: 'low', top_p: 0.7 },
+            },
+            parameters: [
+              { name: 'name', type: 'string', description: '姓名', required: true },
+              { name: 'age', type: 'number', description: '年龄', required: false },
+              { name: 'level', type: 'select', description: '等级', required: false, options: ['gold', 'silver'] },
+              { name: 'vip', type: 'bool', description: '是否会员', required: false },
+              { name: 'tags', type: 'array[string]', description: '标签', required: false },
+            ],
+            instruction: '提取 {{#sys.query#}} 的姓名',
+            reasoning_mode: 'function_call',
+            vision: { enabled: false },
+          },
+        },
+        { id: 'e', type: 'custom', position: { x: 400, y: 0 }, data: { type: 'end', title: '输出', outputs: [] } },
+      ],
+      edges: [
+        { id: 's-p', source: 's', target: 'p' },
+        { id: 'p-e', source: 'p', target: 'e' },
+      ],
+    },
+  },
+}
+const importedExtractor = importDifyDsl(extractorDifyDsl)
+assert.ok(warningIncluded(importedExtractor.warnings, /参数提取器模型配置/))
+assert.ok(warningIncluded(importedExtractor.warnings, /top_p/))
+assert.ok(warningIncluded(importedExtractor.warnings, /reasoning_mode=function_call/))
+const extractorNode = byId(importedExtractor.workflow, 'p').data
+assert.equal(extractorNode.query, '{{input}}')
+assert.equal(extractorNode.instruction, '提取 {{input}} 的姓名')
+assert.deepEqual(extractorNode.parameters, [
+  { name: 'name', type: 'string', description: '姓名', required: true },
+  { name: 'age', type: 'number', description: '年龄', required: false },
+  { name: 'level', type: 'string', description: '等级', required: false, options: ['gold', 'silver'] },
+  { name: 'vip', type: 'boolean', description: '是否会员', required: false },
+  { name: 'tags', type: 'array[string]', description: '标签', required: false },
+])
+assert.equal(extractorNode.provider, undefined)
+assert.equal(extractorNode.temperature, 0.2)
+assert.equal(extractorNode.maxTokens, 333)
+assert.equal(extractorNode.reasoningEffort, 'low')
+assert.equal(extractorNode.vision, undefined)
+
+const exportedExtractor = exportDifyDsl(importedExtractor.workflow)
+const exportedExtractorData = exportedExtractor.dsl.workflow.graph.nodes.find((n) => n.id === 'p').data
+assert.equal(exportedExtractorData.type, 'parameter-extractor')
+assert.deepEqual(exportedExtractorData.query, ['sys', 'query'])
+assert.equal(exportedExtractorData.instruction, '提取 {{#sys.query#}} 的姓名')
+assert.equal(exportedExtractorData.reasoning_mode, 'prompt')
+assert.deepEqual(exportedExtractorData.parameters, [
+  { name: 'name', type: 'string', description: '姓名', required: true },
+  { name: 'age', type: 'number', description: '年龄', required: false },
+  { name: 'level', type: 'select', options: ['gold', 'silver'], description: '等级', required: false },
+  { name: 'vip', type: 'boolean', description: '是否会员', required: false },
+  { name: 'tags', type: 'array[string]', description: '标签', required: false },
+])
+assert.equal(exportedExtractorData.model.provider, 'dsh-default')
+assert.deepEqual(exportedExtractorData.model.completion_params, {
+  temperature: 0.2,
+  max_tokens: 333,
+  reasoning_effort: 'low',
+})
+assert.deepEqual(exportedExtractorData.vision, { enabled: false })
+assert.ok(warningIncluded(exportedExtractor.warnings, /参数提取器「参数提取」的模型为占位/))
+const reimportedExtractor = importDifyDsl(exportedExtractor.dsl)
+assert.deepEqual(byId(reimportedExtractor.workflow, 'p').data.parameters, extractorNode.parameters)
+
 await rm(tmpDir, { recursive: true, force: true })
 console.log('[dify-dsl-smoke] OK: import (all supported node types + tool skip), export structure, roundtrip, multi-case/legacy/error paths verified')

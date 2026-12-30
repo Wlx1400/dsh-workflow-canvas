@@ -19,6 +19,7 @@ import type {
   StudioNode,
   StudioNodeKind,
   StudioOutputValueType,
+  StudioParameterExtractorParameter,
 } from '../shared/workflow'
 import type { StudioRunEvent } from '../shared/run-events'
 
@@ -140,6 +141,42 @@ async function resolveVisionImages(
   return images
 }
 
+interface ResolvedNodeModelSettings {
+  provider?: string
+  model?: string
+  temperature?: number
+  maxTokens?: number
+  reasoningEffort?: string
+}
+
+/** Resolve node-level model overrides, including shared workflow model variables. */
+function resolveNodeModelSettings(exec: NodeExecutionInput, label: string): ResolvedNodeModelSettings {
+  const data = exec.node.data
+  let provider = data.provider
+  let model = data.model
+  let temperature = typeof data.temperature === 'number' ? data.temperature : undefined
+  let maxTokens = typeof data.maxTokens === 'number' ? data.maxTokens : undefined
+  let reasoningEffort = data.reasoningEffort
+  if (data.modelSelector && data.modelSelector[0] === 'env') {
+    const variableName = data.modelSelector[1]
+    const variable = (exec.environmentVariables ?? []).find((item) => item.name === variableName)
+    if (!variable) {
+      throw new StudioError(`${label}引用的环境变量模型不存在：${variableName}`, 'LLM_ENV_MODEL_NOT_FOUND', 400)
+    }
+    if (variable.value.mode !== 'chat') {
+      throw new StudioError(`环境变量模型「${variableName}」不是 chat 模式`, 'LLM_ENV_MODEL_MODE_INVALID', 400)
+    }
+    provider = variable.value.provider
+    model = variable.value.model
+    if (variable.value.completionParams) {
+      temperature = variable.value.completionParams.temperature
+      maxTokens = variable.value.completionParams.maxTokens
+      reasoningEffort = variable.value.completionParams.reasoningEffort
+    }
+  }
+  return { provider, model, temperature, maxTokens, reasoningEffort }
+}
+
 const CLASSIFIER_SYSTEM_PROMPT = [
   'You are a text classification engine.',
   'Analyze the input text and assign exactly one category from the categories provided.',
@@ -155,7 +192,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function parseClassifierJson(raw: string): Record<string, unknown> | undefined {
+function parseModelJson(raw: string): unknown | undefined {
   const cleaned = String(raw ?? '').replace(/<think[^>]*>[\s\S]*?<\/think>/gi, '').trim()
   if (cleaned === '') return undefined
   const candidates = [cleaned]
@@ -170,12 +207,18 @@ function parseClassifierJson(raw: string): Record<string, unknown> | undefined {
   for (const candidate of candidates) {
     try {
       const parsed: unknown = JSON.parse(candidate)
-      if (isPlainRecord(parsed)) return parsed
-      if (Array.isArray(parsed) && isPlainRecord(parsed[0])) return parsed[0]
+      return parsed
     } catch {
       // Try the next candidate form.
     }
   }
+  return undefined
+}
+
+function parseClassifierJson(raw: string): Record<string, unknown> | undefined {
+  const parsed = parseModelJson(raw)
+  if (isPlainRecord(parsed)) return parsed
+  if (Array.isArray(parsed) && isPlainRecord(parsed[0])) return parsed[0]
   return undefined
 }
 
@@ -196,6 +239,113 @@ function selectClassifierClass(
     if (byName) return byName
   }
   return classes[0]
+}
+
+function buildExtractorSchema(parameters: readonly StudioParameterExtractorParameter[]): Record<string, unknown> {
+  const properties: Record<string, unknown> = {}
+  const required: string[] = []
+  const arrayItemType: Readonly<Record<string, string>> = {
+    'array[string]': 'string',
+    'array[number]': 'number',
+    'array[object]': 'object',
+    'array[boolean]': 'boolean',
+  }
+  for (const parameter of parameters) {
+    const itemType = arrayItemType[parameter.type]
+    const schema: Record<string, unknown> = {
+      type: itemType ? 'array' : parameter.type,
+      description: parameter.description,
+      ...(itemType ? { items: { type: itemType } } : {}),
+      ...(parameter.type === 'string' && parameter.options && parameter.options.length > 0
+        ? { enum: parameter.options }
+        : {}),
+    }
+    properties[parameter.name] = schema
+    if (parameter.required) required.push(parameter.name)
+  }
+  return { type: 'object', properties, required }
+}
+
+function isValidExtractorValue(parameter: StudioParameterExtractorParameter, value: unknown): boolean {
+  if (parameter.type === 'string') return typeof value === 'string'
+  if (parameter.type === 'number') return typeof value === 'number' && Number.isFinite(value)
+  if (parameter.type === 'boolean') return typeof value === 'boolean'
+  if (!Array.isArray(value)) return false
+  if (parameter.type === 'array[string]') return value.every((item) => typeof item === 'string')
+  if (parameter.type === 'array[number]') {
+    return value.every((item) => typeof item === 'number' && Number.isFinite(item))
+  }
+  if (parameter.type === 'array[boolean]') return value.every((item) => typeof item === 'boolean')
+  if (parameter.type === 'array[object]') return value.every((item) => isPlainRecord(item))
+  return false
+}
+
+function validateExtractorResult(
+  parameters: readonly StudioParameterExtractorParameter[],
+  result: Record<string, unknown>,
+): string | undefined {
+  if (Object.keys(result).length !== parameters.length) {
+    return `参数数量不匹配：期望 ${parameters.length} 个，模型返回 ${Object.keys(result).length} 个`
+  }
+  for (const parameter of parameters) {
+    const hasValue = Object.prototype.hasOwnProperty.call(result, parameter.name)
+    if (parameter.required && !hasValue) return `缺少必填参数「${parameter.name}」`
+    const value = result[parameter.name]
+    if (!isValidExtractorValue(parameter, value)) {
+      return `参数「${parameter.name}」的值类型不符合 ${parameter.type}`
+    }
+    if (
+      parameter.options
+      && parameter.options.length > 0
+      && typeof value === 'string'
+      && !parameter.options.includes(value)
+    ) {
+      return `参数「${parameter.name}」的值不在枚举范围内`
+    }
+  }
+  return undefined
+}
+
+function transformExtractorNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'boolean') return value ? 1 : 0
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return undefined
+}
+
+/**
+ * Coerce one extracted value like the reference implementation: invalid or
+ * missing values fall back to that type's empty value rather than failing the
+ * whole run; `__is_success` reports whether validation passed.
+ */
+function transformExtractorValue(parameter: StudioParameterExtractorParameter, value: unknown): unknown {
+  if (parameter.type === 'string') return typeof value === 'string' ? value : ''
+  if (parameter.type === 'number') return transformExtractorNumber(value) ?? 0
+  if (parameter.type === 'boolean') {
+    if (typeof value === 'boolean') return value
+    if (typeof value === 'number' && Number.isInteger(value)) return value !== 0
+    return false
+  }
+  if (!Array.isArray(value)) return []
+  if (parameter.type === 'array[string]') return value.filter((item) => typeof item === 'string')
+  if (parameter.type === 'array[number]') {
+    const out: number[] = []
+    for (const item of value) {
+      const transformed = transformExtractorNumber(item)
+      if (transformed !== undefined) out.push(transformed)
+    }
+    return out
+  }
+  if (parameter.type === 'array[boolean]') return value.filter((item) => typeof item === 'boolean')
+  if (parameter.type === 'array[object]') return value.filter((item) => isPlainRecord(item))
+  return []
+}
+
+function serializeExtractorValue(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value) ?? ''
 }
 
 function coerceOutputValue(name: string, raw: string, type: StudioOutputValueType): unknown {
@@ -292,30 +442,9 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
   async llm(exec) {
     const data = exec.node.data
     const context = templateContext(exec)
-    let modelProvider = data.provider
-    let modelName = data.model
-    let temperature = typeof data.temperature === 'number' ? data.temperature : undefined
-    let maxTokens = typeof data.maxTokens === 'number' ? data.maxTokens : undefined
-    let reasoningEffort = data.reasoningEffort
-    if (data.modelSelector && data.modelSelector[0] === 'env') {
-      const variableName = data.modelSelector[1]
-      const variable = (exec.environmentVariables ?? []).find((item) => item.name === variableName)
-      if (!variable) {
-        throw new StudioError(`LLM 节点引用的环境变量模型不存在：${variableName}`, 'LLM_ENV_MODEL_NOT_FOUND', 400)
-      }
-      if (variable.value.mode !== 'chat') {
-        throw new StudioError(`环境变量模型「${variableName}」不是 chat 模式`, 'LLM_ENV_MODEL_MODE_INVALID', 400)
-      }
-      modelProvider = variable.value.provider
-      modelName = variable.value.model
-      // Dify replaces node completion_params entirely when the shared variable
-      // carries a completion_params object; otherwise node parameters apply.
-      if (variable.value.completionParams) {
-        temperature = variable.value.completionParams.temperature
-        maxTokens = variable.value.completionParams.maxTokens
-        reasoningEffort = variable.value.completionParams.reasoningEffort
-      }
-    }
+    // Shared model variables replace the node's provider/model and, when they
+    // carry completionParams, its temperature/maxTokens/reasoning effort.
+    const modelConfig = resolveNodeModelSettings(exec, 'LLM 节点')
     const structuredSchema = data.structuredOutputEnabled === true
       ? parseStructuredOutputSchema(data.structuredOutputSchema)
       : undefined
@@ -361,11 +490,11 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
         ...(systemPrompt !== undefined ? { systemPrompt } : {}),
         userText: resolvedPrompt,
       }),
-      ...(modelProvider ? { provider: modelProvider } : {}),
-      ...(modelName ? { model: modelName } : {}),
-      ...(reasoningEffort ? { reasoningEffort } : {}),
-      ...(typeof temperature === 'number' ? { temperature } : {}),
-      ...(typeof maxTokens === 'number' ? { maxTokens } : {}),
+      ...(modelConfig.provider ? { provider: modelConfig.provider } : {}),
+      ...(modelConfig.model ? { model: modelConfig.model } : {}),
+      ...(modelConfig.reasoningEffort ? { reasoningEffort: modelConfig.reasoningEffort } : {}),
+      ...(typeof modelConfig.temperature === 'number' ? { temperature: modelConfig.temperature } : {}),
+      ...(typeof modelConfig.maxTokens === 'number' ? { maxTokens: modelConfig.maxTokens } : {}),
       ...(visionImages.length > 0 ? { images: visionImages } : {}),
       ...(data.separateReasoning === true ? { separateReasoning: true } : {}),
       ...(exec.signal ? { signal: exec.signal } : {}),
@@ -519,28 +648,7 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
     const instruction = typeof data.instruction === 'string' && data.instruction.trim() !== ''
       ? resolveTemplate(data.instruction, context).trim()
       : ''
-    let modelProvider = data.provider
-    let modelName = data.model
-    let temperature = typeof data.temperature === 'number' ? data.temperature : undefined
-    let maxTokens = typeof data.maxTokens === 'number' ? data.maxTokens : undefined
-    let reasoningEffort = data.reasoningEffort
-    if (data.modelSelector && data.modelSelector[0] === 'env') {
-      const variableName = data.modelSelector[1]
-      const variable = (exec.environmentVariables ?? []).find((item) => item.name === variableName)
-      if (!variable) {
-        throw new StudioError(`问题分类器引用的环境变量模型不存在：${variableName}`, 'LLM_ENV_MODEL_NOT_FOUND', 400)
-      }
-      if (variable.value.mode !== 'chat') {
-        throw new StudioError(`环境变量模型「${variableName}」不是 chat 模式`, 'LLM_ENV_MODEL_MODE_INVALID', 400)
-      }
-      modelProvider = variable.value.provider
-      modelName = variable.value.model
-      if (variable.value.completionParams) {
-        temperature = variable.value.completionParams.temperature
-        maxTokens = variable.value.completionParams.maxTokens
-        reasoningEffort = variable.value.completionParams.reasoningEffort
-      }
-    }
+    const modelConfig = resolveNodeModelSettings(exec, '问题分类器')
     const resolvedClasses = classes.map((item, index) => {
       const resolvedName = resolveTemplate(item.name, context).trim()
       return {
@@ -562,11 +670,11 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
         { role: 'system', text: CLASSIFIER_SYSTEM_PROMPT },
         { role: 'user', text: `Classify the following input and return only the JSON object:\n${JSON.stringify(payload, null, 2)}` },
       ],
-      ...(modelProvider ? { provider: modelProvider } : {}),
-      ...(modelName ? { model: modelName } : {}),
-      ...(reasoningEffort ? { reasoningEffort } : {}),
-      ...(typeof temperature === 'number' ? { temperature } : {}),
-      ...(typeof maxTokens === 'number' ? { maxTokens } : {}),
+      ...(modelConfig.provider ? { provider: modelConfig.provider } : {}),
+      ...(modelConfig.model ? { model: modelConfig.model } : {}),
+      ...(modelConfig.reasoningEffort ? { reasoningEffort: modelConfig.reasoningEffort } : {}),
+      ...(typeof modelConfig.temperature === 'number' ? { temperature: modelConfig.temperature } : {}),
+      ...(typeof modelConfig.maxTokens === 'number' ? { maxTokens: modelConfig.maxTokens } : {}),
       ...(visionImages.length > 0 ? { images: visionImages } : {}),
       ...(exec.signal ? { signal: exec.signal } : {}),
     })
@@ -581,6 +689,81 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
         class_id: selected.id,
         usage: JSON.stringify(result.usage ?? {}),
       },
+      ...(result.usage ? { usage: result.usage } : {}),
+      provider: result.provider,
+      model: result.model,
+    }
+  },
+
+  async 'parameter-extractor'(exec) {
+    const data = exec.node.data
+    const context = templateContext(exec)
+    const parameters = data.parameters ?? []
+    if (parameters.length === 0) {
+      throw new StudioError('参数提取器至少需要一个提取参数', 'PARAMETER_EXTRACTOR_PARAMETERS_REQUIRED', 400)
+    }
+    const querySource = typeof data.query === 'string' && data.query.trim() !== '' ? data.query : '{{input}}'
+    const query = resolveTemplate(querySource, context).trim()
+    if (query === '') {
+      throw new StudioError('参数提取器的输入不能为空', 'PARAMETER_EXTRACTOR_QUERY_EMPTY', 400)
+    }
+    const instruction = typeof data.instruction === 'string' && data.instruction.trim() !== ''
+      ? resolveTemplate(data.instruction, context).trim()
+      : ''
+    const modelConfig = resolveNodeModelSettings(exec, '参数提取器')
+    const schema = buildExtractorSchema(parameters)
+    const systemPrompt = [
+      'You are a parameter extraction engine.',
+      'Extract the requested parameters from the input text and return exactly one JSON object.',
+      'The object must contain exactly the keys listed in schema.properties, with no extra keys.',
+      'Follow the JSON types, descriptions, enums and required list in the schema.',
+      'For an optional parameter missing from the text, still include its key with the empty value for its type',
+      '(empty string, 0, false, or an empty array).',
+      'Do not invent values for required parameters.',
+      'Return only the JSON object, without markdown fences or explanation.',
+    ].join(' ')
+    const payload = {
+      input_text: query,
+      schema,
+      instructions: instruction,
+    }
+    const visionImages = data.vision?.enabled === true
+      ? await resolveVisionImages(exec, data.vision.imagePaths)
+      : []
+    const result = await callModel(exec.ctx, exec.config, {
+      messages: [
+        { role: 'system', text: systemPrompt },
+        { role: 'user', text: `Extract parameters from this request:\n${JSON.stringify(payload, null, 2)}` },
+      ],
+      ...(modelConfig.provider ? { provider: modelConfig.provider } : {}),
+      ...(modelConfig.model ? { model: modelConfig.model } : {}),
+      ...(modelConfig.reasoningEffort ? { reasoningEffort: modelConfig.reasoningEffort } : {}),
+      ...(typeof modelConfig.temperature === 'number' ? { temperature: modelConfig.temperature } : {}),
+      ...(typeof modelConfig.maxTokens === 'number' ? { maxTokens: modelConfig.maxTokens } : {}),
+      ...(visionImages.length > 0 ? { images: visionImages } : {}),
+      ...(exec.signal ? { signal: exec.signal } : {}),
+    })
+    const parsed = parseModelJson(result.text)
+    const rawResult: Record<string, unknown> = isPlainRecord(parsed) ? parsed : {}
+    let reason = ''
+    if (!isPlainRecord(parsed)) {
+      reason = '无法从模型响应中解析 JSON 对象，已使用默认值'
+    } else {
+      reason = validateExtractorResult(parameters, rawResult) ?? ''
+    }
+    const extracted: Record<string, unknown> = {}
+    const fields: Record<string, string> = {}
+    for (const parameter of parameters) {
+      const value = transformExtractorValue(parameter, rawResult[parameter.name])
+      extracted[parameter.name] = value
+      fields[parameter.name] = serializeExtractorValue(value)
+    }
+    fields.__is_success = reason === '' ? '1' : '0'
+    fields.__reason = reason
+    fields.__usage = JSON.stringify(result.usage ?? {})
+    return {
+      text: JSON.stringify(extracted),
+      fields,
       ...(result.usage ? { usage: result.usage } : {}),
       provider: result.provider,
       model: result.model,

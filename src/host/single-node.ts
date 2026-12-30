@@ -77,6 +77,7 @@ export async function runSingleNode(
       input: runInput,
       variables,
       outputs,
+      nodes: workflow.workflow.graph.nodes,
       config,
       ctx,
       environmentVariables: workflow.workflow.environmentVariables ?? [],
@@ -130,9 +131,10 @@ export async function runSingleNode(
 
   const resultOutputs = outcome.outputs ?? {}
   const hasOutputs = Object.keys(resultOutputs).length > 0
+  const childSteps = outcome.childSteps ?? []
   const result: StudioRunResult = {
     output: hasOutputs ? summarizeOutputs(resultOutputs) : outcome.text,
-    steps: [step],
+    steps: [step, ...childSteps],
     variables: {},
     ...(hasOutputs ? { outputs: resultOutputs } : {}),
     ...(outcome.usage

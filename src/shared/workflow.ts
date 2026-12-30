@@ -20,6 +20,7 @@ export type StudioNodeKind =
   | 'http'
   | 'agent'
   | 'tool'
+  | 'iteration'
   | 'question-classifier'
   | 'parameter-extractor'
   | 'variable-aggregator'
@@ -39,6 +40,7 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'http',
   'agent',
   'tool',
+  'iteration',
   'question-classifier',
   'parameter-extractor',
   'variable-aggregator',
@@ -241,6 +243,38 @@ export interface StudioVariableAggregatorAdvancedSettings {
 /** Node kinds that expose Dify-style error handling in the editor. */
 export const ERROR_HANDLING_NODE_KINDS: readonly StudioNodeKind[] = ['llm', 'http', 'code', 'agent', 'tool']
 
+/**
+ * Child node kinds accepted inside an Iteration body. The current body model
+ * is a linear sequence, so branching nodes, terminals, start nodes and nested
+ * containers are intentionally excluded.
+ */
+export const STUDIO_ITERATION_BODY_KINDS = [
+  'llm',
+  'template-transform',
+  'variable-assigner',
+  'code',
+  'http',
+  'agent',
+  'tool',
+  'parameter-extractor',
+  'variable-aggregator',
+  'document-extractor',
+  'list-operator',
+  'knowledge-retrieval',
+] as const satisfies readonly StudioNodeKind[]
+
+export const STUDIO_ITERATION_ERROR_MODES = [
+  'terminated',
+  'continue-on-error',
+  'remove-abnormal-output',
+] as const
+export type StudioIterationErrorMode = (typeof STUDIO_ITERATION_ERROR_MODES)[number]
+
+/** Hard upper bound on one iteration run (input array length). */
+export const STUDIO_ITERATION_MAX_ITEMS = 1000
+/** Upper bound for parallel mode's maximum concurrency. */
+export const STUDIO_ITERATION_MAX_PARALLEL = 100
+
 export type StudioErrorStrategy = 'default-value' | 'fail-branch'
 
 export type StudioDefaultValueType =
@@ -427,6 +461,26 @@ export interface StudioNodeData {
    * restriction; the selected Agent preset decides which tools are available.
    */
   allowedTools?: string[]
+  /** iteration node: template resolving to a JSON array (defaults to `{{input}}`). */
+  iteratorSource?: string
+  /** iteration node: ordered child ids/body steps. */
+  bodyOrder?: string[]
+  /** iteration node: child node whose output is collected for each item. */
+  outputNodeId?: string
+  /** iteration node: field of the output node (defaults to `text`). */
+  outputField?: string
+  /** iteration node: whether items execute in a bounded concurrency pool. */
+  isParallel?: boolean
+  /** iteration node: maximum concurrent items in parallel mode (1..100). */
+  parallelNums?: number
+  /** iteration node: failure handling for a single item. */
+  errorHandleMode?: StudioIterationErrorMode
+  /** iteration node: flatten per-item array outputs when every output is an array. */
+  flattenOutput?: boolean
+  /** iteration node: Dify type metadata preserved for DSL round-tripping. */
+  iteratorInputType?: string
+  /** iteration node: Dify output-array type metadata preserved for DSL round-tripping. */
+  iteratorOutputType?: string
   /** knowledge-retrieval node: local knowledge base id (required at run time). */
   knowledgeBaseId?: string
   /** knowledge-retrieval / question-classifier / parameter-extractor: query template; defaults to `'{{input}}'`. */
@@ -452,6 +506,8 @@ export interface StudioNode {
   type: StudioNodeKind
   position: { x: number; y: number }
   data: StudioNodeData
+  /** Iteration container that owns this node as a body step. */
+  containerId?: string
 }
 
 export interface StudioEdge {
@@ -501,6 +557,12 @@ export interface StudioRunStep {
   retries?: number
   /** Set when the step finished through error handling rather than a successful attempt. */
   fallback?: StudioErrorStrategy
+  /** Iteration node that produced this child step. */
+  iterationId?: string
+  /** 0-based item index for an iteration child step. */
+  iterationIndex?: number
+  /** Number of input items in the iteration run. */
+  iterationLength?: number
 }
 
 export interface StudioRunResult {
@@ -575,6 +637,7 @@ const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   http: 'HTTP',
   agent: 'Agent',
   tool: '工具',
+  iteration: '迭代',
   'question-classifier': '问题分类器',
   'parameter-extractor': '参数提取器',
   'variable-aggregator': '变量聚合器',
@@ -1144,6 +1207,14 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
     }
     const nodeKind = kind as StudioNodeKind
     const data = isRecord(rawNode.data) ? rawNode.data : {}
+    const rawContainer = rawNode.containerId
+      ?? rawNode.container_id
+      ?? rawNode.parentId
+      ?? data.containerId
+      ?? data.container_id
+      ?? data.iteration_id
+      ?? data.loop_id
+    const containerId = boundedString(rawContainer, 160)?.trim() || undefined
     const title = boundedString(data.title, 200) || NODE_TITLE_FALLBACK[nodeKind]
     const nodeData: StudioNodeData = { kind: nodeKind, title }
     if (nodeKind === 'start') {
@@ -1289,6 +1360,53 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
           if (tools.length >= 50) break
         }
         if (tools.length > 0) nodeData.allowedTools = tools
+      }
+    }
+    if (nodeKind === 'iteration') {
+      const source = boundedString(data.iteratorSource ?? data.iterator_source, 32_000)
+      nodeData.iteratorSource = source !== undefined && source.trim() !== '' ? source : '{{input}}'
+      const outputNodeId = boundedString(data.outputNodeId ?? data.output_node_id, 160)
+      if (outputNodeId !== undefined) nodeData.outputNodeId = outputNodeId.trim()
+      const outputField = boundedString(data.outputField ?? data.output_field, 100)
+      nodeData.outputField = outputField !== undefined && outputField.trim() !== ''
+        ? outputField.trim()
+        : 'text'
+      nodeData.isParallel = (data.isParallel ?? data.is_parallel) === true
+      const rawParallel = data.parallelNums ?? data.parallel_nums
+      let parallelNums = 10
+      if (rawParallel !== undefined) {
+        const parsed = finiteNumber(rawParallel)
+        if (parsed !== undefined && (parsed < 1 || parsed > STUDIO_ITERATION_MAX_PARALLEL)) {
+          throw new StudioValidationError(`迭代最大并发数必须为 1–${STUDIO_ITERATION_MAX_PARALLEL}`)
+        }
+        if (parsed !== undefined) parallelNums = Math.floor(parsed)
+      }
+      nodeData.parallelNums = parallelNums
+      const modeRaw = data.errorHandleMode ?? data.error_handle_mode
+      nodeData.errorHandleMode = typeof modeRaw === 'string'
+        && (STUDIO_ITERATION_ERROR_MODES as readonly string[]).includes(modeRaw)
+        ? modeRaw as StudioIterationErrorMode
+        : 'terminated'
+      nodeData.flattenOutput = (data.flattenOutput ?? data.flatten_output) !== false
+      const orderRaw = data.bodyOrder ?? data.body_order
+      if (Array.isArray(orderRaw)) {
+        const order: string[] = []
+        const seen = new Set<string>()
+        for (const rawId of orderRaw.slice(0, 200)) {
+          const id = boundedString(rawId, 160)?.trim() ?? ''
+          if (id === '' || seen.has(id)) continue
+          seen.add(id)
+          order.push(id)
+        }
+        nodeData.bodyOrder = order
+      }
+      const iteratorInputType = boundedString(data.iteratorInputType ?? data.iterator_input_type, 60)
+      if (iteratorInputType !== undefined && iteratorInputType.trim() !== '') {
+        nodeData.iteratorInputType = iteratorInputType.trim()
+      }
+      const iteratorOutputType = boundedString(data.iteratorOutputType ?? data.output_type, 60)
+      if (iteratorOutputType !== undefined && iteratorOutputType.trim() !== '') {
+        nodeData.iteratorOutputType = iteratorOutputType.trim()
       }
     }
     if (nodeKind === 'knowledge-retrieval') {
@@ -1476,7 +1594,64 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
         nodeData.errorStrategy = 'fail-branch'
       }
     }
-    nodes.push({ id, type: nodeKind, position: safePosition(rawNode.position), data: nodeData })
+    nodes.push({
+      id,
+      type: nodeKind,
+      position: safePosition(rawNode.position),
+      data: nodeData,
+      ...(containerId ? { containerId } : {}),
+    })
+  }
+
+  // Iteration bodies: body nodes live in the same node list, owned by one
+  // top-level iteration container. The current body model is a linear sequence
+  // (bodyOrder); branching children and nested containers are rejected.
+  const nodeById = new Map(nodes.map((node) => [node.id, node]))
+  const containerChildren = new Map<string, StudioNode[]>()
+  for (const node of nodes) {
+    if (!node.containerId) continue
+    const container = nodeById.get(node.containerId)
+    if (!container) {
+      throw new StudioValidationError(`子节点「${node.id}」属于不存在的容器「${node.containerId}」`)
+    }
+    if (container.type !== 'iteration') {
+      throw new StudioValidationError(`子节点「${node.id}」只能属于迭代节点`)
+    }
+    if (container.containerId) {
+      throw new StudioValidationError('暂不支持嵌套迭代体（迭代节点不能作为其它容器的子节点）')
+    }
+    if (!(STUDIO_ITERATION_BODY_KINDS as readonly string[]).includes(node.type)) {
+      throw new StudioValidationError(`迭代体暂不支持「${node.data.title}」节点（${node.type}）；仅支持顺序执行的普通节点`)
+    }
+    if (node.data.errorStrategy === 'fail-branch') {
+      throw new StudioValidationError(`迭代体子节点「${node.data.title}」暂不支持异常分支；请改用默认值或移除异常处理`)
+    }
+    const children = containerChildren.get(container.id) ?? []
+    children.push(node)
+    containerChildren.set(container.id, children)
+  }
+  for (const node of nodes) {
+    if (node.type !== 'iteration') continue
+    const children = containerChildren.get(node.id) ?? []
+    const childIds = new Set(children.map((child) => child.id))
+    const order: string[] = []
+    const seen = new Set<string>()
+    for (const id of node.data.bodyOrder ?? []) {
+      if (childIds.has(id) && !seen.has(id)) {
+        seen.add(id)
+        order.push(id)
+      }
+    }
+    for (const child of children) {
+      if (!seen.has(child.id)) {
+        seen.add(child.id)
+        order.push(child.id)
+      }
+    }
+    node.data.bodyOrder = order
+    if (order.length > 0 && (node.data.outputNodeId === undefined || node.data.outputNodeId === '')) {
+      node.data.outputNodeId = order[order.length - 1]
+    }
   }
 
   const outputOwners = new Map<string, string>()

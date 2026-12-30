@@ -44,8 +44,9 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
 | `answer` | `answer` | `data.answer` 经 `convertImportText` 转换变量引用（`{{#sys.query#}}` → `{{input}}` 等）；缺失/空 → `{{input}}`；`variables` 声明丢弃（非空 warning） | `answer` 模板 + `variables: []` | Dify 变量声明；Chatflow 运行时行为；多 Answer/无 End 的 Dify 兼容性 |
 | `knowledge-retrieval` | `knowledge-retrieval` | `knowledgeBaseId: ''`（Dify dataset_ids 无法映射，需重绑并 warning）；`query: '{{input}}'`（selector 非 `['sys','query']`/空时 warning）；`topK` 取 `multiple_retrieval_config.top_k` 或 `single_retrieval_config.top_k`（clamp 1–10）；`scoreThreshold` 取对应 `score_threshold`；reranking/weights 等忽略并 warning | `dataset_ids: []`、`query_variable_selector: ['sys','query']`、`retrieval_mode: 'multiple'`、`multiple_retrieval_config: {top_k, score_threshold, reranking_enable:false, reranking_mode:null, weights:null}` | 本地知识库与 Dify 数据集不互通（需重绑）；自定义查询模板不保留；reranking/weights/多知识库选择 |
 | `end` | `end` | `outputs` 映射为命名输出变量：`variable` → `name`、`value_selector` → 模板引用、`value_type` → 类型；非法变量名、重复名称、缺少或无法映射的选择器按项 warning 后跳过 | `outputs` 由输出变量生成（`variable` / `value_selector` / `value_type`）；无输出变量时为空数组；非单一引用无法导出为选择器，逐项 warning 忽略 | 非单一引用/复杂表达式的输出只能保留在 Studio 工作流中 |
+| `iteration` | `iteration` | 读取 `iteration` 字段与子节点：`parentId`/`data.iteration_id` → `containerId`；跳过合成的 `iteration-start`；子节点间边消费为 `bodyOrder`（顶层仅保留迭代节点入/出线）；`iterator_selector`→`iteratorSource`（`sys.query`/开始变量→`{{input}}`）；`output_selector`→`outputNodeId`+`outputField`；`is_parallel`/`parallel_nums`/`error_handle_mode`/`flatten_output` 直接映射；`iterator_input_type`/`output_type` 存入节点元数据 | `start_node_id`（新生成 `iter_start_<id>`）、`iterator_selector`、`output_selector`、`iterator_input_type`/`output_type`、`is_parallel`、`parallel_nums`、`error_handle_mode`、`flatten_output`；子步骤按普通节点导出并加 `parentId`、`data.iteration_id`、`data.isInIteration`；另生成 `iteration-start` 子节点与顺序子连线 | 仅线性子步骤：迭代体内的分支、问题分类器、嵌套迭代/循环及显式连线不支持；含不支持子节点时导入失败（`DIFY_DSL_INVALID`），分支子节点会被线性化并 warning；输入/输出类型元数据缺失时导出按 `array[string]` 占位；Studio 的 `{{input}}` 输入导出为 `sys.query`，Dify 侧需绑真实数组变量 |
 | `tool` | `tool`（仅 Studio→Dify 占位导出） | **跳过**：Dify 工具市场/凭据/参数 Schema 无法安全迁移为 DSH Agent 桥接；删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 占位 Dify `tool`：`provider_id:'dsh-agent'`、`provider_type:'builtin'`、`provider_name:'DSH Agent'`、`tool_name:'agent'`、`tool_label:'DSH Agent (placeholder)'`、空 `tool_parameters`/`tool_configurations`、`tool_node_version:'2'`；保留已启用的错误处理；Prompt/preset/cwd/工具提示/模型覆盖不回写，Dify 侧需重配 | Dify 工具运行时、工具市场、凭据、参数 Schema、文件/JSON 输出、可运行往返 |
-| 其他（`agent-v2`/迭代/循环/人工输入/trigger…） | — | **跳过**：删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 不产生 | 整个节点语义 |
+| 其他（`agent-v2`/循环/人工输入/trigger…） | — | **跳过**：删除节点与相关边，写入 `warnings` 与 `skippedNodes` | 不产生 | 整个节点语义 |
 
 `assigner`（variable-assigner 的旧别名）也被接受。
 
@@ -60,6 +61,8 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult
 > **列表操作符**：Studio 用 JSON 数组文本和显式元素类型替代 Dify 的数组 Segment；`var_type`/`item_var_type` 仅作导入推断并重新导出。多条件会全部往返；Dify 编辑器可能只显示第一条。详见 [LIST-OPERATOR.md](./LIST-OPERATOR.md)。
 
 > **工具节点**：DSH 中通过真实 Agent 工具循环运行，不是 Dify provider/tool 调用；Dify `tool` 导入跳过，Studio 工具节点导出为不可运行的 `tool` 占位。详见 [TOOL-NODE.md](./TOOL-NODE.md)。
+
+> **迭代节点**：仅迁移线性顺序子步骤；Dify 的 `iteration-start` 是合成节点（导入时跳过，导出时生成），子步骤归属与顺序通过 `parentId`、`iteration_id` 与子连线表达。分支/嵌套/循环迭代体不完整支持，详见 [ITERATION-NODE.md](./ITERATION-NODE.md)。
 
 > **错误处理（Block C）**：`llm`/`code`/`http-request`/`agent` 的 `retry_config`（`retry_enabled` 或旧 `enabled`、`max_retries`、`retry_interval`、`exponential_backoff`）、`error_strategy`（`default-value`/`fail-branch`）与 `default_value[]` 双向映射；Studio 工具节点导出时保留同样的错误处理字段（Dify `tool` 导入仍跳过）。HTTP 默认值键 `body`/`status_code`/`headers` ↔ 插件 `text`/`status`/`headers`，默认值类型保留、运行时按文本处理。`fail-branch` 出线保留；详见 [ERROR-HANDLING.md](./ERROR-HANDLING.md)。
 
@@ -105,7 +108,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 
 ## 已知限制
 
-1. **不是 Dify 的通用 DAG 调度器**：DSH 引擎是确定性路径遍历（唯一 start、至少一个终端 End/Answer、普通节点单出线、if-else 恰好 true/false 各一条）。导入的复杂 Dify 图（多分支合并、迭代、并行）可能结构合法但运行受限。
+1. **不是 Dify 的通用 DAG 调度器**：DSH 引擎是确定性路径遍历（唯一 start、至少一个终端 End/Answer、普通节点单出线、if-else 恰好 true/false 各一条）。导入的复杂 Dify 图（多分支合并、迭代分支、并行等）可能结构合法但运行受限。
 2. LLM 的 Dify 模型配置不导入（DSH 用默认路由）；export 的 provider/model 为占位 `dsh-default`。提示消息的角色/顺序与 temperature/max_tokens/reasoning_effort 已双向映射；top_p、frequency penalty、presence penalty、stop 等 DSH 不可用参数导入时 warning 忽略。structured_output_enabled/structured_output.schema 双向映射；导入后在 DSH 侧以提示词回退 + 本地校验执行（DSH 无原生 response_format），AI 生成 Schema 与模型能力标记不迁移。retry_config/error_strategy/default_value 与异常分支出线已双向映射（见上）；Jinja2 消息（`edition_type`/`jinja2_text`）与 `prompt_config.jinja2_variables` 已双向映射（见上）；`context.variable_selector` 与知识检索 `result` 已双向映射（见上）。
 3. 多 case 条件分支有损（见支持矩阵）。
 4. Code 节点契约不同：Dify `main()` 接收 `**kwargs` 展开的变量；DSH `main(inputs)` 接收 `{input, vars, nodes}`。导入的代码若按 Dify 签名写，运行时会失败（需在 DSH 中改写）。
@@ -119,6 +122,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 12. **Jinja2 差异**：导入/导出的 Jinja2 源码原样保留，渲染使用 Nunjucks 而非 Python Jinja2，过滤器/测试与错误细节可能不同（见 [JINJA2.md](./JINJA2.md)）；映射支持单引用 selector，Dify 中无法映射或非法/重复变量导入时 warning 跳过；`prompt_config` 中除 `jinja2_variables` 外的字段、文件变量不迁移。
 13. **上下文与引用差异**：`context` 文本注入与 LLM `citations` 字段已实现（见 [CONTEXT-CITATIONS.md](./CONTEXT-CITATIONS.md)）；`citations` 来自被引用知识检索节点的 `sources`，不是 Dify 的 `retriever_resources` SSE 事件；不支持文件/图片/对象数组上下文；知识检索 `dataset_ids` 仍需重绑；Jinja2 消息不自动替换 `{{#context#}}`。
 14. **视觉差异**：LLM `vision.enabled`/`configs.detail` 双向映射；DSH 使用本地图片路径经附件服务发送图片，Dify 启动文件变量/运行前上传/文件选择器不迁移（导入 warning，导出使用 `['sys','files']` 选择器占位并 warning）；仅支持图片，不支持通用文件/文档内容块；`detail` 不影响 DSH 运行时（见 [VISION.md](./VISION.md)）。
+15. **迭代差异**：Dify iteration 的任意子图无法完整迁移，Studio 仅支持线性普通子步骤；分支迭代体导入时会线性化（含 `if-else`/问题分类器等不支持子节点时校验失败）；嵌套迭代/循环及显式 body 连线不保留；`iterator_selector` 映射为 JSON 数组文本模板，`sys.query`/开始变量导出为 `sys.query` 占位；输入/输出数组类型只作元数据，缺失时导出为 `array[string]`；子步骤以文本/JSON 读取字段，子节点实时流式事件不逐条发送；真实运行中迭代调度、错误策略与 Dify 行为可能不同。详见 [ITERATION-NODE.md](./ITERATION-NODE.md)。
 
 ## 测试
 
@@ -128,7 +132,7 @@ Export（Studio → Dify）：`{{input}}` → `{{#sys.query#}}`；`{{#vars.<name
 node tests/dify-dsl-smoke.mjs
 ```
 
-覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径；retry_config/exponential_backoff、error_strategy、default_value、fail-branch 出线、HTTP 默认值键/类型映射（Block C）；环境变量 LLM 类型与 model_selector 往返、非 LLM 类型/未知参数的 warning（Block E）；Jinja2 消息 `edition_type`/`jinja2_text` 与 `prompt_config.jinja2_variables` 往返、缺失 selector 的 warning（Block F 部分）；LLM `context.variable_selector` 与知识检索 `result` 往返、启用但缺少上下文占位符的 warning（Block D）；LLM `vision` 启用/detail 往返、文件变量选择器不迁移的 warning（Block F 视觉部分）；Studio 工具节点占位导出字段、错误处理透传与 warning。
+覆盖：全节点类型 import（含 tool 跳过与边清理）、字段映射与 warnings、export 信封结构、roundtrip 关键字段、export→import 再导出结构稳定、多 case/旧版 if-else/旧版 headers/数字 timeout/点号 id 清理、全部错误码路径；retry_config/exponential_backoff、error_strategy、default_value、fail-branch 出线、HTTP 默认值键/类型映射（Block C）；环境变量 LLM 类型与 model_selector 往返、非 LLM 类型/未知参数的 warning（Block E）；Jinja2 消息 `edition_type`/`jinja2_text` 与 `prompt_config.jinja2_variables` 往返、缺失 selector 的 warning（Block F 部分）；LLM `context.variable_selector` 与知识检索 `result` 往返、启用但缺少上下文占位符的 warning（Block D）；LLM `vision` 启用/detail 往返、文件变量选择器不迁移的 warning（Block F 视觉部分）；Studio 工具节点占位导出字段、错误处理透传与 warning；迭代节点导入（`iteration-start`/`parentId`/body 边消费）、字段映射、导出合成 start 与顺序边、warning 与往返。
 
 ## Host / Client 集成（2026-12-28，lead 接入）
 
@@ -150,6 +154,12 @@ node tests/dify-dsl-smoke.mjs
 - Studio `tool` → Dify `tool` 占位导出：`provider_id:'dsh-agent'`、`provider_type:'builtin'`、`provider_name:'DSH Agent'`、`tool_name:'agent'`、`tool_label:'DSH Agent (placeholder)'`、空 `tool_parameters`/`tool_configurations`、`tool_node_version:'2'`；保留此节点启用的错误处理字段，并 warning 提示 Dify 侧需重新选择真实工具、配置参数与凭据；任务 Prompt、System Prompt、preset、cwd、工具提示与模型覆盖不会回写。
 - Dify `tool` → Studio：仍整体跳过（不创建 Studio 工具节点），删除相关连线并写入 `warnings`/`skippedNodes`。Dify 工具市场、provider/tool_name 解析、凭据来源与参数 Schema 无法安全映射为 DSH Agent 桥接；生成一个可能调用不同工具的节点比跳过更危险。
 - 因此该映射是“Studio→Dify 占位导出、Dify→Studio 跳过”的单向有损关系，不构成可运行往返。`dify-dsl-smoke` 继续断言 Dify `tool` 导入跳过，并新增导出占位字段、错误处理透传与 warning 断言。详见 [TOOL-NODE.md](./TOOL-NODE.md)。
+
+## 迭代节点映射（2026-12-30 追加）
+
+- Dify `iteration` → Studio `iteration`：`parentId`（兼容 `data.iteration_id`/`data.container_id`）→ `containerId`；`iteration-start` 合成子节点被跳过，其出边用于确定子步骤起点；迭代体子节点之间的边被消费为线性 `bodyOrder`，不作为 Studio 顶层边保留。`iterator_selector` → `iteratorSource`；`output_selector` → `outputNodeId` + `outputField`；并行/错误模式/拍平/类型元数据直接映射。`bodyOrder` 的主链路按迭代起始边、子节点出边顺序推导，分支/不可达子节点会 warning 后按线性顺序补齐。
+- Studio `iteration` → Dify `iteration`：写入上述字段，并新生成 `iter_start_<id>` 合成 `iteration-start` 子节点（`type: custom-iteration-start`，`data.type: iteration-start`）；每个子步骤按普通节点导出并附加 `parentId`、`data.iteration_id`、`data.isInIteration`；生成 `iteration-start → 第一子步骤 → …` 的顺序边（Dify 风格 `source`/`target` 句柄）。Studio 缺少输入/输出数组类型时按 `array[string]` 占位并 warning；`{{input}}` 来源导出为 `sys.query`，Dify 侧需绑真实数组变量。
+- 该映射仅支持线性顺序迭代体：Dify 迭代体内的 `if-else`、`question-classifier`、嵌套迭代/循环或终端子节点无法完整迁移（导入校验会失败）；分支结构不保留。Dify 的 `loop` 及其它循环结构仍跳过。详见 [ITERATION-NODE.md](./ITERATION-NODE.md)。
 
 ## Answer 节点映射（2026-12-29 追加）
 

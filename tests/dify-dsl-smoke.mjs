@@ -1459,5 +1459,138 @@ assert.ok(warningIncluded(exportedTool.warnings, /工具节点「执行工具」
 assert.ok(warningIncluded(exportedTool.warnings, /不会回写/))
 assert.ok(warningIncluded(exportedTool.warnings, /导入仍会被跳过/))
 
+// ---------------------------------------------------------------------------
+// Iteration node: container children, synthetic iteration-start, linear body
+// order, output selector, parallel/error/flatten flags and roundtrip.
+// ---------------------------------------------------------------------------
+const iterationDifyDsl = {
+  version: '0.6.0',
+  kind: 'app',
+  app: { name: 'iteration' },
+  workflow: {
+    graph: {
+      nodes: [
+        {
+          id: 's1', type: 'custom', position: { x: 0, y: 0 },
+          data: {
+            type: 'start', title: '开始',
+            variables: [{ variable: 'items', label: 'items', type: 'text-input', default: '["a","b"]' }],
+          },
+        },
+        {
+          id: 'it1', type: 'custom', position: { x: 200, y: 0 },
+          data: {
+            type: 'iteration', title: '批量',
+            start_node_id: 'istart',
+            iterator_selector: ['s1', 'items'],
+            iterator_input_type: 'array[string]',
+            output_selector: ['t1', 'text'],
+            output_type: 'array[string]',
+            is_parallel: true,
+            parallel_nums: 2,
+            error_handle_mode: 'continue-on-error',
+            flatten_output: false,
+          },
+        },
+        {
+          id: 'istart', type: 'custom', position: { x: 220, y: 60 }, parentId: 'it1',
+          data: { type: 'iteration-start', title: '迭代开始', iteration_id: 'it1' },
+        },
+        {
+          id: 't1', type: 'custom', position: { x: 260, y: 60 }, parentId: 'it1',
+          data: { type: 'template-transform', title: '模板', template: 'X={{#it1.item#}}', iteration_id: 'it1' },
+        },
+        {
+          id: 't2', type: 'custom', position: { x: 400, y: 60 }, parentId: 'it1',
+          data: { type: 'template-transform', title: '第二', template: '{{input}}!' },
+        },
+        {
+          id: 'e1', type: 'custom', position: { x: 600, y: 0 },
+          data: { type: 'end', title: '结束' },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 's1', target: 'it1' },
+        { id: 'e2', source: 'it1', target: 'e1' },
+        { id: 'e3', source: 'istart', target: 't1', sourceHandle: 'source', targetHandle: 'target' },
+        { id: 'e4', source: 't1', target: 't2', sourceHandle: 'source', targetHandle: 'target' },
+      ],
+    },
+  },
+}
+const importedIteration = importDifyDsl(iterationDifyDsl)
+const iterationWorkflow = importedIteration.workflow
+assert.equal(importedIteration.skippedNodes, undefined, 'iteration-start is a synthetic node, not a skipped node')
+assert.ok(warningIncluded(importedIteration.warnings, /仅迁移线性顺序子步骤/))
+const importedIterationNode = byId(iterationWorkflow, 'it1')
+assert.equal(importedIterationNode.type, 'iteration')
+assert.equal(importedIterationNode.data.iteratorSource, '{{input}}')
+assert.equal(importedIterationNode.data.outputNodeId, 't1')
+assert.equal(importedIterationNode.data.outputField, 'text')
+assert.equal(importedIterationNode.data.isParallel, true)
+assert.equal(importedIterationNode.data.parallelNums, 2)
+assert.equal(importedIterationNode.data.errorHandleMode, 'continue-on-error')
+assert.equal(importedIterationNode.data.flattenOutput, false)
+assert.equal(importedIterationNode.data.iteratorInputType, 'array[string]')
+assert.equal(importedIterationNode.data.iteratorOutputType, 'array[string]')
+assert.deepEqual(importedIterationNode.data.bodyOrder, ['t1', 't2'])
+assert.equal(byId(iterationWorkflow, 't1').containerId, 'it1')
+assert.equal(byId(iterationWorkflow, 't2').containerId, 'it1')
+assert.equal(byId(iterationWorkflow, 's1').data.input, '["a","b"]')
+assert.ok(!iterationWorkflow.workflow.graph.edges.some((edge) => edge.source === 'istart' || edge.target === 'istart'))
+assert.ok(!iterationWorkflow.workflow.graph.edges.some((edge) => edge.source === 't1' && edge.target === 't2'))
+assert.ok(iterationWorkflow.workflow.graph.edges.some((edge) => edge.source === 's1' && edge.target === 'it1'))
+assert.ok(iterationWorkflow.workflow.graph.edges.some((edge) => edge.source === 'it1' && edge.target === 'e1'))
+
+const exportedIteration = exportDifyDsl(iterationWorkflow)
+const exportedIterationNodes = exportedIteration.dsl.workflow.graph.nodes
+const exportedIterationNode = exportedIterationNodes.find((node) => node.id === 'it1')
+const exportedIterationStart = exportedIterationNodes.find((node) => node.id === 'iter_start_it1')
+const exportedT1 = exportedIterationNodes.find((node) => node.id === 't1')
+const exportedT2 = exportedIterationNodes.find((node) => node.id === 't2')
+assert.equal(exportedIterationNode.data.type, 'iteration')
+assert.equal(exportedIterationNode.data.start_node_id, 'iter_start_it1')
+assert.deepEqual(exportedIterationNode.data.iterator_selector, ['sys', 'query'])
+assert.deepEqual(exportedIterationNode.data.output_selector, ['t1', 'text'])
+assert.equal(exportedIterationNode.data.is_parallel, true)
+assert.equal(exportedIterationNode.data.parallel_nums, 2)
+assert.equal(exportedIterationNode.data.error_handle_mode, 'continue-on-error')
+assert.equal(exportedIterationNode.data.flatten_output, false)
+assert.equal(exportedIterationNode.data.iterator_input_type, 'array[string]')
+assert.equal(exportedIterationNode.data.output_type, 'array[string]')
+assert.ok(exportedIterationStart, 'synthetic iteration-start node exported')
+assert.equal(exportedIterationStart.type, 'custom-iteration-start')
+assert.equal(exportedIterationStart.parentId, 'it1')
+assert.equal(exportedIterationStart.data.type, 'iteration-start')
+assert.equal(exportedIterationStart.data.iteration_id, 'it1')
+assert.equal(exportedT1.parentId, 'it1')
+assert.equal(exportedT1.data.iteration_id, 'it1')
+assert.equal(exportedT1.data.isInIteration, true)
+assert.equal(exportedT2.parentId, 'it1')
+assert.equal(exportedIterationNodes.filter((node) => node.parentId === 'it1').length, 3)
+const exportedIterationEdges = exportedIteration.dsl.workflow.graph.edges
+const startEdge = exportedIterationEdges.find((edge) => edge.source === 'iter_start_it1')
+const bodyEdge = exportedIterationEdges.find((edge) => edge.source === 't1')
+assert.equal(startEdge.target, 't1')
+assert.equal(startEdge.sourceHandle, 'source')
+assert.equal(startEdge.targetHandle, 'target')
+assert.equal(bodyEdge.target, 't2')
+assert.equal(bodyEdge.sourceHandle, 'source')
+assert.ok(warningIncluded(exportedIteration.warnings, /导出为 Dify iteration/))
+assert.ok(warningIncluded(exportedIteration.warnings, /迭代节点「批量」的输入引用映射为 sys 变量/))
+
+const roundTrippedIteration = importDifyDsl(exportedIteration.dsl)
+const roundTrippedNode = byId(roundTrippedIteration.workflow, 'it1')
+assert.equal(roundTrippedNode.type, 'iteration')
+assert.equal(roundTrippedNode.data.iteratorSource, '{{input}}')
+assert.equal(roundTrippedNode.data.outputNodeId, 't1')
+assert.equal(roundTrippedNode.data.outputField, 'text')
+assert.deepEqual(roundTrippedNode.data.bodyOrder, ['t1', 't2'])
+assert.equal(roundTrippedNode.data.isParallel, true)
+assert.equal(roundTrippedNode.data.parallelNums, 2)
+assert.equal(roundTrippedNode.data.errorHandleMode, 'continue-on-error')
+assert.equal(roundTrippedNode.data.flattenOutput, false)
+assert.equal(byId(roundTrippedIteration.workflow, 't1').containerId, 'it1')
+
 await rm(tmpDir, { recursive: true, force: true })
-console.log('[dify-dsl-smoke] OK: import (all supported node types + tool skip), export structure, tool placeholder, roundtrip, multi-case/legacy/error paths verified')
+console.log('[dify-dsl-smoke] OK: import (all supported node types + iteration body + tool skip), export structure, tool placeholder, iteration body, roundtrip, multi-case/legacy/error paths verified')

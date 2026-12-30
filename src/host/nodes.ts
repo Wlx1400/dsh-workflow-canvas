@@ -7,6 +7,7 @@ import { executeHttp } from './http-node'
 import { executeAgentNode } from './agent-node'
 import { executeDocumentExtractor } from './document-extractor'
 import { executeListOperator } from './list-operator'
+import { executeIterationNode } from './iteration'
 import { createKnowledgeStore } from './knowledge'
 import { compareValues, resolveTemplate, type TemplateContext } from './template'
 import { buildJinja2Values, renderJinja2Template } from './jinja2'
@@ -22,6 +23,7 @@ import type {
   StudioNodeKind,
   StudioOutputValueType,
   StudioParameterExtractorParameter,
+  StudioRunStep,
 } from '../shared/workflow'
 import type { StudioRunEvent } from '../shared/run-events'
 
@@ -31,6 +33,8 @@ export interface NodeExecutionInput {
   input: string
   variables: Record<string, string>
   outputs: Record<string, Record<string, string>>
+  /** Full normalized node list (including iteration body children). */
+  nodes: StudioNode[]
   config: StudioHostConfig
   ctx: { get(name: string): unknown }
   /** Optional event sink for streaming runs; only set when the caller passes one. */
@@ -57,6 +61,8 @@ export interface NodeExecutionOutcome {
   usage?: ModelCallUsage
   provider?: string
   model?: string
+  /** Iteration nodes: child steps produced while executing body items. */
+  childSteps?: StudioRunStep[]
 }
 
 type NodeExecutor = (exec: NodeExecutionInput) => Promise<NodeExecutionOutcome>
@@ -665,6 +671,10 @@ const executors: Record<StudioNodeKind, NodeExecutor> = {
 
   async tool(exec) {
     return executeAgentBridge(exec, 'tool')
+  },
+
+  async iteration(exec) {
+    return executeIterationNode(exec)
   },
 
   async 'question-classifier'(exec) {

@@ -1268,6 +1268,130 @@
   line-height: 1.5;
 }
 
+.wfc-iteration-child-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--wfc-border);
+  border-radius: 8px;
+  background: var(--wfc-surface-2);
+  margin-bottom: 4px;
+}
+
+.wfc-iteration-child-bar .wfc-btn {
+  align-self: flex-start;
+}
+
+.wfc-iteration-child-bar .wfc-inspector-hint {
+  margin: 0;
+}
+
+.wfc-iteration-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wfc-iteration-editor > .wfc-inspector-hint {
+  margin: 0;
+}
+
+.wfc-iteration-body-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wfc-iteration-body-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 5px 6px;
+  border: 1px solid var(--wfc-border);
+  border-radius: 6px;
+  background: var(--wfc-surface-2);
+}
+
+.wfc-iteration-step-index {
+  flex: 0 0 auto;
+  min-width: 13px;
+  color: var(--wfc-muted);
+  font-size: 10px;
+  line-height: 22px;
+  text-align: center;
+}
+
+.wfc-iteration-step-tag {
+  flex: 0 0 auto;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--wfc-accent);
+  color: #fff;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 16px;
+  margin-top: 3px;
+}
+
+.wfc-iteration-step-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 22px;
+}
+
+.wfc-iteration-step-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+  max-width: 58%;
+}
+
+.wfc-iteration-step-btn {
+  padding: 1px 4px;
+  border: 1px solid var(--wfc-border);
+  border-radius: 4px;
+  background: var(--wfc-surface);
+  color: var(--wfc-text);
+  font-size: 9px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.wfc-iteration-step-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.wfc-iteration-step-btn.is-danger {
+  color: var(--wfc-danger);
+}
+
+.wfc-iteration-add {
+  width: 100%;
+}
+
+.wfc-iteration-output-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 6px;
+  align-items: end;
+}
+
+.wfc-iteration-output-row > .wfc-field {
+  margin: 0;
+}
+
+.wfc-branch-chip.is-iteration {
+  color: var(--wfc-accent);
+}
+
 .wfc-classifier-classes > small,
 .wfc-extractor-params > small {
   color: var(--wfc-muted);

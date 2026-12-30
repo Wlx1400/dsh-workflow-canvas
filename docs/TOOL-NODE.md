@@ -82,7 +82,7 @@ DSH 没有“按 provider + tool_name 直接执行某个工具”的插件 API�
 
 - `tests/tool-node-smoke.mjs`（纳入 `npm run check`）：宿主工具清单与描述、模板（输入/vars/节点引用）、System Prompt、preset/cwd/模型覆盖、多步工具调用统计与 usage 透传、End 命名输出引用、默认 Prompt 回退、空任务与缺引用前置失败、瞬时失败重试后 default-value、fail-branch、规范化边界（超时/步数/非数组与超量工具提示）以及保存/加载。
 - `tests/dify-dsl-smoke.mjs`：Dify `tool` 导入跳过（既有断言）；Studio 工具节点导出占位字段、错误处理透传与 warning。
-- 该两项已纳入 `npm run check`（**28 个 smoke + 客户端 smoke**）。
+- 该两项已纳入 `npm run check`（**29 个 smoke + 客户端 smoke**）。
 
 ## 9. 真实 DSH 验证（2026-12-30）
 

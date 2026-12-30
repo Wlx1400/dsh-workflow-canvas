@@ -5,7 +5,7 @@
 > 名称与商标说明：本插件已统一更名为 **DSH Workflow Canvas**；文中出现的「Dify」仅用于说明工作流 DSL 格式兼容性（Dify 为其权利人的商标），本项目与 Dify 官方无关联，也未复用其源码。
 
 
-> 当前状态（2026-12-30 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（17 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。28 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点能力（如迭代/循环、人工介入与触发器）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A/B/C、AI 生成 Schema 与模型变量（Block E），2026-12-30 完成 Jinja2 提示模板、上下文/引用（Block D）与视觉图片输入（Block F 部分）（见 [LLM 节点](docs/LLM-NODE.md)）；同日新增带命名输出变量的输出节点（见 [输出节点](docs/OUTPUT-NODE.md)）、问题分类器（见 [问题分类器](docs/QUESTION-CLASSIFIER.md)）、参数提取器（见 [参数提取器](docs/PARAMETER-EXTRACTOR.md)）、变量聚合器（见 [变量聚合器](docs/VARIABLE-AGGREGATOR.md)）、文档提取器（见 [文档提取器](docs/DOCUMENT-EXTRACTOR.md)）、列表操作符（见 [列表操作符](docs/LIST-OPERATOR.md)）与工具节点（见 [工具节点](docs/TOOL-NODE.md)）。
+> 当前状态（2026-12-30 交付里程碑）：**P0 已完成并在真实 DSH 0.4.0-rc.1 验证**；**P1 核心阶段完成**（18 类节点、DSL、撤销/重做、流式/取消、运行历史、单节点调试、工作流复制、Agent 取消/超时真实路径验证等），**P2 首批能力已交付**（运行监控、本地知识库、知识检索节点、发布为 DSH 工具 `workflow_canvas_run`）。29 个 smoke 套件 + 客户端 smoke + 类型检查全部通过。范围、验证证据与已知限制见 **[最终交付报告](docs/FINAL-REPORT.md)**；逐项记录见 [P1 进度](docs/P1-PROGRESS.md)。尚未实现 Dify 全量节点能力（如循环、人工介入与触发器）、Agent 审批真实路径与外部 Web/API 发布；LLM 节点按 Dify 文档分块增强中，2026-12-29 完成 Block A/B/C、AI 生成 Schema 与模型变量（Block E），2026-12-30 完成 Jinja2 提示模板、上下文/引用（Block D）与视觉图片输入（Block F 部分）（见 [LLM 节点](docs/LLM-NODE.md)）；同日新增带命名输出变量的输出节点（见 [输出节点](docs/OUTPUT-NODE.md)）、问题分类器（见 [问题分类器](docs/QUESTION-CLASSIFIER.md)）、参数提取器（见 [参数提取器](docs/PARAMETER-EXTRACTOR.md)）、变量聚合器（见 [变量聚合器](docs/VARIABLE-AGGREGATOR.md)）、文档提取器（见 [文档提取器](docs/DOCUMENT-EXTRACTOR.md)）、列表操作符（见 [列表操作符](docs/LIST-OPERATOR.md)）、工具节点（见 [工具节点](docs/TOOL-NODE.md)）与迭代节点（见 [迭代节点](docs/ITERATION-NODE.md)）。
 
 ## P1 首批进展（2026-12-28）
 
@@ -18,10 +18,11 @@
 - **文档提取器**：从本地路径或路径数组读取文档并提取文本；支持文本/代码/JSON/YAML/CSV/TSV（Node 内处理）以及 PDF/DOCX/XLSX/PPTX（DSH Python 辅助，依赖 pypdf/python-docx/openpyxl/python-pptx）；支持多文件数组、空输入、大小限制与明确错误码。详见 [docs/DOCUMENT-EXTRACTOR.md](docs/DOCUMENT-EXTRACTOR.md)。
 - **列表操作符**：对 JSON 数组文本按 filter → extract → order → limit 固定顺序处理；支持字符串/数字/布尔/文件元素、多条件过滤、文件字段过滤/排序、模板值与明确错误码。详见 [docs/LIST-OPERATOR.md](docs/LIST-OPERATOR.md)。
 - **工具节点（DSH Agent 桥接）**：通过真实 DSH Agent 工具循环完成工具任务，复用 Agent 的权限/审批/沙箱、preset、工作目录、超时、步数软上限与模型覆盖；支持可选“工具提示”（仅提示、不强制）和只读宿主作用域工具清单；输出 `text` 及 sessionId/provider/model/steps/toolCalls/turnEndReason/usage 字段，支持重试、默认值和异常分支。DSH 无按工具名直接执行的插件 API，节点不直接调用 `ToolDefinition`；Dify 工具市场、凭据与参数 Schema 不迁移，Dify `tool` 导入仍跳过，Studio 工具节点导出为占位节点。详见 [docs/TOOL-NODE.md](docs/TOOL-NODE.md)。
+- **迭代节点（Iteration）**：对 JSON 数组逐项执行线性子步骤，支持串行/受限并行（1–100）、`terminated` / `continue-on-error` / `remove-abnormal-output` 三档单项失败策略、数组输出拍平、`item`/`index` 变量与子步骤默认值回退；子步骤是完整普通节点，可在 Inspector 中增删、排序、编辑（不显示在顶层画布），输出可按子节点/字段选择并带 `iterationId/Index/Length` 步骤标记。当前迭代体仅支持线性普通节点（不含条件分支、问题分类器、嵌套/循环）；Dify 迭代 DSL 导入导出支持线性子步骤。详见 [docs/ITERATION-NODE.md](docs/ITERATION-NODE.md)。
 - 新增 **Code**（Python / JavaScript，`main(inputs)`；DSH 只读沙箱 + 子进程，fail closed）与 **HTTP**（SSRF 防护、禁止私网/回环、不跟随重定向）节点。
 - **LLM 模型覆盖与变量辅助**：Inspector 可选 provider/model、温度、推理强度；LLM/模板/条件/变量赋值/HTTP 节点提供「可用变量」面板，点击复制引用。
 - **多工作流**：应用下拉切换、新建、**复制**、删除、可编辑名称；复制会生成「X 副本」并自动切换到副本（不含运行历史），原应用不变；数据存 `index.json` + `workflows/<id>.json`，旧 `workflow.json` 自动迁移；`exports/` 保存导出的 Dify DSL。
-- **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 16 类 Dify 节点导入映射与 17 类 Studio 节点导出（含 Answer、问题分类器、参数提取器、变量聚合器、文档提取器、列表操作符、工具、知识检索；Agent 与工具为占位导出，Dify tool 导入跳过，知识检索为占位导出/需重绑数据集；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/workflow-canvas/exports/*.dify.yml`。
+- **Dify DSL 子集导入/导出**：工具栏「导入 DSL / 导出 DSL」；支持 17 类 Dify 节点导入映射与 18 类 Studio 节点导出（含 Answer、问题分类器、参数提取器、变量聚合器、文档提取器、列表操作符、工具、迭代、知识检索；Agent 与工具为占位导出，Dify tool 导入跳过，迭代仅支持线性子步骤，知识检索为占位导出/需重绑数据集；详见 [docs/DIFY-DSL.md](docs/DIFY-DSL.md)）；导出写入 `~/.dsh/workflow-canvas/exports/*.dify.yml`。
 - **Agent 节点**：通过 DSH 官方 `agents.create` + `followup` 运行真实 Agent（带工具循环、权限/审批/沙箱），可使用 preset、工作目录（cwd）、超时与步数软上限；会话按 DSH 正常会话持久化。详见 [docs/AGENT-NODE.md](docs/AGENT-NODE.md)。
 - **撤销/重做**：工具栏 ↶ / ↷ 或 `Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl/Cmd+Y`；覆盖节点/连线增删、移动、属性编辑与重命名（350 ms 防抖、最多 50 步，输入框聚焦时保留原生文本撤销）；窄面板下工具栏自动分组换行。
 - **流式运行**：`POST /workflow-canvas/run-stream`（NDJSON）逐步推送 `node-start / node-token / node-reasoning / node-end / run-end`；运行面板实时显示当前节点、节点进度与 LLM 逐 token 文本/推理过程，完成后切换到最终输出与步骤明细；`/run` 一次性接口保持兼容。详见 [docs/STREAMING.md](docs/STREAMING.md)。
@@ -40,6 +41,7 @@
 - 真实 GUI 验证：默认工作流点击「复制」→ 应用下拉/名称变为「新工作流 副本」、画布内容一致、index 变 2 项且 active 指向副本；原 `default.json` SHA-256 未变；随后「删除 → 确定」回到「新工作流」、index 仅剩 default。
 - 真实 GUI 验证：`开始 → Agent → 结束` 任务“列当前目录 3 项并总结”，Agent 用 `pwsh` 工具完成（3269 ms，会话日志含 tool/call + tool/result）；默认 cwd 为 DSH profile 目录，编程任务请填写 cwd。
 - 真实 GUI 验证（工具节点）：临时 `开始 → 工具 → 输出`，任务“只读列出当前工作目录文件名”，在隔离目录运行成功，输出 `文件名：alpha.txt，beta.txt，gamma.txt`；步骤 `steps=2, toolCalls=1, turnEndReason=completed`，会话日志含 `pwsh` 的 `tool/call` 与 `tool/result`，耗时 3249 ms；验证后恢复默认工作流与数据。
+- 真实 GUI 验证（迭代节点）：临时 `开始（["苹果","香蕉","葡萄"]）→ 串行翻译（迭代/LLM）→ 重置数组 → 并行标记（迭代/模板，并行 2）→ 输出` 运行成功，输出 `["word=x idx=0","word=y idx=1","word=z idx=2"]`；串行迭代输出 `["apple","banana","grape"]`（3 次真实 LLM 调用），两个迭代步骤均 `iteration_length=3, failed=0, succeeded=3`；共 11 步，最终运行耗时 2685 ms；界面核验迭代 Inspector、隐藏子步骤编辑、返回迭代与 item/index 可用变量；验证后恢复默认数据。
 - 真实 GUI 验证：删除 LLM 节点后工具栏/快捷键撤销、重做恢复（撤销后 LLM 与两条边复原）；重命名防抖后撤销恢复原名；全程未保存，`workflows/default.json` 前后 SHA-256 一致。
 - 真实 GUI 验证：临时 `开始 → LLM → 结束`（约 1500 字文章 prompt）运行时，界面先显示「实时输出 · LLM / 等待模型输出… / 开始 完成 / LLM 执行中…」，运行中已渲染部分文本且按钮仍为「运行中…」；完成后显示最终输出，LLM 步骤 **25915 ms**；随后恢复默认工作流。
 - 真实 GUI 验证：默认工作流运行后出现「历史 (1)」，列表显示成功 + 耗时 + 流式标记；点击回放显示「历史记录 · 时间」与完整输出/步骤；临时无效引用运行失败后「历史 (2)」按新→旧显示失败/成功，失败记录可回放错误；「清空历史」确认后列表清空；验证后恢复默认工作流。

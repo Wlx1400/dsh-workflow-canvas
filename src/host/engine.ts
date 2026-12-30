@@ -68,7 +68,11 @@ function requireOutgoing(index: GraphIndex, node: StudioNode, handle: string): S
  * not executed.
  */
 function buildIndex(workflow: StudioWorkflow): GraphIndex {
-  const nodes = workflow.workflow.graph.nodes
+  const allNodes = workflow.workflow.graph.nodes
+  // Iteration body nodes are stored in the same node list but owned by an
+  // iteration container. The top-level path runs only over unowned nodes.
+  const nodes = allNodes.filter((node) => !node.containerId)
+  const childIds = new Set(allNodes.filter((node) => node.containerId).map((node) => node.id))
   const edges = workflow.workflow.graph.edges
   const byId = new Map<string, StudioNode>()
   for (const node of nodes) {
@@ -84,6 +88,9 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
   const outgoing = new Map<string, StudioEdge[]>()
   const incoming = new Map<string, StudioEdge[]>()
   for (const edge of edges) {
+    if (childIds.has(edge.source) || childIds.has(edge.target)) {
+      throw invalid('迭代体子节点暂不支持显式连线；请在迭代节点中配置顺序步骤')
+    }
     const source = byId.get(edge.source)
     const target = byId.get(edge.target)
     if (!source || !target) throw invalid(`连线引用了不存在的节点：${edge.source} → ${edge.target}`)
@@ -215,6 +222,14 @@ export async function runWorkflow(
     ? options.stopAtNodeId
     : undefined
   if (stopAtNodeId !== undefined && !index.byId.has(stopAtNodeId)) {
+    const child = workflow.workflow.graph.nodes.find((node) => node.id === stopAtNodeId)
+    if (child?.containerId) {
+      throw new StudioError(
+        `目标节点「${child.data.title}」位于迭代体内，暂不支持运行到此子步骤`,
+        'PREVIEW_TARGET_NOT_REACHED',
+        400,
+      )
+    }
     throw new StudioError(`目标节点不存在：${stopAtNodeId}`, 'PREVIEW_TARGET_NOT_FOUND', 400)
   }
 
@@ -246,6 +261,7 @@ export async function runWorkflow(
         input,
         variables,
         outputs,
+        nodes: workflow.workflow.graph.nodes,
         config,
         ctx,
         environmentVariables: workflow.workflow.environmentVariables ?? [],
@@ -306,6 +322,9 @@ export async function runWorkflow(
     if (retries > 0) step.retries = retries
     if (fallback) step.fallback = fallback
     steps.push(step)
+    if (outcome.childSteps && outcome.childSteps.length > 0) {
+      steps.push(...outcome.childSteps)
+    }
     emit({ type: 'node-end', at: Date.now(), nodeId: node.id, step })
 
     if (outcome.usage) {

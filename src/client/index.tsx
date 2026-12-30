@@ -29,6 +29,9 @@ import {
   STUDIO_AGGREGATOR_MAX_VARIABLES,
   STUDIO_AGGREGATOR_VALUE_TYPES,
   STUDIO_DEFAULT_VALUE_TYPES,
+  STUDIO_ITERATION_BODY_KINDS,
+  STUDIO_ITERATION_ERROR_MODES,
+  STUDIO_ITERATION_MAX_PARALLEL,
   STUDIO_LIST_FILE_ENUM_KEYS,
   STUDIO_LIST_FILE_KEYS,
   STUDIO_LIST_FILE_STRING_KEYS,
@@ -55,6 +58,7 @@ import {
   type StudioAggregatorValueType,
   type StudioEnvironmentVariable,
   type StudioErrorStrategy,
+  type StudioIterationErrorMode,
   type StudioListFilterCondition,
   type StudioListItemType,
   type StudioListOperator,
@@ -235,6 +239,7 @@ const zh = {
   'palette.llm': 'LLM',
   'palette.agent': 'Agent',
   'palette.tool': '工具',
+  'palette.iteration': '迭代',
   'palette.questionClassifier': '问题分类器',
   'palette.parameterExtractor': '参数提取器',
   'palette.aggregator': '变量聚合器',
@@ -581,6 +586,7 @@ const zh = {
   'run.variables': '变量',
   'run.branchTrue': 'true 分支',
   'run.branchFalse': 'false 分支',
+  'run.iterationItem': '迭代',
   'palette.section.code': '代码与网络',
   'palette.code': '代码',
   'palette.codeDesc': '运行 Python / JavaScript 片段',
@@ -588,6 +594,7 @@ const zh = {
   'palette.httpDesc': '发起受控 HTTP 请求',
   'palette.agentDesc': '运行真实 DSH Agent（带工具循环）',
   'palette.toolDesc': '通过 DSH Agent 工具循环完成工具任务',
+  'palette.iterationDesc': '对数组的每个元素执行顺序步骤',
   'palette.section.knowledge': '知识库',
   'palette.knowledge': '知识检索',
   'palette.knowledgeDesc': '从本地知识库检索相关文档块',
@@ -693,6 +700,34 @@ const zh = {
   'inspector.toolModelNote': '工具节点支持节点级模型与推理强度覆盖；未设置时跟随 DSH 默认模型。',
   'inspector.toolHint': '工具节点会创建一个真实 DSH Agent 会话，由 Agent 决定是否以及如何调用工具；需要审批的工具调用会挂起，直到在对应会话中批准或在超时前取消。DSH 侧没有 Dify 的 provider/工具参数绑定。',
   'inspector.toolOutputHint': '输出：text（主输出）、sessionId、provider、model、steps、toolCalls、turnEndReason，以及可用时的 inputTokens/outputTokens/totalTokens。',
+  'inspector.iterationInput': '迭代输入（JSON 数组）',
+  'inspector.iterationInputHint': '支持模板（默认 {{input}}）；解析结果必须是 JSON 数组，空输入按空数组处理，最多 1000 项。',
+  'inspector.iterationParallel': '并行执行',
+  'inspector.iterationParallelHint': '开启后按最大并发数同时执行多项；输出仍按输入顺序排列。',
+  'inspector.iterationParallelNums': '最大并发数（1–100）',
+  'inspector.iterationErrorMode': '单项失败处理',
+  'inspector.iterationErrorModeHint': '只影响单轮子步骤失败；取消始终终止运行。继续模式以 null 占位，移除模式则省略该轮输出。',
+  'inspector.iterationErrorTerminated': '终止整个迭代（terminated）',
+  'inspector.iterationErrorContinue': '继续，失败项输出 null（continue-on-error）',
+  'inspector.iterationErrorRemove': '继续，移除失败项输出（remove-abnormal-output）',
+  'inspector.iterationFlatten': '拍平数组输出',
+  'inspector.iterationFlattenHint': '当每一轮输出都是 JSON 数组时，将结果拍平为一维数组；否则保留每轮字符串或 null。',
+  'inspector.iterationBody': '迭代体（顺序步骤）',
+  'inspector.iterationBodyHint': '子步骤按顺序执行，每一步的输出成为下一步输入。当前仅支持顺序普通节点，不支持条件分支、问题分类器、嵌套迭代或显式子流程连线。',
+  'inspector.iterationAddStep': '添加步骤…',
+  'inspector.iterationNoBody': '还没有子步骤；请先添加至少一个步骤。',
+  'inspector.iterationEditStep': '编辑',
+  'inspector.iterationMoveUp': '上移',
+  'inspector.iterationMoveDown': '下移',
+  'inspector.iterationRemoveStep': '移除',
+  'inspector.iterationOutput': '输出配置',
+  'inspector.iterationOutputHint': '每轮取所选子节点字段；迭代输出为数组 JSON，步骤字段含 output、iteration_length、failed、succeeded，有模型用量时还含 inputTokens/outputTokens/totalTokens。',
+  'inspector.iterationOutputNode': '输出节点',
+  'inspector.iterationOutputField': '输出字段',
+  'inspector.iterationOutputFieldHint': '默认 text；也可填子节点的其它字段名（如 structured_output）。',
+  'inspector.iterationItemHint': '子步骤可用变量：{{#nodes.<迭代ID>.item#}} 当前项、{{#nodes.<迭代ID>.index#}} 0 起始索引；第一步的 {{input}} 也是当前项。',
+  'inspector.iterationBack': '返回迭代',
+  'inspector.iterationChildHint': '正在编辑迭代子步骤；子步骤随迭代节点一起保存，可引用当前项的 item/index。',
   'env.title': '模型变量（环境变量 LLM 类型）',
   'env.subtitle': '多个 LLM 节点可引用同一个变量；修改变量后引用节点共享新模型。当前仅支持 LLM 类型。',
   'env.empty': '还没有模型变量',
@@ -758,6 +793,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.llm': 'LLM',
   'palette.agent': 'Agent',
   'palette.tool': 'Tool',
+  'palette.iteration': 'Iteration',
   'palette.questionClassifier': 'Question Classifier',
   'palette.parameterExtractor': 'Parameter Extractor',
   'palette.aggregator': 'Variable Aggregator',
@@ -1104,6 +1140,7 @@ const en: Record<keyof typeof zh, string> = {
   'run.variables': 'Variables',
   'run.branchTrue': 'true branch',
   'run.branchFalse': 'false branch',
+  'run.iterationItem': 'Iteration',
   'palette.section.code': 'Code & network',
   'palette.code': 'Code',
   'palette.codeDesc': 'Run a Python / JavaScript snippet',
@@ -1111,6 +1148,7 @@ const en: Record<keyof typeof zh, string> = {
   'palette.httpDesc': 'Make a guarded HTTP request',
   'palette.agentDesc': 'Run a real DSH agent with a tool loop',
   'palette.toolDesc': 'Complete a tool task through a DSH agent tool loop',
+  'palette.iterationDesc': 'Run ordered steps for each array item',
   'palette.section.knowledge': 'Knowledge',
   'palette.knowledge': 'Knowledge retrieval',
   'palette.knowledgeDesc': 'Retrieve relevant chunks from a local knowledge base',
@@ -1216,6 +1254,34 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.toolModelNote': 'Tool nodes support per-node model and reasoning-effort overrides; otherwise the DSH default model is used.',
   'inspector.toolHint': 'Creates a real DSH agent session and lets the agent decide whether and how to call tools. Tool calls that need approval stay paused until approved in that session or the timeout expires. Dify provider/tool parameter bindings have no DSH equivalent.',
   'inspector.toolOutputHint': 'Outputs: text (primary), sessionId, provider, model, steps, toolCalls, turnEndReason, plus inputTokens/outputTokens/totalTokens when available.',
+  'inspector.iterationInput': 'Iteration input (JSON array)',
+  'inspector.iterationInputHint': 'Template supporting variables (default {{input}}). It must resolve to a JSON array; empty input means an empty array, up to 1000 items.',
+  'inspector.iterationParallel': 'Run in parallel',
+  'inspector.iterationParallelHint': 'Executes multiple items concurrently up to the limit; outputs stay in input order.',
+  'inspector.iterationParallelNums': 'Maximum parallelism (1–100)',
+  'inspector.iterationErrorMode': 'Item failure handling',
+  'inspector.iterationErrorModeHint': 'Applies only to a single item failure; cancellation always stops the run. Continue modes store null for the failed item; remove mode omits its output.',
+  'inspector.iterationErrorTerminated': 'Stop the iteration (terminated)',
+  'inspector.iterationErrorContinue': 'Continue with null for the failed item (continue-on-error)',
+  'inspector.iterationErrorRemove': 'Continue and omit the failed output (remove-abnormal-output)',
+  'inspector.iterationFlatten': 'Flatten array outputs',
+  'inspector.iterationFlattenHint': 'When every item output is a JSON array, flatten all elements into one array; otherwise keep per-item strings or null.',
+  'inspector.iterationBody': 'Body (ordered steps)',
+  'inspector.iterationBodyHint': 'Steps run in order and each step output becomes the next input. Only linear regular nodes are supported; branches, question classifiers, nested iterations and explicit body edges are not supported yet.',
+  'inspector.iterationAddStep': 'Add step…',
+  'inspector.iterationNoBody': 'No body steps yet; add at least one step.',
+  'inspector.iterationEditStep': 'Edit',
+  'inspector.iterationMoveUp': 'Up',
+  'inspector.iterationMoveDown': 'Down',
+  'inspector.iterationRemoveStep': 'Remove',
+  'inspector.iterationOutput': 'Output',
+  'inspector.iterationOutputHint': 'Each round reads the selected field from the selected child; the iteration output is a JSON array and step fields include output, iteration_length, failed and succeeded, plus inputTokens/outputTokens/totalTokens when model usage is present.',
+  'inspector.iterationOutputNode': 'Output node',
+  'inspector.iterationOutputField': 'Output field',
+  'inspector.iterationOutputFieldHint': 'Defaults to text; other child field names (such as structured_output) are allowed.',
+  'inspector.iterationItemHint': 'Child variables: {{#nodes.<iteration-id>.item#}} current item and {{#nodes.<iteration-id>.index#}} 0-based index; the first step also receives the item as {{input}}.',
+  'inspector.iterationBack': 'Back to iteration',
+  'inspector.iterationChildHint': 'Editing an iteration child step; it is saved with its iteration node and can reference the current item/index.',
   'env.title': 'Model variables (LLM environment variables)',
   'env.subtitle': 'Several LLM nodes can reference the same variable; editing it updates all referencing nodes. Only the LLM type is supported for now.',
   'env.empty': 'No model variables yet',
@@ -1243,6 +1309,27 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.knowledgeTopK': 'Top K (1–10)',
   'inspector.knowledgeThreshold': 'Score threshold (optional)',
   'inspector.knowledgeHint': 'Formats retrieved chunks as "[n] title (chunk, score)" plus text for the output; empty when nothing matches. Downstream nodes can also reference the sources and count fields.',
+}
+
+const ITERATION_KIND_LABEL_KEYS: Record<(typeof STUDIO_ITERATION_BODY_KINDS)[number], keyof typeof zh> = {
+  llm: 'palette.llm',
+  'template-transform': 'palette.template',
+  'variable-assigner': 'palette.assigner',
+  code: 'palette.code',
+  http: 'palette.http',
+  agent: 'palette.agent',
+  tool: 'palette.tool',
+  'parameter-extractor': 'palette.parameterExtractor',
+  'variable-aggregator': 'palette.aggregator',
+  'document-extractor': 'palette.documentExtractor',
+  'list-operator': 'palette.listOperator',
+  'knowledge-retrieval': 'palette.knowledge',
+}
+
+const ITERATION_ERROR_MODE_LABEL_KEYS: Record<StudioIterationErrorMode, keyof typeof zh> = {
+  terminated: 'inspector.iterationErrorTerminated',
+  'continue-on-error': 'inspector.iterationErrorContinue',
+  'remove-abnormal-output': 'inspector.iterationErrorRemove',
 }
 
 interface ModelSelection {
@@ -1513,6 +1600,7 @@ interface NodeLabels {
   http: string
   agent: string
   tool: string
+  iteration: string
   classifier: string
   extractor: string
   aggregator: string
@@ -1535,6 +1623,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   http: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
   agent: 'var(--dsw-alias-button-info-fill, #4d7cff)',
   tool: 'var(--dsw-alias-state-warn-primary, #d99a2b)',
+  iteration: 'var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d7cff)',
   'question-classifier': 'var(--dsw-alias-state-success-primary, #3aa675)',
   'parameter-extractor': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   'variable-aggregator': 'var(--dsw-alias-state-success-primary, #3aa675)',
@@ -1555,6 +1644,7 @@ const NODE_TAGS: Record<StudioNodeKind, string> = {
   http: 'HTTP',
   agent: 'AGENT',
   tool: 'TOOL',
+  iteration: 'ITER',
   'question-classifier': 'QC',
   'parameter-extractor': 'PE',
   'variable-aggregator': 'AGG',
@@ -1614,6 +1704,19 @@ function makeNode(
       cwd: '',
       timeoutMs: 180000,
       ...(kind === 'tool' ? { allowedTools: [] } : {}),
+    }
+  } else if (kind === 'iteration') {
+    data = {
+      kind,
+      title: labels.iteration,
+      iteratorSource: '{{input}}',
+      bodyOrder: [],
+      outputNodeId: '',
+      outputField: 'text',
+      isParallel: false,
+      parallelNums: 10,
+      errorHandleMode: 'terminated',
+      flattenOutput: true,
     }
   } else if (kind === 'question-classifier') {
     const label = labels.classLabel
@@ -1738,6 +1841,11 @@ function nodePreview(data: StudioNodeData): string {
       ? `\n提示工具：${hints.slice(0, 4).join('、')}${hints.length > 4 ? ' 等' : ''}`
       : ''
     return `${label} · ${data.presetId || 'standard'}\n${data.prompt?.trim() || '{{input}}'}${hintLine}`
+  }
+  if (data.kind === 'iteration') {
+    const stepCount = data.bodyOrder?.length ?? 0
+    const mode = data.isParallel ? `并行 ${data.parallelNums ?? 10}` : '串行'
+    return `迭代 · ${stepCount} 步 · ${mode}\n${data.iteratorSource?.trim() || '{{input}}'}`
   }
   if (data.kind === 'llm') {
     const messages = effectiveLlmPromptMessages(data)
@@ -2124,6 +2232,7 @@ function snapshotOf(
       type: (node.data as unknown as StudioNodeData).kind,
       position: { x: node.position?.x ?? 0, y: node.position?.y ?? 0 },
       data: JSON.parse(JSON.stringify(node.data ?? {})),
+      ...(node.containerId ? { containerId: String(node.containerId) } : {}),
     })),
     edges: edges.map((edge) => ({
       id: String(edge.id),
@@ -2216,6 +2325,7 @@ const nodeTypes = {
   http: StudioNodeView,
   agent: StudioNodeView,
   tool: StudioNodeView,
+  iteration: StudioNodeView,
   'question-classifier': StudioNodeView,
   'parameter-extractor': StudioNodeView,
   'variable-aggregator': StudioNodeView,
@@ -2327,6 +2437,7 @@ function StudioPage({ locale }: StudioPageProps) {
       type: node.type,
       position: node.position,
       data: { ...node.data },
+      ...(node.containerId ? { containerId: node.containerId } : {}),
     }))
     const nextEdges = (workflow.workflow?.graph?.edges ?? []).map((edge) => ({
       id: edge.id,
@@ -2453,6 +2564,7 @@ function StudioPage({ locale }: StudioPageProps) {
       http: t('palette.http'),
       agent: t('palette.agent'),
       tool: t('palette.tool'),
+      iteration: t('palette.iteration'),
       classifier: t('palette.questionClassifier'),
       extractor: t('palette.parameterExtractor'),
       aggregator: t('palette.aggregator'),
@@ -2497,6 +2609,21 @@ function StudioPage({ locale }: StudioPageProps) {
     [nodes, selectedId],
   )
   const selectedData = selectedNode ? (selectedNode.data as unknown as StudioNodeData) : null
+  const selectedIterationParent = useMemo(
+    () => (selectedNode?.containerId
+      ? nodes.find((node) => node.id === selectedNode.containerId) ?? null
+      : null),
+    [nodes, selectedNode],
+  )
+  const selectedIterationParentData = selectedIterationParent
+    ? (selectedIterationParent.data as unknown as StudioNodeData)
+    : null
+  // Iteration body children are edited through the iteration Inspector and are
+  // intentionally not placed on the top-level React Flow canvas.
+  const visibleNodes = useMemo(
+    () => nodes.filter((node) => !node.containerId),
+    [nodes],
+  )
   const selectedLlmEnvVariable = (selectedData?.kind === 'llm' || selectedData?.kind === 'question-classifier' || selectedData?.kind === 'parameter-extractor')
     && selectedData.modelSelector?.[0] === 'env'
     ? environmentVariables.find((item) => item.name === selectedData.modelSelector![1])
@@ -2513,14 +2640,18 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const variableRefs = useMemo(() => {
     if (!selectedData) return []
-    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'tool', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'document-extractor', 'list-operator', 'answer', 'end', 'knowledge-retrieval']
+    const templateKinds: StudioNodeData['kind'][] = ['llm', 'template-transform', 'if-else', 'variable-assigner', 'http', 'agent', 'tool', 'iteration', 'question-classifier', 'parameter-extractor', 'variable-aggregator', 'document-extractor', 'list-operator', 'answer', 'end', 'knowledge-retrieval']
     if (!templateKinds.includes(selectedData.kind)) return []
+    const selectedContainerId = selectedNode?.containerId
     const refs: Array<{ ref: string; label: string }> = [{ ref: '{{input}}', label: t('inspector.varInput') }]
     if (selectedData.kind === 'llm' && selectedData.context?.enabled) {
       refs.push({ ref: '{{#context#}}', label: t('inspector.context') })
     }
     for (const item of nodes) {
       if (item.id === selectedId) continue
+      if (item.containerId) {
+        if (!selectedContainerId || item.containerId !== selectedContainerId) continue
+      }
       const data = item.data as unknown as StudioNodeData
       if (data.kind === 'end' || data.kind === 'answer') continue
       const title = data.title || String(item.id)
@@ -2567,6 +2698,11 @@ function StudioPage({ locale }: StudioPageProps) {
           refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
         }
       }
+      if (data.kind === 'iteration') {
+        for (const field of ['output', 'iteration_length', 'failed', 'succeeded']) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
+        }
+      }
       if (data.kind === 'http') refs.push({ ref: `{{#nodes.${item.id}.status#}}`, label: `${title} · status` })
       if (data.kind === 'llm') refs.push({ ref: `{{#nodes.${item.id}.reasoning_content#}}`, label: `${title} · reasoning_content` })
       if (data.kind === 'llm' && data.context?.enabled) {
@@ -2593,8 +2729,13 @@ function StudioPage({ locale }: StudioPageProps) {
         }
       }
     }
+    if (selectedContainerId) {
+      const parentTitle = (selectedIterationParentData?.title || selectedContainerId) as string
+      refs.push({ ref: `{{#nodes.${selectedContainerId}.item#}}`, label: `${parentTitle} · item` })
+      refs.push({ ref: `{{#nodes.${selectedContainerId}.index#}}`, label: `${parentTitle} · index` })
+    }
     return refs
-  }, [nodes, selectedData, selectedId, t])
+  }, [nodes, selectedData, selectedId, selectedIterationParentData, selectedNode, t])
 
   const liveActiveNode = liveRun
     ? [...liveRun.nodes].reverse().find((node) => node.status === 'running') ?? null
@@ -4041,6 +4182,181 @@ function StudioPage({ locale }: StudioPageProps) {
     )
   }
 
+  const renderIterationEditor = () => {
+    if (!selectedData || selectedData.kind !== 'iteration') return null
+    const iterationId = selectedNode?.id ?? ''
+    const bodyOrder = selectedData.bodyOrder ?? []
+    const bodyChildren = bodyOrder.map((id) => nodes.find((node) => node.id === id))
+    const errorMode = selectedData.errorHandleMode ?? 'terminated'
+    const itemHint = t('inspector.iterationItemHint').replace(/<[^>]+>/g, iterationId)
+    return (
+      <div className="wfc-iteration-editor">
+        <p className="wfc-inspector-hint">{t('inspector.iterationInputHint')}</p>
+        <label className="wfc-field">
+          <span>{t('inspector.iterationInput')}</span>
+          <textarea
+            value={selectedData.iteratorSource ?? '{{input}}'}
+            onChange={(event) => updateSelectedData({ iteratorSource: event.target.value })}
+            rows={2}
+            placeholder="{{input}}"
+            spellCheck={false}
+          />
+        </label>
+        <label className="wfc-field wfc-check">
+          <input
+            type="checkbox"
+            checked={selectedData.isParallel === true}
+            onChange={(event) => updateSelectedData({ isParallel: event.target.checked })}
+          />
+          <span>{t('inspector.iterationParallel')}</span>
+        </label>
+        <p className="wfc-inspector-hint">{t('inspector.iterationParallelHint')}</p>
+        {selectedData.isParallel === true && (
+          <label className="wfc-field">
+            <span>{t('inspector.iterationParallelNums')}</span>
+            <input
+              type="number"
+              min={1}
+              max={STUDIO_ITERATION_MAX_PARALLEL}
+              step={1}
+              value={selectedData.parallelNums ?? 10}
+              onChange={(event) => updateSelectedData({
+                parallelNums: Math.min(
+                  STUDIO_ITERATION_MAX_PARALLEL,
+                  Math.max(1, Math.floor(Number(event.target.value) || 1)),
+                ),
+              })}
+            />
+          </label>
+        )}
+        <label className="wfc-field">
+          <span>{t('inspector.iterationErrorMode')}</span>
+          <select
+            value={errorMode}
+            onChange={(event) => updateSelectedData({
+              errorHandleMode: event.target.value as StudioIterationErrorMode,
+            })}
+          >
+            {STUDIO_ITERATION_ERROR_MODES.map((mode) => (
+              <option key={mode} value={mode}>{t(ITERATION_ERROR_MODE_LABEL_KEYS[mode])}</option>
+            ))}
+          </select>
+          <small>{t('inspector.iterationErrorModeHint')}</small>
+        </label>
+        <label className="wfc-field wfc-check">
+          <input
+            type="checkbox"
+            checked={selectedData.flattenOutput !== false}
+            onChange={(event) => updateSelectedData({ flattenOutput: event.target.checked })}
+          />
+          <span>{t('inspector.iterationFlatten')}</span>
+        </label>
+        <p className="wfc-inspector-hint">{t('inspector.iterationFlattenHint')}</p>
+        <div className="wfc-field">
+          <span>{t('inspector.iterationBody')}</span>
+          <div className="wfc-iteration-body-list">
+            {bodyChildren.length === 0 && (
+              <p className="wfc-inspector-hint">{t('inspector.iterationNoBody')}</p>
+            )}
+            {bodyChildren.map((child, index) => {
+              if (!child) return null
+              const childData = child.data as unknown as StudioNodeData
+              return (
+                <div className="wfc-iteration-body-row" key={child.id}>
+                  <span className="wfc-iteration-step-index">{index + 1}</span>
+                  <span className="wfc-iteration-step-tag">{NODE_TAGS[childData.kind]}</span>
+                  <span className="wfc-iteration-step-title" title={childData.title}>{childData.title}</span>
+                  <span className="wfc-iteration-step-actions">
+                    <button
+                      type="button"
+                      className="wfc-iteration-step-btn"
+                      onClick={() => moveIterationChild(iterationId, String(child.id), -1)}
+                      disabled={index === 0}
+                      title={t('inspector.iterationMoveUp')}
+                      aria-label={t('inspector.iterationMoveUp')}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="wfc-iteration-step-btn"
+                      onClick={() => moveIterationChild(iterationId, String(child.id), 1)}
+                      disabled={index === bodyChildren.length - 1}
+                      title={t('inspector.iterationMoveDown')}
+                      aria-label={t('inspector.iterationMoveDown')}
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      className="wfc-iteration-step-btn"
+                      onClick={() => setSelectedId(String(child.id))}
+                    >
+                      {t('inspector.iterationEditStep')}
+                    </button>
+                    <button
+                      type="button"
+                      className="wfc-iteration-step-btn is-danger"
+                      onClick={() => removeIterationChild(iterationId, String(child.id))}
+                    >
+                      {t('inspector.iterationRemoveStep')}
+                    </button>
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+          <select
+            className="wfc-iteration-add"
+            value=""
+            onChange={(event) => {
+              const kind = event.target.value as StudioNodeKind
+              if (kind) addIterationChild(iterationId, kind)
+            }}
+          >
+            <option value="">{t('inspector.iterationAddStep')}</option>
+            {STUDIO_ITERATION_BODY_KINDS.map((kind) => (
+              <option key={kind} value={kind}>{t(ITERATION_KIND_LABEL_KEYS[kind])}</option>
+            ))}
+          </select>
+          <small>{t('inspector.iterationBodyHint')}</small>
+        </div>
+        <div className="wfc-field">
+          <span>{t('inspector.iterationOutput')}</span>
+          <div className="wfc-iteration-output-row">
+            <label className="wfc-field">
+              <span>{t('inspector.iterationOutputNode')}</span>
+              <select
+                value={selectedData.outputNodeId ?? ''}
+                onChange={(event) => updateSelectedData({ outputNodeId: event.target.value })}
+                disabled={bodyChildren.length === 0}
+              >
+                <option value="">—</option>
+                {bodyChildren.map((child) => {
+                  if (!child) return null
+                  const childData = child.data as unknown as StudioNodeData
+                  return <option key={child.id} value={String(child.id)}>{childData.title}</option>
+                })}
+              </select>
+            </label>
+            <label className="wfc-field">
+              <span>{t('inspector.iterationOutputField')}</span>
+              <input
+                value={selectedData.outputField ?? 'text'}
+                onChange={(event) => updateSelectedData({ outputField: event.target.value })}
+                placeholder="text"
+                spellCheck={false}
+              />
+            </label>
+          </div>
+          <small>{t('inspector.iterationOutputFieldHint')}</small>
+          <small>{t('inspector.iterationOutputHint')}</small>
+        </div>
+        <p className="wfc-inspector-hint">{itemHint}</p>
+      </div>
+    )
+  }
+
   const llmRoleLabel = (role: LlmPromptRole): string => {
     if (role === 'system') return t('inspector.roleSystem')
     if (role === 'assistant') return t('inspector.roleAssistant')
@@ -4817,13 +5133,117 @@ function StudioPage({ locale }: StudioPageProps) {
     markDirty()
   }, [markDirty, selectedId, setNodes])
 
+  const removeNodes = useCallback((ids: string[], nextSelectedId?: string | null) => {
+    const removeIds = new Set(ids)
+    for (const node of nodes) {
+      if (node.containerId && removeIds.has(String(node.containerId))) removeIds.add(String(node.id))
+    }
+    if (removeIds.size === 0) return
+    setNodes((nds) => nds
+      .filter((node) => !removeIds.has(String(node.id)))
+      .map((node) => {
+        const data = node.data as unknown as StudioNodeData
+        if (data.kind !== 'iteration') return node
+        const bodyOrder = (data.bodyOrder ?? []).filter((id) => !removeIds.has(id))
+        let outputNodeId = data.outputNodeId ?? ''
+        if (removeIds.has(outputNodeId) || !bodyOrder.includes(outputNodeId)) {
+          outputNodeId = bodyOrder[bodyOrder.length - 1] ?? ''
+        }
+        return { ...node, data: { ...data, bodyOrder, outputNodeId } }
+      }))
+    setEdges((eds) => eds.filter((edge) => !removeIds.has(String(edge.source)) && !removeIds.has(String(edge.target))))
+    setSelectedId((current) => (
+      current !== null && removeIds.has(current)
+        ? (nextSelectedId ?? null)
+        : current
+    ))
+    markDirty()
+  }, [markDirty, nodes, setEdges, setNodes])
+
   const deleteSelected = useCallback(() => {
     if (selectedId === null) return
-    setNodes((nds) => nds.filter((node) => node.id !== selectedId))
-    setEdges((eds) => eds.filter((edge) => edge.source !== selectedId && edge.target !== selectedId))
-    setSelectedId(null)
+    removeNodes([selectedId], selectedNode?.containerId ?? null)
+  }, [removeNodes, selectedId, selectedNode])
+
+  const addIterationChild = useCallback((iterationId: string, kind: StudioNodeKind) => {
+    if (!(STUDIO_ITERATION_BODY_KINDS as readonly string[]).includes(kind)) return
+    const parent = nodes.find((node) => node.id === iterationId)
+    const parentData = parent ? (parent.data as unknown as StudioNodeData) : null
+    if (!parent || parentData?.kind !== 'iteration') return
+    const takenOutputNames = new Set<string>()
+    for (const item of nodes) {
+      const data = item.data as unknown as StudioNodeData
+      for (const output of data.outputs ?? []) takenOutputNames.add(output.name)
+    }
+    const outputName = sanitizeModelVariableName('output', takenOutputNames, 'output')
+    const child = makeNode(kind, { x: 0, y: 0 }, {
+      start: t('palette.start'),
+      llm: t('palette.llm'),
+      end: t('palette.end'),
+      answer: t('palette.answer'),
+      template: t('palette.template'),
+      ifElse: t('palette.ifElse'),
+      assigner: t('palette.assigner'),
+      code: t('palette.code'),
+      http: t('palette.http'),
+      agent: t('palette.agent'),
+      tool: t('palette.tool'),
+      iteration: t('palette.iteration'),
+      classifier: t('palette.questionClassifier'),
+      extractor: t('palette.parameterExtractor'),
+      aggregator: t('palette.aggregator'),
+      documentExtractor: t('palette.documentExtractor'),
+      listOperator: t('palette.listOperator'),
+      classLabel: t('inspector.classifierDefaultLabel'),
+      knowledge: t('palette.knowledge'),
+      input: t('run.defaultInput'),
+    }, outputName)
+    const childNode = { ...child, containerId: iterationId }
+    setNodes((nds) => {
+      return [
+        ...nds.map((node) => {
+          if (node.id !== iterationId) return node
+          const data = node.data as unknown as StudioNodeData
+          if (data.kind !== 'iteration') return node
+          const existingOrder = data.bodyOrder ?? []
+          const existingOutput = data.outputNodeId ?? ''
+          const outputNodeId = existingOutput !== '' && existingOrder.includes(existingOutput)
+            ? existingOutput
+            : childNode.id
+          return {
+            ...node,
+            data: {
+              ...data,
+              bodyOrder: [...existingOrder, childNode.id],
+              outputNodeId,
+            },
+          }
+        }),
+        childNode,
+      ]
+    })
     markDirty()
-  }, [markDirty, selectedId, setEdges, setNodes])
+  }, [markDirty, nodes, setNodes, t])
+
+  const moveIterationChild = useCallback((iterationId: string, childId: string, delta: number) => {
+    setNodes((nds) => nds.map((node) => {
+      if (node.id !== iterationId) return node
+      const data = node.data as unknown as StudioNodeData
+      if (data.kind !== 'iteration') return node
+      const bodyOrder = [...(data.bodyOrder ?? [])]
+      const index = bodyOrder.indexOf(childId)
+      const target = index + delta
+      if (index < 0 || target < 0 || target >= bodyOrder.length) return node
+      const [item] = bodyOrder.splice(index, 1)
+      bodyOrder.splice(target, 0, item)
+      return { ...node, data: { ...data, bodyOrder } }
+    }))
+    markDirty()
+  }, [markDirty, setNodes])
+
+  const removeIterationChild = useCallback((iterationId: string, childId: string) => {
+    removeNodes([childId], iterationId)
+  }, [removeNodes])
 
   const toWorkflow = useCallback((): StudioWorkflow => ({
     version: '0.2.0',
@@ -4836,6 +5256,7 @@ function StudioPage({ locale }: StudioPageProps) {
           type: (node.data as unknown as StudioNodeData).kind,
           position: { x: node.position?.x ?? 0, y: node.position?.y ?? 0 },
           data: { ...(node.data as unknown as StudioNodeData) },
+          ...(node.containerId ? { containerId: String(node.containerId) } : {}),
         })),
         edges: edges.map((edge) => ({
           id: String(edge.id),
@@ -5593,6 +6014,7 @@ function StudioPage({ locale }: StudioPageProps) {
       type: node.type,
       position: { x: node.position.x, y: node.position.y },
       data: JSON.parse(JSON.stringify(node.data ?? {})),
+      ...(node.containerId ? { containerId: node.containerId } : {}),
     })))
     setEdges(snapshot.edges.map((edge) => {
       const style = edgeStyleFor(edge.sourceHandle)
@@ -5682,6 +6104,7 @@ function StudioPage({ locale }: StudioPageProps) {
       items: [
         { kind: 'template-transform' as const, label: t('palette.template'), desc: t('palette.templateDesc'), glyph: '{ }' },
         { kind: 'if-else' as const, label: t('palette.ifElse'), desc: t('palette.ifElseDesc'), glyph: 'IF' },
+        { kind: 'iteration' as const, label: t('palette.iteration'), desc: t('palette.iterationDesc'), glyph: 'ITER' },
         { kind: 'variable-assigner' as const, label: t('palette.assigner'), desc: t('palette.assignerDesc'), glyph: 'VAR' },
         { kind: 'variable-aggregator' as const, label: t('palette.aggregator'), desc: t('palette.aggregatorDesc'), glyph: 'AGG' },
         { kind: 'document-extractor' as const, label: t('palette.documentExtractor'), desc: t('palette.documentExtractorDesc'), glyph: 'DOC' },
@@ -5859,7 +6282,7 @@ function StudioPage({ locale }: StudioPageProps) {
         >
           <RunMarksContext.Provider value={runMarks}>
             <ReactFlow
-            nodes={nodes}
+            nodes={visibleNodes}
             edges={edges}
             nodeTypes={nodeTypes}
             onNodesChange={handleNodesChange}
@@ -5868,7 +6291,7 @@ function StudioPage({ locale }: StudioPageProps) {
             onNodeClick={(_, node) => setSelectedId(node.id)}
             onPaneClick={() => setSelectedId(null)}
             onNodesDelete={(deleted) => {
-              if (selectedId && deleted.some((node) => node.id === selectedId)) setSelectedId(null)
+              removeNodes(deleted.map((node) => String(node.id)), null)
             }}
             fitView
             fitViewOptions={{ padding: 0.25 }}
@@ -5891,27 +6314,44 @@ function StudioPage({ locale }: StudioPageProps) {
               <div className="wfc-inspector-head">
                 <span className={`wfc-kind-pill wfc-kind-${selectedData.kind}`}>{selectedData.kind.toUpperCase()}</span>
                 <span className="wfc-inspector-head-actions">
-                  <button
-                    className="wfc-btn wfc-btn-run-to"
-                    type="button"
-                    onClick={handleRunToSelected}
-                    disabled={busy !== null || !hydrated}
-                    title={t('inspector.runToHint')}
-                  >
-                    ▶ {t('inspector.runTo')}
-                  </button>
-                  <button
-                    className="wfc-btn wfc-btn-run-to"
-                    type="button"
-                    onClick={handleOpenSingle}
-                    disabled={busy !== null || !hydrated}
-                    title={t('inspector.runSingleHint')}
-                  >
-                    ▶ {t('inspector.runSingle')}
-                  </button>
+                  {!selectedNode.containerId && (
+                    <>
+                      <button
+                        className="wfc-btn wfc-btn-run-to"
+                        type="button"
+                        onClick={handleRunToSelected}
+                        disabled={busy !== null || !hydrated}
+                        title={t('inspector.runToHint')}
+                      >
+                        ▶ {t('inspector.runTo')}
+                      </button>
+                      <button
+                        className="wfc-btn wfc-btn-run-to"
+                        type="button"
+                        onClick={handleOpenSingle}
+                        disabled={busy !== null || !hydrated}
+                        title={t('inspector.runSingleHint')}
+                      >
+                        ▶ {t('inspector.runSingle')}
+                      </button>
+                    </>
+                  )}
                   <button className="wfc-link-danger" type="button" onClick={deleteSelected}>{t('inspector.delete')}</button>
                 </span>
               </div>
+              {selectedNode.containerId && (
+                <div className="wfc-iteration-child-bar">
+                  <button
+                    className="wfc-btn"
+                    type="button"
+                    onClick={() => setSelectedId(selectedNode.containerId ?? null)}
+                  >
+                    ← {t('inspector.iterationBack')}
+                    {selectedIterationParentData?.title ? `「${selectedIterationParentData.title}」` : ''}
+                  </button>
+                  <p className="wfc-inspector-hint">{t('inspector.iterationChildHint')}</p>
+                </div>
+              )}
               <label className="wfc-field">
                 <span>{t('inspector.titleField')}</span>
                 <input
@@ -6018,6 +6458,7 @@ function StudioPage({ locale }: StudioPageProps) {
               {selectedData.kind === 'variable-aggregator' && renderAggregatorEditor()}
               {selectedData.kind === 'document-extractor' && renderDocumentExtractorEditor()}
               {selectedData.kind === 'list-operator' && renderListOperatorEditor()}
+              {selectedData.kind === 'iteration' && renderIterationEditor()}
               {selectedData.kind === 'template-transform' && (
                 <label className="wfc-field">
                   <span>{t('inspector.template')}</span>
@@ -6610,6 +7051,12 @@ function StudioPage({ locale }: StudioPageProps) {
                         {step.route && (
                           <span className="wfc-branch-chip is-route" title={t('run.classBranch')}>
                             {step.route}
+                          </span>
+                        )}
+                        {step.iterationId && typeof step.iterationIndex === 'number' && (
+                          <span className="wfc-branch-chip is-iteration">
+                            {t('run.iterationItem')} {step.iterationIndex + 1}
+                            {typeof step.iterationLength === 'number' ? `/${step.iterationLength}` : ''}
                           </span>
                         )}
                         {step.nodeType === 'parameter-extractor' && step.fields?.__is_success === '0' && (

@@ -2,7 +2,7 @@
 
 日期：2026-12-29
 
-> 更新（2026-12-30）：工具节点已通过 DSH Agent 桥接实现（见 [TOOL-NODE.md](./TOOL-NODE.md)），因此也纳入异常处理。
+> 更新（2026-12-30）：工具节点已通过 DSH Agent 桥接实现（见 [TOOL-NODE.md](./TOOL-NODE.md)），因此也纳入异常处理。迭代节点使用独立的单项失败策略 `error_handle_mode`（见 [ITERATION-NODE.md](./ITERATION-NODE.md)），不在本节通用异常处理范围内。
 
 依据：
 
@@ -190,4 +190,4 @@ LLM / HTTP / Code / Agent / 工具 节点 Inspector 底部新增「异常处理�
 - **Block E：跨节点共享模型配置** —— 已完成（见 [MODEL-VARIABLES.md](./MODEL-VARIABLES.md)）；
 - **Block F**：Jinja2 —— 已完成（见 [JINJA2.md](./JINJA2.md)）；视觉本地图片 —— 已完成（见 [VISION.md](./VISION.md)）；Dify 文件变量/运行前上传待做；
 - Block B 后续：AI 生成 JSON Schema —— 已完成（见 LLM-NODE.md §8）；嵌套字段可视化待做；
-- 更远的 Dify 对齐：Iteration/Loop、Human-Input、Trigger 等节点，以及 Chatflow 专属的记忆/对话变量能力。
+- 更远的 Dify 对齐：Loop、Human-Input、Trigger 等节点，以及 Chatflow 专属的记忆/对话变量能力。

@@ -105,7 +105,7 @@
 
 ## 验证
 
-- 自动化：`tests/parameter-extractor-smoke.mjs` 覆盖多类型提取、Schema 提示词、`__is_success`/`__reason`/`__usage`、类型/数量/必填/枚举校验、无 JSON 兜底、共享模型变量、查询/指令模板解析、预览、保存校验和持久化。该套件已纳入 `npm run check`（28 个 smoke + 客户端 smoke）。
+- 自动化：`tests/parameter-extractor-smoke.mjs` 覆盖多类型提取、Schema 提示词、`__is_success`/`__reason`/`__usage`、类型/数量/必填/枚举校验、无 JSON 兜底、共享模型变量、查询/指令模板解析、预览、保存校验和持久化。该套件已纳入 `npm run check`（29 个 smoke + 客户端 smoke）。
 - DSL：`tests/dify-dsl-smoke.mjs` 覆盖参数提取器的导入、导出、`select`/`bool` 映射、函数调用模式降级与往返。
 - 真实 DSH：临时工作流「开始 → 信息提取 → 整理结果 → 输出」运行真实默认模型；输入“我叫李雷，今年30岁，来自北京，喜欢篮球和音乐，是会员。”，结果：
   - `name=李雷`、`age=30`、`city=北京`、`hobbies=["篮球","音乐"]`、`member=true`、`__is_success=1`；

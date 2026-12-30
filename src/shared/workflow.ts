@@ -8,8 +8,26 @@
  * editor's storage model. P0's version 0.1.0 files load unchanged.
  */
 
+import {
+  STUDIO_SCHEDULE_FREQUENCIES,
+  STUDIO_SCHEDULE_MODES,
+  STUDIO_SCHEDULE_WEEKDAYS,
+  ScheduleConfigError,
+  canonicalScheduleTime,
+  defaultScheduleVisualConfig,
+  isValidTimezone,
+  validateScheduleSpec,
+  type StudioScheduleFrequency,
+  type StudioScheduleMode,
+  type StudioScheduleMonthlyDay,
+  type StudioScheduleSpec,
+  type StudioScheduleVisualConfig,
+  type StudioScheduleWeekday,
+} from './schedule'
+
 export type StudioNodeKind =
   | 'start'
+  | 'trigger-schedule'
   | 'end'
   | 'answer'
   | 'llm'
@@ -33,6 +51,7 @@ export type StudioNodeKind =
 
 export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'start',
+  'trigger-schedule',
   'end',
   'answer',
   'llm',
@@ -54,6 +73,18 @@ export const STUDIO_NODE_KINDS: readonly StudioNodeKind[] = [
   'list-operator',
   'knowledge-retrieval',
 ]
+
+/** Trigger root nodes. They replace a Start node in trigger-driven workflows. */
+export const STUDIO_TRIGGER_NODE_KINDS = ['trigger-schedule'] as const
+export type StudioTriggerNodeKind = (typeof STUDIO_TRIGGER_NODE_KINDS)[number]
+
+export function isTriggerNodeKind(kind: StudioNodeKind | string): kind is StudioTriggerNodeKind {
+  return (STUDIO_TRIGGER_NODE_KINDS as readonly string[]).includes(kind)
+}
+
+export function isRootNodeKind(kind: StudioNodeKind | string): boolean {
+  return kind === 'start' || isTriggerNodeKind(kind)
+}
 
 export type ComparisonOperator =
   | 'equals'
@@ -371,6 +402,16 @@ export interface StudioHumanResumeCheckpoint {
   }
 }
 
+/** Runtime context supplied to a trigger root node for one triggered run. */
+export interface StudioTriggerContext {
+  nodeId: string
+  type: 'schedule' | 'webhook' | 'integration'
+  source: 'manual' | 'schedule' | 'webhook' | 'integration'
+  firedAt: string
+  scheduledAt?: string
+  payload?: Record<string, string>
+}
+
 export const STUDIO_ITERATION_ERROR_MODES = [
   'terminated',
   'continue-on-error',
@@ -486,6 +527,18 @@ export interface StudioNodeData {
   title: string
   /** Start node: default user input when the run request omits one. */
   input?: string
+  /** trigger-schedule: visual (Dify-style fields) or raw 5-field cron / @ macro. */
+  scheduleMode?: StudioScheduleMode
+  /** trigger-schedule: visual-mode frequency. */
+  scheduleFrequency?: StudioScheduleFrequency
+  /** trigger-schedule: cron-mode expression (5 fields or a supported @ macro). */
+  scheduleCronExpression?: string
+  /** trigger-schedule: visual-mode configuration. */
+  scheduleVisualConfig?: StudioScheduleVisualConfig
+  /** trigger-schedule: IANA timezone; defaults to UTC. */
+  scheduleTimezone?: string
+  /** trigger-schedule: Studio live-scheduler switch (default true on save). */
+  scheduleEnabled?: boolean
   /** Answer node: reply template; `{{input}}` / `{{#nodes.<id>.text#}}` / `{{#vars.<name>#}}`. Defaults to `'{{input}}'`. */
   answer?: string
   /**
@@ -761,6 +814,7 @@ export function structuredOutputPropertyNames(schemaText: unknown): string[] {
 
 const NODE_TITLE_FALLBACK: Record<StudioNodeKind, string> = {
   start: '开始',
+  'trigger-schedule': '定时触发器',
   end: '结束',
   answer: '回答',
   llm: 'LLM',
@@ -1519,6 +1573,82 @@ function normalizeHumanInputTimeout(
   return { timeout, unit: unitText === 'day' ? 'day' : 'hour' }
 }
 
+function normalizeScheduleWeekdays(raw: unknown): StudioScheduleWeekday[] {
+  if (raw === undefined) return ['sun']
+  if (!Array.isArray(raw)) throw new StudioValidationError('定时触发器的星期配置必须是数组')
+  const out: StudioScheduleWeekday[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string' || !(STUDIO_SCHEDULE_WEEKDAYS as readonly string[]).includes(item)) {
+      throw new StudioValidationError(`定时触发器的星期不合法：${String(item)}`)
+    }
+    const weekday = item as StudioScheduleWeekday
+    if (!out.includes(weekday)) out.push(weekday)
+  }
+  return out
+}
+
+function normalizeScheduleMonthlyDays(raw: unknown): StudioScheduleMonthlyDay[] {
+  if (raw === undefined) return [1]
+  if (!Array.isArray(raw)) throw new StudioValidationError('定时触发器的每月日期配置必须是数组')
+  const out: StudioScheduleMonthlyDay[] = []
+  for (const item of raw) {
+    if (item === 'last') {
+      if (!out.includes('last')) out.push('last')
+      continue
+    }
+    if (
+      typeof item !== 'number'
+      || !Number.isFinite(item)
+      || !Number.isInteger(item)
+      || item < 1
+      || item > 31
+    ) {
+      throw new StudioValidationError(`定时触发器的每月日期不合法：${String(item)}（需为 1–31 或 last）`)
+    }
+    if (!out.includes(item)) out.push(item)
+  }
+  return out
+}
+
+function normalizeScheduleVisualConfig(
+  raw: unknown,
+  frequency: StudioScheduleFrequency,
+): StudioScheduleVisualConfig {
+  const source = isRecord(raw) ? raw : {}
+  const defaults = defaultScheduleVisualConfig()
+  const time = source.time === undefined
+    ? defaults.time
+    : canonicalScheduleTime(source.time)
+  if (time === null) {
+    throw new StudioValidationError(`定时触发器的执行时间不合法：${String(source.time)}（需为 12 小时制，如 12:00 AM 或 2:30 PM）`)
+  }
+  const rawWeekdays = normalizeScheduleWeekdays(source.weekdays)
+  const weekdays: StudioScheduleWeekday[] = rawWeekdays.length > 0 ? rawWeekdays : ['sun']
+  if (frequency === 'weekly' && rawWeekdays.length === 0) {
+    throw new StudioValidationError('每周定时触发器至少需要选择一个星期')
+  }
+  const onMinuteRaw = source.onMinute
+  let onMinute = defaults.onMinute
+  if (onMinuteRaw !== undefined) {
+    if (
+      typeof onMinuteRaw !== 'number'
+      || !Number.isFinite(onMinuteRaw)
+      || !Number.isInteger(onMinuteRaw)
+      || onMinuteRaw < 0
+      || onMinuteRaw > 59
+    ) {
+      throw new StudioValidationError('定时触发器的分钟数必须为 0–59 的整数')
+    }
+    onMinute = onMinuteRaw
+  }
+  const rawMonthlyDays = normalizeScheduleMonthlyDays(source.monthlyDays)
+  const monthlyDays = rawMonthlyDays.length > 0 ? rawMonthlyDays : [1]
+  if (frequency === 'monthly' && rawMonthlyDays.length === 0) {
+    throw new StudioValidationError('每月定时触发器至少需要选择一个日期')
+  }
+  return { time, weekdays, onMinute, monthlyDays }
+}
+
 function normalizeHeaders(value: unknown): VariableAssignment[] {
   if (!Array.isArray(value)) return []
   const out: VariableAssignment[] = []
@@ -1584,6 +1714,46 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
     if (nodeKind === 'start') {
       const input = boundedString(data.input, 20_000)
       if (input !== undefined) nodeData.input = input
+    }
+    if (nodeKind === 'trigger-schedule') {
+      const modeRaw = data.scheduleMode === undefined ? 'visual' : data.scheduleMode
+      if (typeof modeRaw !== 'string' || !(STUDIO_SCHEDULE_MODES as readonly string[]).includes(modeRaw)) {
+        throw new StudioValidationError(`定时触发器的模式不支持：${String(modeRaw)}`)
+      }
+      const mode = modeRaw as StudioScheduleMode
+      const frequencyRaw = data.scheduleFrequency === undefined ? 'daily' : data.scheduleFrequency
+      if (
+        typeof frequencyRaw !== 'string'
+        || !(STUDIO_SCHEDULE_FREQUENCIES as readonly string[]).includes(frequencyRaw)
+      ) {
+        throw new StudioValidationError(`定时触发器的频率不支持：${String(frequencyRaw)}`)
+      }
+      const frequency = frequencyRaw as StudioScheduleFrequency
+      const timezone = (boundedString(data.scheduleTimezone, 100) ?? 'UTC').trim() || 'UTC'
+      if (!isValidTimezone(timezone)) {
+        throw new StudioValidationError(`定时触发器的时区不合法：${timezone}`)
+      }
+      const cronExpression = boundedString(data.scheduleCronExpression, 200)?.trim() ?? ''
+      if (mode === 'cron' && cronExpression === '') {
+        throw new StudioValidationError('Cron 模式需要填写 cron_expression（5 字段表达式或 @ 宏）')
+      }
+      const visualConfig = normalizeScheduleVisualConfig(
+        data.scheduleVisualConfig ?? data.visual_config,
+        frequency,
+      )
+      const spec: StudioScheduleSpec = { mode, frequency, cronExpression, visualConfig, timezone }
+      try {
+        validateScheduleSpec(spec)
+      } catch (error) {
+        if (error instanceof ScheduleConfigError) throw new StudioValidationError(error.message)
+        throw error
+      }
+      nodeData.scheduleMode = mode
+      nodeData.scheduleFrequency = frequency
+      nodeData.scheduleCronExpression = cronExpression
+      nodeData.scheduleVisualConfig = visualConfig
+      nodeData.scheduleTimezone = timezone
+      nodeData.scheduleEnabled = data.scheduleEnabled !== false
     }
     if (nodeKind === 'answer') {
       const answer = boundedString(data.answer, 32_000)
@@ -2009,6 +2179,18 @@ export function normalizeWorkflow(raw: unknown, appNameFallback = '新工作流'
       data: nodeData,
       ...(containerId ? { containerId } : {}),
     })
+  }
+
+  // Dify trigger rules: a trigger root cannot coexist with a Start node, and
+  // a schedule trigger is limited to one per workflow.
+  const startRoots = nodes.filter((node) => node.type === 'start')
+  const triggerRoots = nodes.filter((node) => isTriggerNodeKind(node.type))
+  if (startRoots.length > 0 && triggerRoots.length > 0) {
+    throw new StudioValidationError('触发器节点不能与「开始」节点共存')
+  }
+  const scheduleTriggers = triggerRoots.filter((node) => node.type === 'trigger-schedule')
+  if (scheduleTriggers.length > 1) {
+    throw new StudioValidationError('同一个工作流最多只能有一个定时触发器')
   }
 
   // Iteration/Loop bodies: body nodes live in the same node list, owned by one

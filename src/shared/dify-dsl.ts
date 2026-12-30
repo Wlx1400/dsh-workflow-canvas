@@ -12,11 +12,12 @@
  *   question-classifier (classes map to branch handles), parameter-extractor
  *   variable-aggregator, document-extractor (local paths instead of files) and
  *   list-operator (JSON array text instead of typed arrays), plus iteration,
- *   loop (linear body steps only; nested/branching bodies are lossy) and
- *   human-input (local form plus action branches; external delivery channels
- *   and file uploads are not migrated).
+ *   loop (linear body steps only; nested/branching bodies are lossy),
+ *   trigger-schedule (root scheduling node) and human-input (local form plus
+ *   action branches; external delivery channels and file uploads are not
+ *   migrated).
  *
- * Every other Dify node type (tool, agent-v2, trigger-*, ...) is skipped:
+ * Every other Dify node type (tool, agent-v2, other trigger-*, ...) is skipped:
  * the node is dropped, edges touching it are
  * removed, and a warning plus a `skippedNodes` entry explains why. Studio's
  * Tool node (a DSH Agent bridge) has no Dify import counterpart, but exports
@@ -52,6 +53,7 @@ import {
   STUDIO_QUESTION_CLASSIFIER_MAX_CLASSES,
   STUDIO_OUTPUT_VALUE_TYPES,
   effectiveLlmPromptMessages,
+  isRootNodeKind,
   normalizeDefaultValues,
   normalizeErrorStrategy,
   normalizeModelVariableParams,
@@ -59,6 +61,13 @@ import {
   normalizeWorkflow,
   StudioValidationError,
 } from './workflow'
+import {
+  defaultScheduleVisualConfig,
+  type StudioScheduleFrequency,
+  type StudioScheduleMode,
+  type StudioScheduleMonthlyDay,
+  type StudioScheduleWeekday,
+} from './schedule'
 import type {
   ComparisonOperator,
   HttpMethod,
@@ -350,6 +359,7 @@ function exportDifyEnvironmentVariables(variables: StudioEnvironmentVariable[]):
 /** Dify block type -> Studio node kind. */
 const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
   start: 'start',
+  'trigger-schedule': 'trigger-schedule',
   end: 'end',
   answer: 'answer',
   llm: 'llm',
@@ -376,6 +386,7 @@ const DIFY_TYPE_TO_KIND: Readonly<Record<string, StudioNodeKind>> = {
 /** Studio node kind -> Dify block type emitted by export. */
 const KIND_TO_DIFY_TYPE: Readonly<Record<StudioNodeKind, string>> = {
   start: 'start',
+  'trigger-schedule': 'trigger-schedule',
   end: 'end',
   answer: 'answer',
   llm: 'llm',
@@ -1883,6 +1894,36 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
         }
         break
       }
+      case 'trigger-schedule': {
+        const modeRaw = asString(entry.data.mode) ?? 'visual'
+        const frequencyRaw = asString(entry.data.frequency) ?? 'daily'
+        nodeData.scheduleMode = modeRaw as StudioScheduleMode
+        nodeData.scheduleFrequency = frequencyRaw as StudioScheduleFrequency
+        nodeData.scheduleCronExpression = asString(entry.data.cron_expression) ?? ''
+        nodeData.scheduleTimezone = asString(entry.data.timezone) ?? 'UTC'
+        const rawVisual = isRecord(entry.data.visual_config) ? entry.data.visual_config : undefined
+        const visual = defaultScheduleVisualConfig()
+        if (rawVisual) {
+          const time = asString(rawVisual.time)
+          if (time !== undefined) visual.time = time
+          if (Array.isArray(rawVisual.weekdays)) {
+            visual.weekdays = rawVisual.weekdays
+              .filter((item): item is string => typeof item === 'string')
+              .map((item) => item as StudioScheduleWeekday)
+          }
+          const onMinute = asFiniteNumber(rawVisual.on_minute)
+          if (onMinute !== undefined) visual.onMinute = onMinute
+          if (Array.isArray(rawVisual.monthly_days)) {
+            visual.monthlyDays = rawVisual.monthly_days.map((item): StudioScheduleMonthlyDay => {
+              if (item === 'last') return 'last'
+              return typeof item === 'number' ? item : Number(item)
+            })
+          }
+        }
+        nodeData.scheduleVisualConfig = visual
+        nodeData.scheduleEnabled = true
+        break
+      }
       case 'human-input': {
         nodeData.formContent = convertImportText(asString(entry.data.form_content) ?? '', ctx)
         nodeData.humanInputs = convertDifyHumanInputFields(entry.data.inputs, ctx)
@@ -2285,6 +2326,13 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
           continue
         }
       }
+    } else if (isRootNodeKind(kindById.get(source) ?? '')) {
+      // Dify commonly uses "source" for start/trigger edges; Studio stores "out".
+      if (rawHandle === '' || rawHandle === 'out' || rawHandle === 'source') {
+        sourceHandle = 'out'
+      } else {
+        warnings.push(`根部节点「${nodeById.get(source)?.data.title || source}」的出线句柄 "${rawHandle}" 不支持，已按 out 处理`)
+      }
     } else if (kindById.get(source) === 'human-input') {
       const actions = nodeById.get(source)?.data.humanActions ?? []
       if (rawHandle !== '' && actions.some((item) => item.id === rawHandle)) {
@@ -2334,7 +2382,7 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
     if (edge.sourceHandle === 'fail-branch') failBranchOut.set(edge.source, (failBranchOut.get(edge.source) ?? 0) + 1)
   }
   for (const node of studioNodes) {
-    if (node.type === 'start') continue
+    if (isRootNodeKind(node.type)) continue
     if ((incoming.get(node.id) ?? 0) === 0) {
       warnings.push(`节点「${node.data.title || node.id}」没有入线（可能因跳过节点导致），运行时会失败`)
     }
@@ -2383,15 +2431,15 @@ export function importDifyDsl(dsl: unknown, fallbackName?: string): DifyImportRe
     throw new DifyDslError(`Dify DSL 导入失败：${message}`, 'DIFY_DSL_INVALID')
   }
 
-  const starts = workflow.workflow.graph.nodes.filter((node) => node.type === 'start')
+  const starts = workflow.workflow.graph.nodes.filter((node) => isRootNodeKind(node.type))
   const terminals = workflow.workflow.graph.nodes.filter((node) => node.type === 'end' || node.type === 'answer')
   if (starts.length === 0) {
-    throw new DifyDslError('导入后没有「开始」节点：Dify DSL 缺少 start 节点或它被跳过', 'DIFY_DSL_NO_START')
+    throw new DifyDslError('导入后没有根节点：Dify DSL 缺少 start 或 trigger-schedule 节点，或它们被跳过', 'DIFY_DSL_NO_START')
   }
   if (terminals.length === 0) {
     throw new DifyDslError('导入后没有「结束」或「回答」节点：Dify DSL 缺少 end/answer 节点或它们被跳过', 'DIFY_DSL_NO_END')
   }
-  if (starts.length > 1) warnings.push(`导入后有 ${starts.length} 个开始节点；运行时要求恰好一个`)
+  if (starts.length > 1) warnings.push(`导入后有 ${starts.length} 个根节点；手动运行默认从第一个根节点开始`)
   if (terminals.length > 1) warnings.push(`导入后有 ${terminals.length} 个终端节点（结束/回答）；运行时要求至少一个`)
 
   return {
@@ -2817,6 +2865,29 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
           },
         })
         warnings.push(`工具节点「${data.title || node.id}」导出为占位 Dify tool 节点：DSH Agent 的任务 Prompt、preset、工作目录、工具提示与模型覆盖不会回写；Dify 侧需重新选择真实工具并配置参数/凭据，否则无法运行；Dify tool 节点导入仍会被跳过`)
+        break
+      }
+      case 'trigger-schedule': {
+        const visual = data.scheduleVisualConfig ?? defaultScheduleVisualConfig()
+        nodes.push({
+          id: node.id,
+          type: 'custom',
+          position: { x: node.position.x, y: node.position.y },
+          data: {
+            ...base,
+            mode: data.scheduleMode ?? 'visual',
+            frequency: data.scheduleFrequency ?? 'daily',
+            cron_expression: data.scheduleCronExpression ?? '',
+            visual_config: {
+              time: visual.time,
+              weekdays: [...visual.weekdays],
+              on_minute: visual.onMinute,
+              monthly_days: [...visual.monthlyDays],
+            },
+            timezone: data.scheduleTimezone ?? 'UTC',
+          },
+        })
+        warnings.push(`定时触发器「${data.title || node.id}」导出为 Dify trigger-schedule；Studio 的启用开关不导出，Dify 侧由发布后的触发器状态管理`)
         break
       }
       case 'loop': {
@@ -3433,6 +3504,6 @@ export function exportDifyDsl(workflow: StudioWorkflow): DifyExportResult {
       graph: { nodes, edges },
     },
   }
-  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier、parameter-extractor、variable-aggregator、document-extractor 与 list-operator 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；Dify tool 节点导入仍跳过；Studio 工具节点导出为占位 Dify tool 节点、Studio Agent 导出为占位 Dify agent 节点（均需在 Dify 侧重新配置工具与凭据）；迭代与循环仅导出线性子步骤（体分支/嵌套不完整保留）；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
+  warnings.push('导出为 Dify DSL 0.7.0 子集：answer、question-classifier、parameter-extractor、variable-aggregator、document-extractor 与 list-operator 已映射；knowledge-retrieval 导出为占位节点（dataset_ids 需在 Dify 侧重绑）；Dify tool 节点导入仍跳过；Studio 工具节点导出为占位 Dify tool 节点、Studio Agent 导出为占位 Dify agent 节点（均需在 Dify 侧重新配置工具与凭据）；迭代与循环仅导出线性子步骤（体分支/嵌套不完整保留）；定时触发器导出计划配置但启用状态不导出；多 case 条件分支只导出第一个 case；环境变量仅导出 LLM 类型')
   return { dsl, warnings }
 }

@@ -1923,5 +1923,88 @@ assert.deepEqual(byId(roundTrippedLoop.workflow, 'assign_1').data.assignments, [
   assert.ok(warningIncluded(importedByTitle.warnings, /是动作标题而非 id/))
 }
 
+// ---------------------------------------------------------------------------
+// Schedule Trigger root: visual/cron fields, root-edge mapping, export and
+// roundtrip. The node replaces Start and is not skipped.
+// ---------------------------------------------------------------------------
+{
+  const scheduleDsl = {
+    version: '0.7.0',
+    kind: 'app',
+    app: { name: 'schedule' },
+    workflow: {
+      graph: {
+        nodes: [
+          {
+            id: 'trig_1',
+            type: 'custom',
+            position: { x: 0, y: 0 },
+            data: {
+              type: 'trigger-schedule',
+              title: '每周定时',
+              mode: 'visual',
+              frequency: 'weekly',
+              visual_config: { time: '2:30 PM', weekdays: ['fri', 'mon'], on_minute: 0, monthly_days: [1] },
+              timezone: 'Asia/Shanghai',
+            },
+          },
+          { id: 'end_1', type: 'custom', position: { x: 300, y: 0 }, data: { type: 'end', title: '结束' } },
+        ],
+        edges: [
+          { id: 'e-trig-end', source: 'trig_1', target: 'end_1', sourceHandle: 'source', targetHandle: 'target' },
+        ],
+      },
+    },
+  }
+  const importedSchedule = importDifyDsl(scheduleDsl)
+  assert.ok(!(importedSchedule.skippedNodes ?? []).some((item) => item.id === 'trig_1'), 'trigger-schedule must not be skipped')
+  const importedScheduleNode = byId(importedSchedule.workflow, 'trig_1')
+  assert.equal(importedScheduleNode.type, 'trigger-schedule')
+  assert.equal(importedScheduleNode.data.scheduleMode, 'visual')
+  assert.equal(importedScheduleNode.data.scheduleFrequency, 'weekly')
+  assert.equal(importedScheduleNode.data.scheduleVisualConfig.time, '2:30 PM')
+  assert.deepEqual(importedScheduleNode.data.scheduleVisualConfig.weekdays, ['fri', 'mon'])
+  assert.equal(importedScheduleNode.data.scheduleTimezone, 'Asia/Shanghai')
+  assert.equal(importedScheduleNode.data.scheduleEnabled, true)
+  assert.equal(importedSchedule.workflow.workflow.graph.nodes.some((node) => node.type === 'start'), false)
+  assert.equal(importedSchedule.workflow.workflow.graph.edges.find((edge) => edge.source === 'trig_1').sourceHandle, 'out')
+  assert.equal(warningIncluded(importedSchedule.warnings, /出线句柄 "source"/), false)
+
+  const exportedSchedule = exportDifyDsl(importedSchedule.workflow)
+  const exportedScheduleNode = exportedSchedule.dsl.workflow.graph.nodes.find((node) => node.id === 'trig_1')
+  assert.equal(exportedScheduleNode.type, 'custom')
+  assert.equal(exportedScheduleNode.data.type, 'trigger-schedule')
+  assert.equal(exportedScheduleNode.data.mode, 'visual')
+  assert.equal(exportedScheduleNode.data.frequency, 'weekly')
+  assert.deepEqual(exportedScheduleNode.data.visual_config.weekdays, ['fri', 'mon'])
+  assert.equal(exportedScheduleNode.data.visual_config.time, '2:30 PM')
+  assert.equal(exportedScheduleNode.data.timezone, 'Asia/Shanghai')
+  assert.equal(exportedScheduleNode.data.scheduleEnabled, undefined)
+  assert.ok(warningIncluded(exportedSchedule.warnings, /导出为 Dify trigger-schedule/))
+  assert.ok(warningIncluded(exportedSchedule.warnings, /启用开关不导出/))
+
+  const roundTrippedSchedule = importDifyDsl(exportedSchedule.dsl)
+  const roundTrippedScheduleNode = byId(roundTrippedSchedule.workflow, 'trig_1')
+  assert.equal(roundTrippedScheduleNode.type, 'trigger-schedule')
+  assert.equal(roundTrippedScheduleNode.data.scheduleVisualConfig.time, '2:30 PM')
+  assert.deepEqual(roundTrippedScheduleNode.data.scheduleVisualConfig.weekdays, ['fri', 'mon'])
+  assert.equal(roundTrippedScheduleNode.data.scheduleTimezone, 'Asia/Shanghai')
+
+  const cronDsl = JSON.parse(JSON.stringify(scheduleDsl))
+  const cronTrigger = cronDsl.workflow.graph.nodes.find((node) => node.id === 'trig_1')
+  cronTrigger.data.mode = 'cron'
+  cronTrigger.data.frequency = 'daily'
+  cronTrigger.data.cron_expression = '0 9 * * 1-5'
+  cronTrigger.data.timezone = 'UTC'
+  const importedCron = importDifyDsl(cronDsl)
+  const importedCronNode = byId(importedCron.workflow, 'trig_1')
+  assert.equal(importedCronNode.data.scheduleMode, 'cron')
+  assert.equal(importedCronNode.data.scheduleCronExpression, '0 9 * * 1-5')
+  const exportedCron = exportDifyDsl(importedCron.workflow)
+  const exportedCronNode = exportedCron.dsl.workflow.graph.nodes.find((node) => node.id === 'trig_1')
+  assert.equal(exportedCronNode.data.mode, 'cron')
+  assert.equal(exportedCronNode.data.cron_expression, '0 9 * * 1-5')
+}
+
 await rm(tmpDir, { recursive: true, force: true })
-console.log('[dify-dsl-smoke] OK: import (all supported node types + iteration/loop bodies + human-input + tool skip), export structure, tool placeholder, iteration body, loop variables/break, human-input fields/actions, multi-case/legacy/error paths verified')
+console.log('[dify-dsl-smoke] OK: import (all supported node types + iteration/loop bodies + human-input + trigger-schedule + tool skip), export structure, tool placeholder, iteration body, loop variables/break, human-input fields/actions, trigger-schedule root/roundtrip, multi-case/legacy/error paths verified')

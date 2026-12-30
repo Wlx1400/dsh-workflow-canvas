@@ -4,6 +4,7 @@ import { runNodeAttempts } from './node-runner'
 import { defaultFallbackOutcome, isCancellationError } from './error-handling'
 import { summarizeOutputs } from './engine'
 import type { StudioHostConfig } from './storage'
+import { isTriggerNodeKind } from '../shared/workflow'
 import type { StudioRunEvent } from '../shared/run-events'
 import type {
   StudioErrorStrategy,
@@ -84,6 +85,16 @@ export async function runSingleNode(
       config,
       ctx,
       environmentVariables: workflow.workflow.environmentVariables ?? [],
+      ...(isTriggerNodeKind(node.type)
+        ? {
+            trigger: {
+              nodeId: node.id,
+              type: 'schedule' as const,
+              source: 'manual' as const,
+              firedAt: new Date().toISOString(),
+            },
+          }
+        : {}),
       ...(onEvent ? { emit } : {}),
       ...(signal ? { signal } : {}),
     })

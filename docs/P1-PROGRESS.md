@@ -2,7 +2,7 @@
 
 状态：**P1.0 完成；P1.1 基本完成；P1.2 部分完成；多工作流、Dify DSL 子集、Agent 节点（含模型覆盖 UI）、Answer 节点、撤销/重做、流式运行、取消运行、运行历史、单节点调试（运行到此节点 + 仅运行节点）、画布运行态标记已完成**（11 类节点 + 多工作流 + DSL + 画布历史 + 流式事件 + 历史 + 预览 + 节点状态 + 取消）。
 
-> 历史记录说明：本文件记录 2026-12-28 起的 P1 阶段；Tool 节点、迭代节点、循环节点与人工介入节点后来已在 2026-12-30 分别通过 DSH Agent 桥接、线性子步骤模型与暂停/恢复表单实现（见 [TOOL-NODE.md](./TOOL-NODE.md)、[ITERATION-NODE.md](./ITERATION-NODE.md)、[LOOP-NODE.md](./LOOP-NODE.md)、[HUMAN-INPUT.md](./HUMAN-INPUT.md)）。当前能力与限制以 [README](../README.md) 为准。
+> 历史记录说明：本文件记录 2026-12-28 起的 P1 阶段；Tool 节点、迭代节点、循环节点、人工介入节点与定时触发器后来已在 2026-12-30 分别通过 DSH Agent 桥接、线性子步骤模型、暂停/恢复表单与 Host 调度器实现（见 [TOOL-NODE.md](./TOOL-NODE.md)、[ITERATION-NODE.md](./ITERATION-NODE.md)、[LOOP-NODE.md](./LOOP-NODE.md)、[HUMAN-INPUT.md](./HUMAN-INPUT.md)、[SCHEDULE-TRIGGER.md](./SCHEDULE-TRIGGER.md)）。当前能力与限制以 [README](../README.md) 为准。
 
 ## 1. 本轮完成
 

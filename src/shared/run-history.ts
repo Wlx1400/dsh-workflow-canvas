@@ -1,7 +1,7 @@
 import type { StudioRunResult } from './workflow'
 
 export type StudioRunStatus = 'success' | 'error'
-export type StudioRunSource = 'run' | 'stream'
+export type StudioRunSource = 'run' | 'stream' | 'schedule' | 'webhook' | 'integration'
 
 export interface StudioRunRecord {
   id: string

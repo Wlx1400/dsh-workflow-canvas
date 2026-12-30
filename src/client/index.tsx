@@ -56,6 +56,7 @@ import {
   defaultWorkflow,
   defaultErrorOutputs,
   effectiveLlmPromptMessages,
+  isRootNodeKind,
   structuredOutputPropertyNames,
   type ComparisonOperator,
   type IfElseCondition,
@@ -88,6 +89,16 @@ import {
   type StudioWorkflow,
   type VariableAssignment,
 } from '../shared/workflow'
+import {
+  STUDIO_SCHEDULE_FREQUENCIES,
+  STUDIO_SCHEDULE_WEEKDAYS,
+  defaultScheduleSpec,
+  effectiveScheduleCron,
+  nextCronOccurrences,
+  type StudioScheduleMonthlyDay,
+  type StudioScheduleSpec,
+  type StudioScheduleWeekday,
+} from '../shared/schedule'
 import type { StudioRunEvent } from '../shared/run-events'
 import type { RunHistoryPayload, StudioRunRecord } from '../shared/run-history'
 import type { MonitorStats } from '../shared/monitor'
@@ -451,6 +462,9 @@ const zh = {
   'run.historyFailed': '失败',
   'run.historyEmpty': '暂无运行历史',
   'run.historyStream': '流式',
+  'run.historySchedule': '定时',
+  'run.historyWebhook': 'Webhook',
+  'run.historyIntegration': '集成',
   'run.clearHistory': '清空历史',
   'run.clearHistoryConfirm': '确定清空当前工作流的全部运行历史？此操作不可撤销。',
   'run.backToResult': '返回运行结果',
@@ -577,6 +591,9 @@ const zh = {
   'status.ranSingle': '已单独运行节点',
   'status.dirty': '有未保存的修改',
   'palette.section.basic': '基础',
+  'palette.section.trigger': '触发器',
+  'palette.triggerSchedule': '定时触发器',
+  'palette.triggerScheduleDesc': '按 Cron 或可视化计划自动运行工作流',
   'palette.section.model': '模型',
   'palette.section.logic': '逻辑与数据',
   'palette.template': '模板',
@@ -825,6 +842,40 @@ const zh = {
   'inspector.humanTimeoutUnitDay': '天',
   'inspector.humanTimeoutHint': '超时后暂停失效并需要重新运行；超时不会自动沿分支继续。',
   'inspector.humanInputHint': '运行到此节点时暂停并展示本地表单；提交后沿所选动作对应的出线继续。恢复使用暂停时的工作流快照。文件字段只保存本地路径文本，不上传或复制文件。',
+  'inspector.scheduleEnabled': '启用定时触发器',
+  'inspector.scheduleMode': '计划模式',
+  'inspector.scheduleModeVisual': '可视化',
+  'inspector.scheduleModeCron': 'Cron 表达式',
+  'inspector.scheduleFrequency': '频率',
+  'inspector.scheduleFrequencyHourly': '每小时',
+  'inspector.scheduleFrequencyDaily': '每天',
+  'inspector.scheduleFrequencyWeekly': '每周',
+  'inspector.scheduleFrequencyMonthly': '每月',
+  'inspector.scheduleOnMinute': '每小时第几分钟（0–59）',
+  'inspector.scheduleTime': '执行时间（12 小时制）',
+  'inspector.scheduleTimePlaceholder': '例如 12:00 AM 或 2:30 PM',
+  'inspector.scheduleWeekdays': '星期',
+  'inspector.scheduleWeekdaySun': '周日',
+  'inspector.scheduleWeekdayMon': '周一',
+  'inspector.scheduleWeekdayTue': '周二',
+  'inspector.scheduleWeekdayWed': '周三',
+  'inspector.scheduleWeekdayThu': '周四',
+  'inspector.scheduleWeekdayFri': '周五',
+  'inspector.scheduleWeekdaySat': '周六',
+  'inspector.scheduleMonthlyDays': '每月日期（逗号分隔，1–31 或 last）',
+  'inspector.scheduleMonthlyDaysPlaceholder': '例如 1,15,last',
+  'inspector.scheduleCron': 'Cron 表达式（5 字段或 @ 宏）',
+  'inspector.scheduleCronPlaceholder': '例如 0 9 * * 1-5 或 @daily',
+  'inspector.scheduleCronHint': '支持 5 字段标准 Cron（分 时 日 月 周）及 @hourly/@daily/@weekly/@monthly/@yearly 等宏；秒级 6 字段不支持。',
+  'inspector.scheduleTimezone': '时区（IANA）',
+  'inspector.scheduleTimezonePlaceholder': 'UTC；例如 Asia/Shanghai',
+  'inspector.scheduleTimezoneHint': '按 IANA 时区名称解析并换算为 UTC；无效时区无法保存。',
+  'inspector.scheduleHint': '保存后由后台调度器按计划运行；触发器节点与「开始」节点互斥，一个工作流最多一个定时触发器。计划运行使用空输入，可在下游引用 {{#nodes.<ID>.scheduled_at#}}、triggered_at、trigger_source。',
+  'inspector.scheduleNext': '下次运行（按当前配置估算）',
+  'inspector.scheduleCompiled': '解析后的 Cron',
+  'inspector.scheduleNextNone': '当前配置没有可执行的未来时间',
+  'inspector.scheduleInvalid': '当前计划无效',
+  'inspector.scheduleEnabledHint': '关闭后保留已保存的配置，但不会自动运行；重新启用并保存后从下一次计划开始。',
   'env.title': '模型变量（环境变量 LLM 类型）',
   'env.subtitle': '多个 LLM 节点可引用同一个变量；修改变量后引用节点共享新模型。当前仅支持 LLM 类型。',
   'env.empty': '还没有模型变量',
@@ -1088,6 +1139,9 @@ const en: Record<keyof typeof zh, string> = {
   'run.historyFailed': 'failed',
   'run.historyEmpty': 'No runs recorded yet',
   'run.historyStream': 'stream',
+  'run.historySchedule': 'schedule',
+  'run.historyWebhook': 'webhook',
+  'run.historyIntegration': 'integration',
   'run.clearHistory': 'Clear history',
   'run.clearHistoryConfirm': 'Clear all run history for this workflow? This cannot be undone.',
   'run.backToResult': 'Back to result',
@@ -1214,6 +1268,9 @@ const en: Record<keyof typeof zh, string> = {
   'status.ranSingle': 'Ran node only',
   'status.dirty': 'Unsaved changes',
   'palette.section.basic': 'Basic',
+  'palette.section.trigger': 'Triggers',
+  'palette.triggerSchedule': 'Schedule Trigger',
+  'palette.triggerScheduleDesc': 'Run the workflow automatically on a cron or visual schedule',
   'palette.section.model': 'Model',
   'palette.section.logic': 'Logic & data',
   'palette.template': 'Template',
@@ -1462,6 +1519,40 @@ const en: Record<keyof typeof zh, string> = {
   'inspector.humanTimeoutUnitDay': 'Days',
   'inspector.humanTimeoutHint': 'After expiry the pause becomes invalid and the workflow must run again; expiry does not automatically continue along a branch.',
   'inspector.humanInputHint': 'The run pauses here and shows a local form; after submission it continues along the selected action edge. Resume uses the workflow snapshot taken when the node paused. File fields store local path text only; files are not uploaded or copied.',
+  'inspector.scheduleEnabled': 'Enable schedule trigger',
+  'inspector.scheduleMode': 'Schedule mode',
+  'inspector.scheduleModeVisual': 'Visual',
+  'inspector.scheduleModeCron': 'Cron expression',
+  'inspector.scheduleFrequency': 'Frequency',
+  'inspector.scheduleFrequencyHourly': 'Hourly',
+  'inspector.scheduleFrequencyDaily': 'Daily',
+  'inspector.scheduleFrequencyWeekly': 'Weekly',
+  'inspector.scheduleFrequencyMonthly': 'Monthly',
+  'inspector.scheduleOnMinute': 'Minute of hour (0–59)',
+  'inspector.scheduleTime': 'Run time (12-hour clock)',
+  'inspector.scheduleTimePlaceholder': 'e.g. 12:00 AM or 2:30 PM',
+  'inspector.scheduleWeekdays': 'Weekdays',
+  'inspector.scheduleWeekdaySun': 'Sun',
+  'inspector.scheduleWeekdayMon': 'Mon',
+  'inspector.scheduleWeekdayTue': 'Tue',
+  'inspector.scheduleWeekdayWed': 'Wed',
+  'inspector.scheduleWeekdayThu': 'Thu',
+  'inspector.scheduleWeekdayFri': 'Fri',
+  'inspector.scheduleWeekdaySat': 'Sat',
+  'inspector.scheduleMonthlyDays': 'Days of month (comma separated, 1–31 or last)',
+  'inspector.scheduleMonthlyDaysPlaceholder': 'e.g. 1,15,last',
+  'inspector.scheduleCron': 'Cron expression (5 fields or @ macro)',
+  'inspector.scheduleCronPlaceholder': 'e.g. 0 9 * * 1-5 or @daily',
+  'inspector.scheduleCronHint': 'Supports standard 5-field Cron (minute hour day month weekday) and @hourly/@daily/@weekly/@monthly/@yearly macros; 6-field second-level expressions are not supported.',
+  'inspector.scheduleTimezone': 'Timezone (IANA)',
+  'inspector.scheduleTimezonePlaceholder': 'UTC; e.g. Asia/Shanghai',
+  'inspector.scheduleTimezoneHint': 'Parsed as an IANA timezone name and converted to UTC; invalid timezones cannot be saved.',
+  'inspector.scheduleHint': 'Once saved, the background scheduler runs the workflow on this plan. A trigger cannot coexist with a Start node, and one workflow allows at most one schedule trigger. Scheduled runs use empty input; downstream nodes can reference {{#nodes.<ID>.scheduled_at#}}, triggered_at and trigger_source.',
+  'inspector.scheduleNext': 'Next run (estimated from current config)',
+  'inspector.scheduleCompiled': 'Resolved cron',
+  'inspector.scheduleNextNone': 'The current configuration has no executable future time',
+  'inspector.scheduleInvalid': 'The current schedule is invalid',
+  'inspector.scheduleEnabledHint': 'When off, the saved configuration is kept but does not run; re-enable and save to resume from the next scheduled time.',
   'env.title': 'Model variables (LLM environment variables)',
   'env.subtitle': 'Several LLM nodes can reference the same variable; editing it updates all referencing nodes. Only the LLM type is supported for now.',
   'env.empty': 'No model variables yet',
@@ -1775,6 +1866,7 @@ function runPreview(run: StudioRunRecord): string {
 
 interface NodeLabels {
   start: string
+  triggerSchedule: string
   llm: string
   end: string
   answer: string
@@ -1801,6 +1893,7 @@ interface NodeLabels {
 
 const NODE_ACCENTS: Record<StudioNodeKind, string> = {
   start: 'var(--dsw-alias-state-success-primary, #3aa675)',
+  'trigger-schedule': 'var(--dsw-alias-state-warn-primary, #d99a2b)',
   end: 'var(--dsw-alias-state-idle-primary, #8b93a7)',
   answer: 'var(--dsw-alias-state-success-primary, #3aa675)',
   llm: 'var(--dsw-alias-button-info-fill, #4d7cff)',
@@ -1825,6 +1918,7 @@ const NODE_ACCENTS: Record<StudioNodeKind, string> = {
 
 const NODE_TAGS: Record<StudioNodeKind, string> = {
   start: 'START',
+  'trigger-schedule': 'SCHED',
   end: 'OUT',
   answer: 'ANSWER',
   llm: 'LLM',
@@ -1856,6 +1950,19 @@ function makeNode(
   const id = `node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
   let data: StudioNodeData
   if (kind === 'start') data = { kind, title: labels.start, input: labels.input }
+  else if (kind === 'trigger-schedule') {
+    const schedule = defaultScheduleSpec()
+    data = {
+      kind,
+      title: labels.triggerSchedule,
+      scheduleMode: schedule.mode,
+      scheduleFrequency: schedule.frequency,
+      scheduleCronExpression: schedule.cronExpression,
+      scheduleVisualConfig: schedule.visualConfig,
+      scheduleTimezone: schedule.timezone,
+      scheduleEnabled: true,
+    }
+  }
   else if (kind === 'llm') data = { kind, title: labels.llm, promptMessages: [{ role: 'user', text: '{{input}}' }] }
   else if (kind === 'template-transform') data = { kind, title: labels.template, template: '{{input}}' }
   else if (kind === 'if-else') {
@@ -2001,8 +2108,37 @@ function makeNode(
   return { id, type: kind, position, data } as unknown as Node
 }
 
+function scheduleSpecOf(data: StudioNodeData): StudioScheduleSpec {
+  const defaults = defaultScheduleSpec()
+  return {
+    mode: data.scheduleMode ?? defaults.mode,
+    frequency: data.scheduleFrequency ?? defaults.frequency,
+    cronExpression: data.scheduleCronExpression ?? defaults.cronExpression,
+    visualConfig: data.scheduleVisualConfig ?? defaults.visualConfig,
+    timezone: data.scheduleTimezone ?? defaults.timezone,
+  }
+}
+
 function nodePreview(data: StudioNodeData): string {
   if (data.kind === 'start') return data.input?.trim() || '—'
+  if (data.kind === 'trigger-schedule') {
+    try {
+      const spec = scheduleSpecOf(data)
+      const cron = effectiveScheduleCron(spec)
+      const next = nextCronOccurrences(cron, spec.timezone, Date.now(), 1)[0]
+      let nextLabel = '—'
+      if (next) {
+        try {
+          nextLabel = `下次 ${new Date(next).toLocaleString(undefined, { timeZone: spec.timezone })} (${spec.timezone})`
+        } catch {
+          nextLabel = `下次 ${next}`
+        }
+      }
+      return `定时 · ${data.scheduleEnabled === false ? '已停用' : '已启用'} · ${cron}\n${nextLabel}`
+    } catch {
+      return '定时 · 计划无效'
+    }
+  }
   if (data.kind === 'end') {
     const outputs = data.outputs ?? []
     return outputs.length > 0 ? outputs.map((item) => `${item.name} = ${item.value}`).join('\n') : '—'
@@ -2497,7 +2633,7 @@ function StudioNodeView({ id, data, selected }: NodeProps) {
       className={`wfc-node wfc-node-${d.kind}${selected ? ' is-selected' : ''}${runMark ? ` is-${runMark}` : ''}`}
       style={{ ['--node-accent' as string]: accent } as React.CSSProperties}
     >
-      {d.kind !== 'start' && <Handle type="target" position={Position.Left} id="in" className="wfc-handle" />}
+      {!isRootNodeKind(d.kind) && <Handle type="target" position={Position.Left} id="in" className="wfc-handle" />}
       <div className="wfc-node-head">
         <span className="wfc-node-badge">{tag}</span>
         <span className="wfc-node-title">{d.title}</span>
@@ -2556,6 +2692,7 @@ function StudioNodeView({ id, data, selected }: NodeProps) {
 
 const nodeTypes = {
   start: StudioNodeView,
+  'trigger-schedule': StudioNodeView,
   llm: StudioNodeView,
   end: StudioNodeView,
   answer: StudioNodeView,
@@ -2805,6 +2942,7 @@ function StudioPage({ locale }: StudioPageProps) {
     const outputName = sanitizeModelVariableName('output', takenOutputNames, 'output')
     const node = makeNode(kind, position, {
       start: t('palette.start'),
+      triggerSchedule: t('palette.triggerSchedule'),
       llm: t('palette.llm'),
       end: t('palette.end'),
       answer: t('palette.answer'),
@@ -2970,6 +3108,11 @@ function StudioPage({ locale }: StudioPageProps) {
           refs.push({ ref: `{{#nodes.${item.id}.${field.name}#}}`, label: `${title} · ${field.name}` })
         }
         for (const field of ['__action_id', '__action_value', '__rendered_content']) {
+          refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
+        }
+      }
+      if (data.kind === 'trigger-schedule') {
+        for (const field of ['trigger_type', 'trigger_source', 'scheduled_at', 'triggered_at']) {
           refs.push({ ref: `{{#nodes.${item.id}.${field}#}}`, label: `${title} · ${field}` })
         }
       }
@@ -4921,6 +5064,199 @@ function StudioPage({ locale }: StudioPageProps) {
     )
   }
 
+  const renderScheduleTriggerEditor = () => {
+    if (!selectedData || selectedData.kind !== 'trigger-schedule') return null
+    const defaults = defaultScheduleSpec()
+    const mode = selectedData.scheduleMode ?? defaults.mode
+    const frequency = selectedData.scheduleFrequency ?? defaults.frequency
+    const visual = selectedData.scheduleVisualConfig ?? defaults.visualConfig
+    const timezone = selectedData.scheduleTimezone ?? defaults.timezone
+    const spec = scheduleSpecOf(selectedData)
+    const updateVisual = (patch: Partial<typeof visual>): void => {
+      updateSelectedData({ scheduleVisualConfig: { ...visual, ...patch } })
+    }
+    let compiled = ''
+    let upcoming: string[] = []
+    let scheduleError = ''
+    try {
+      compiled = effectiveScheduleCron(spec)
+      upcoming = nextCronOccurrences(compiled, spec.timezone, Date.now(), 3)
+    } catch (error) {
+      scheduleError = error instanceof Error ? error.message : String(error)
+    }
+    const weekdayLabel = (day: StudioScheduleWeekday): string => t(`inspector.scheduleWeekday${day.charAt(0).toUpperCase()}${day.slice(1)}` as keyof typeof zh)
+    const toggleWeekday = (day: StudioScheduleWeekday, checked: boolean): void => {
+      const next = checked
+        ? [...visual.weekdays, day]
+        : visual.weekdays.filter((item) => item !== day)
+      updateVisual({ weekdays: STUDIO_SCHEDULE_WEEKDAYS.filter((item) => next.includes(item)) })
+    }
+    const toggleMonthlyDay = (day: StudioScheduleMonthlyDay, checked: boolean): void => {
+      const current = visual.monthlyDays
+      const next = checked
+        ? [...current, day]
+        : current.filter((item) => item !== day)
+      const numbers = [...new Set(next.filter((item): item is number => typeof item === 'number'))].sort((a, b) => a - b)
+      updateVisual({ monthlyDays: [...numbers, ...(next.includes('last') ? ['last' as const] : [])] })
+    }
+    const formattedUpcoming = upcoming.map((iso) => {
+      try {
+        return new Date(iso).toLocaleString(undefined, { timeZone: spec.timezone })
+      } catch {
+        return iso
+      }
+    })
+    const hint = t('inspector.scheduleHint').replace('<ID>', selectedId ?? '<id>')
+    return (
+      <div className="wfc-loop-editor wfc-schedule-editor">
+        <label className="wfc-schedule-enabled">
+          <input
+            type="checkbox"
+            checked={selectedData.scheduleEnabled !== false}
+            onChange={(event) => updateSelectedData({ scheduleEnabled: event.target.checked })}
+          />
+          <span>{t('inspector.scheduleEnabled')}</span>
+        </label>
+        <small>{t('inspector.scheduleEnabledHint')}</small>
+
+        <label className="wfc-field">
+          <span>{t('inspector.scheduleMode')}</span>
+          <select
+            value={mode}
+            onChange={(event) => updateSelectedData({ scheduleMode: event.target.value === 'cron' ? 'cron' : 'visual' })}
+          >
+            <option value="visual">{t('inspector.scheduleModeVisual')}</option>
+            <option value="cron">{t('inspector.scheduleModeCron')}</option>
+          </select>
+        </label>
+
+        {mode === 'visual' ? (
+          <>
+            <label className="wfc-field">
+              <span>{t('inspector.scheduleFrequency')}</span>
+              <select
+                value={frequency}
+                onChange={(event) => updateSelectedData({
+                  scheduleFrequency: event.target.value as typeof frequency,
+                })}
+              >
+                {STUDIO_SCHEDULE_FREQUENCIES.map((item) => (
+                  <option key={item} value={item}>{t(`inspector.scheduleFrequency${item.charAt(0).toUpperCase()}${item.slice(1)}` as keyof typeof zh)}</option>
+                ))}
+              </select>
+            </label>
+            {frequency === 'hourly' ? (
+              <label className="wfc-field">
+                <span>{t('inspector.scheduleOnMinute')}</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={59}
+                  step={1}
+                  value={visual.onMinute}
+                  onChange={(event) => updateVisual({
+                    onMinute: Math.min(59, Math.max(0, Math.floor(Number(event.target.value) || 0))),
+                  })}
+                />
+              </label>
+            ) : (
+              <label className="wfc-field">
+                <span>{t('inspector.scheduleTime')}</span>
+                <input
+                  value={visual.time}
+                  onChange={(event) => updateVisual({ time: event.target.value })}
+                  placeholder={t('inspector.scheduleTimePlaceholder')}
+                  spellCheck={false}
+                />
+              </label>
+            )}
+            {frequency === 'weekly' && (
+              <div className="wfc-field">
+                <span>{t('inspector.scheduleWeekdays')}</span>
+                <div className="wfc-schedule-checks">
+                  {STUDIO_SCHEDULE_WEEKDAYS.map((day) => (
+                    <label className="wfc-schedule-check" key={day}>
+                      <input
+                        type="checkbox"
+                        checked={visual.weekdays.includes(day)}
+                        onChange={(event) => toggleWeekday(day, event.target.checked)}
+                      />
+                      <span>{weekdayLabel(day)}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+            {frequency === 'monthly' && (
+              <div className="wfc-field">
+                <span>{t('inspector.scheduleMonthlyDays')}</span>
+                <div className="wfc-schedule-checks wfc-schedule-month-days">
+                  {Array.from({ length: 31 }, (_, index) => index + 1).map((day) => (
+                    <label className="wfc-schedule-check" key={day}>
+                      <input
+                        type="checkbox"
+                        checked={visual.monthlyDays.includes(day)}
+                        onChange={(event) => toggleMonthlyDay(day, event.target.checked)}
+                      />
+                      <span>{day}</span>
+                    </label>
+                  ))}
+                  <label className="wfc-schedule-check">
+                    <input
+                      type="checkbox"
+                      checked={visual.monthlyDays.includes('last')}
+                      onChange={(event) => toggleMonthlyDay('last', event.target.checked)}
+                    />
+                    <span>last</span>
+                  </label>
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <label className="wfc-field">
+            <span>{t('inspector.scheduleCron')}</span>
+            <input
+              value={selectedData.scheduleCronExpression ?? ''}
+              onChange={(event) => updateSelectedData({ scheduleCronExpression: event.target.value })}
+              placeholder={t('inspector.scheduleCronPlaceholder')}
+              spellCheck={false}
+            />
+            <small>{t('inspector.scheduleCronHint')}</small>
+          </label>
+        )}
+
+        <label className="wfc-field">
+          <span>{t('inspector.scheduleTimezone')}</span>
+          <input
+            value={timezone}
+            onChange={(event) => updateSelectedData({ scheduleTimezone: event.target.value })}
+            placeholder={t('inspector.scheduleTimezonePlaceholder')}
+            spellCheck={false}
+          />
+          <small>{t('inspector.scheduleTimezoneHint')}</small>
+        </label>
+
+        {scheduleError !== '' ? (
+          <p className="wfc-schedule-error">{t('inspector.scheduleInvalid')}：{scheduleError}</p>
+        ) : (
+          <>
+            <p className="wfc-schedule-preview">
+              <span>{t('inspector.scheduleCompiled')}:</span> <code>{compiled}</code>
+            </p>
+            <p className="wfc-schedule-preview">
+              <span>{t('inspector.scheduleNext')}:</span>{' '}
+              {formattedUpcoming.length > 0
+                ? `${formattedUpcoming.join(' · ')} (${spec.timezone})`
+                : t('inspector.scheduleNextNone')}
+            </p>
+          </>
+        )}
+        <p className="wfc-inspector-hint">{hint}</p>
+      </div>
+    )
+  }
+
   const renderHumanInputEditor = () => {
     if (!selectedData || selectedData.kind !== 'human-input') return null
     const fields = selectedData.humanInputs ?? []
@@ -6050,6 +6386,7 @@ function StudioPage({ locale }: StudioPageProps) {
     const outputName = sanitizeModelVariableName('output', takenOutputNames, 'output')
     const child = makeNode(kind, { x: 0, y: 0 }, {
       start: t('palette.start'),
+      triggerSchedule: t('palette.triggerSchedule'),
       llm: t('palette.llm'),
       end: t('palette.end'),
       answer: t('palette.answer'),
@@ -7209,6 +7546,13 @@ function StudioPage({ locale }: StudioPageProps) {
 
   const paletteSections = [
     {
+      key: 'trigger',
+      title: t('palette.section.trigger'),
+      items: [
+        { kind: 'trigger-schedule' as const, label: t('palette.triggerSchedule'), desc: t('palette.triggerScheduleDesc'), glyph: 'SCHED' },
+      ],
+    },
+    {
       key: 'basic',
       title: t('palette.section.basic'),
       items: [
@@ -7594,6 +7938,7 @@ function StudioPage({ locale }: StudioPageProps) {
               {selectedData.kind === 'iteration' && renderIterationEditor()}
               {selectedData.kind === 'loop' && renderLoopEditor()}
               {selectedData.kind === 'human-input' && renderHumanInputEditor()}
+              {selectedData.kind === 'trigger-schedule' && renderScheduleTriggerEditor()}
               {selectedData.kind === 'loop-end' && (
                 <p className="wfc-inspector-hint">{t('inspector.loopEndHint')}</p>
               )}
@@ -8134,7 +8479,15 @@ function StudioPage({ locale }: StudioPageProps) {
                     </span>
                     <span className="wfc-history-time">{formatRunTime(run.startedAt)}</span>
                     <span className="wfc-history-ms">
-                      {run.ms} ms{run.source === 'stream' ? ` · ${t('run.historyStream')}` : ''}
+                      {run.ms} ms{run.source === 'stream'
+                        ? ` · ${t('run.historyStream')}`
+                        : run.source === 'schedule'
+                          ? ` · ${t('run.historySchedule')}`
+                          : run.source === 'webhook'
+                            ? ` · ${t('run.historyWebhook')}`
+                            : run.source === 'integration'
+                              ? ` · ${t('run.historyIntegration')}`
+                              : ''}
                     </span>
                     <span className="wfc-history-preview">{runPreview(run) || t('run.empty')}</span>
                   </button>

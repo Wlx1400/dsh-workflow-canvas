@@ -3071,6 +3071,92 @@
   font-size: 11px;
 }
 
+.wfc-schedule-editor > small {
+  margin-top: -4px;
+  color: var(--wfc-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.wfc-schedule-enabled {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--wfc-text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wfc-schedule-enabled input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--wfc-accent);
+}
+
+.wfc-schedule-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wfc-schedule-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border: 1px solid var(--wfc-border);
+  border-radius: 6px;
+  background: var(--wfc-surface-2);
+  color: var(--wfc-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.wfc-schedule-check input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--wfc-accent);
+}
+
+.wfc-schedule-month-days {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+}
+
+.wfc-schedule-month-days .wfc-schedule-check {
+  justify-content: center;
+  padding: 3px 4px;
+}
+
+.wfc-schedule-preview {
+  margin: 0;
+  color: var(--wfc-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.wfc-schedule-preview code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--wfc-surface-2);
+  color: var(--wfc-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+}
+
+.wfc-schedule-error {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--wfc-danger);
+  border-radius: 7px;
+  color: var(--wfc-danger);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 @media (max-width: 720px) {
   .wfc-env-body {
     grid-template-columns: 1fr;

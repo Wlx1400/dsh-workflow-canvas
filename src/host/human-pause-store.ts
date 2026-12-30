@@ -6,8 +6,9 @@ import type {
   StudioHumanResumeCheckpoint,
   StudioWorkflow,
 } from '../shared/workflow'
+import type { StudioRunSource } from '../shared/run-history'
 
-export type HumanPauseSource = 'run' | 'stream'
+export type HumanPauseSource = StudioRunSource
 
 /** Full persisted execution state for one waiting Human Input node. */
 export interface HumanPauseRecord {
@@ -48,7 +49,13 @@ function validRecord(value: unknown): value is HumanPauseRecord {
     && isRecord(checkpoint)
     && typeof checkpoint.nodeId === 'string'
     && typeof value.startedAt === 'number'
-    && (value.source === 'run' || value.source === 'stream')
+    && (
+      value.source === 'run'
+      || value.source === 'stream'
+      || value.source === 'schedule'
+      || value.source === 'webhook'
+      || value.source === 'integration'
+    )
 }
 
 function timestamp(value: string): number {

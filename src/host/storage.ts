@@ -503,7 +503,12 @@ export function createStore(dataDir: string): StudioStore {
       appName: cleanName(input.appName, DEFAULT_NEW_APP_NAME),
       input: truncateText(typeof input.input === 'string' ? input.input : '', TRUNCATE_INPUT),
       status: input.result !== undefined ? 'success' : 'error',
-      source: input.source === 'stream' ? 'stream' : 'run',
+      source: input.source === 'stream'
+        || input.source === 'schedule'
+        || input.source === 'webhook'
+        || input.source === 'integration'
+        ? input.source
+        : 'run',
       startedAt: new Date(startedAt).toISOString(),
       finishedAt: new Date(finishedAt).toISOString(),
       ms: finishedAt - startedAt,
@@ -847,7 +852,13 @@ function isValidRunRecord(value: unknown): value is StudioRunRecord {
   if (typeof value.appName !== 'string') return false
   if (typeof value.input !== 'string') return false
   if (value.status !== 'success' && value.status !== 'error') return false
-  if (value.source !== 'run' && value.source !== 'stream') return false
+  if (
+    value.source !== 'run'
+    && value.source !== 'stream'
+    && value.source !== 'schedule'
+    && value.source !== 'webhook'
+    && value.source !== 'integration'
+  ) return false
   if (typeof value.startedAt !== 'string' || typeof value.finishedAt !== 'string') return false
   if (typeof value.ms !== 'number' || !Number.isFinite(value.ms)) return false
   return true

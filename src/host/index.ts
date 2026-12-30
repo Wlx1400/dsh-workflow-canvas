@@ -1,4 +1,5 @@
 import { registerStudioRoutes } from './http'
+import { createScheduleManager } from './schedule'
 import { createStore, resolveDataDir, type StudioHostConfig } from './storage'
 import { registerWorkflowTool } from './tool'
 
@@ -36,7 +37,12 @@ export type Config = StudioHostConfig
 export function apply(ctx: { get(name: string): unknown; effect(fn: () => (() => void) | void, label?: string): unknown; logger?: { warn?(message: string): void } }, config: StudioHostConfig = {}): void {
   const dataDir = resolveDataDir(config)
   const store = createStore(dataDir)
-  ctx.effect(() => registerStudioRoutes(ctx, config, store), 'workflow-canvas: local api')
+  const schedules = createScheduleManager(ctx, config, store)
+  ctx.effect(() => registerStudioRoutes(ctx, config, store, schedules), 'workflow-canvas: local api')
+  ctx.effect(() => {
+    schedules.start()
+    return () => schedules.stop()
+  }, 'workflow-canvas: schedule triggers')
   ctx.effect(() => {
     try {
       return registerWorkflowTool(ctx, config, store)
@@ -51,4 +57,12 @@ export function apply(ctx: { get(name: string): unknown; effect(fn: () => (() =>
 // Exported for host tests (the plugin loader only needs apply/Config).
 export { assertPublicUrl, isPrivateAddress } from './http-node'
 export { createStore, isValidAppId } from './storage'
+export { createScheduleManager } from './schedule'
+export {
+  defaultScheduleSpec,
+  effectiveScheduleCron,
+  nextCronOccurrences,
+  nextScheduleOccurrence,
+  validateScheduleSpec,
+} from '../shared/schedule'
 export { registerWorkflowTool, TOOL_NAME } from './tool'

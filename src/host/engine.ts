@@ -5,6 +5,7 @@ import { defaultFallbackOutcome, failBranchOutcome, isCancellationError } from '
 import { humanPromptBase, submitHumanInput, type HumanPauseRequest } from './human-input'
 import type { StudioHostConfig } from './storage'
 import type { StudioRunEvent } from '../shared/run-events'
+import { isRootNodeKind, isTriggerNodeKind } from '../shared/workflow'
 import type {
   StudioEdge,
   StudioErrorStrategy,
@@ -13,6 +14,7 @@ import type {
   StudioNode,
   StudioRunResult,
   StudioRunStep,
+  StudioTriggerContext,
   StudioWorkflow,
 } from '../shared/workflow'
 
@@ -20,7 +22,7 @@ interface GraphIndex {
   byId: Map<string, StudioNode>
   outgoing: Map<string, StudioEdge[]>
   incoming: Map<string, StudioEdge[]>
-  start: StudioNode
+  roots: StudioNode[]
 }
 
 function invalid(message: string): StudioError {
@@ -82,11 +84,16 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
     if (byId.has(node.id)) throw invalid(`节点 id 重复：${node.id}`)
     byId.set(node.id, node)
   }
-  const starts = nodes.filter((node) => node.type === 'start')
+  const normalStarts = nodes.filter((node) => node.type === 'start')
+  const triggerRoots = nodes.filter((node) => isTriggerNodeKind(node.type))
+  if (normalStarts.length > 0 && triggerRoots.length > 0) {
+    throw invalid('触发器节点不能与「开始」节点共存')
+  }
+  if (normalStarts.length > 1) throw invalid('工作流最多只能有一个「开始」节点')
+  const starts = [...normalStarts, ...triggerRoots]
   const terminals = nodes.filter(isTerminal)
-  if (starts.length !== 1) throw invalid('工作流必须恰好有一个「开始」节点')
+  if (starts.length === 0) throw invalid('工作流需要一个「开始」节点或触发器节点')
   if (terminals.length === 0) throw invalid('工作流至少需要一个「输出」或「回答」节点')
-  const start = starts[0]
 
   const outgoing = new Map<string, StudioEdge[]>()
   const incoming = new Map<string, StudioEdge[]>()
@@ -128,11 +135,13 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
     incoming.set(edge.target, [...(incoming.get(edge.target) ?? []), edge])
   }
 
-  const index: GraphIndex = { byId, outgoing, incoming, start }
+  const index: GraphIndex = { byId, outgoing, incoming, roots: starts }
   for (const node of nodes) {
     const inEdges = incoming.get(node.id) ?? []
-    if (node.type === 'start') {
-      if (inEdges.length !== 0) throw invalid('「开始」节点不能有入线')
+    if (node.type === 'start' || isTriggerNodeKind(node.type)) {
+      if (inEdges.length !== 0) {
+        throw invalid(node.type === 'start' ? '「开始」节点不能有入线' : `触发器节点「${node.data.title}」不能有入线`)
+      }
       requireOutgoing(index, node, 'out')
     } else if (isTerminal(node)) {
       if (inEdges.length === 0) throw invalid(`「${terminalLabel(node)}」节点至少需要一条入线`)
@@ -171,9 +180,9 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
     }
   }
 
-  // Every node must be reachable from start.
+  // Every node must be reachable from a start/trigger root.
   const reachable = new Set<string>()
-  const queue = [start.id]
+  const queue = starts.map((node) => node.id)
   while (queue.length > 0) {
     const id = queue.shift() as string
     if (reachable.has(id)) continue
@@ -181,7 +190,7 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
     for (const edge of outgoing.get(id) ?? []) queue.push(edge.target)
   }
   for (const node of nodes) {
-    if (!reachable.has(node.id)) throw invalid(`节点「${node.data.title}」从「开始」不可达`)
+    if (!reachable.has(node.id)) throw invalid(`节点「${node.data.title}」从「开始」或触发器不可达`)
   }
 
   // The whole graph must be acyclic (including inactive branches).
@@ -195,7 +204,9 @@ function buildIndex(workflow: StudioWorkflow): GraphIndex {
     }
     color.set(id, 2)
   }
-  visit(start.id)
+  for (const root of starts) {
+    if ((color.get(root.id) ?? 0) === 0) visit(root.id)
+  }
 
   return index
 }
@@ -227,6 +238,10 @@ export async function runWorkflow(
   options?: {
     stopAtNodeId?: string
     signal?: AbortSignal
+    /** Root to start from when a workflow has trigger roots (or to pick Start explicitly). */
+    startNodeId?: string
+    /** Context for a trigger root run; omitted for manual /run calls. */
+    trigger?: StudioTriggerContext
     onPause?: (request: HumanPauseRequest) => Promise<StudioHumanInputPrompt> | StudioHumanInputPrompt
     resume?: {
       checkpoint: StudioHumanResumeCheckpoint
@@ -263,8 +278,31 @@ export async function runWorkflow(
     throw new StudioError(`目标节点不存在：${stopAtNodeId}`, 'PREVIEW_TARGET_NOT_FOUND', 400)
   }
 
-  let current: StudioNode | undefined = index.start
-  let input = typeof requestedInput === 'string' ? requestedInput : (index.start.data.input ?? '')
+  const requestedRootId = typeof options?.startNodeId === 'string' && options.startNodeId !== ''
+    ? options.startNodeId
+    : undefined
+  let root = index.roots[0]
+  if (requestedRootId !== undefined) {
+    const found = index.roots.find((node) => node.id === requestedRootId)
+    if (!found) {
+      throw new StudioError(`起始节点不是工作流根节点：${requestedRootId}`, 'START_NODE_NOT_FOUND', 400)
+    }
+    root = found
+  }
+  const triggerContext: StudioTriggerContext | undefined = isTriggerNodeKind(root.type)
+    ? {
+        nodeId: root.id,
+        type: 'schedule',
+        source: options?.trigger?.source ?? 'manual',
+        firedAt: options?.trigger?.firedAt ?? new Date().toISOString(),
+        ...(options?.trigger?.scheduledAt !== undefined ? { scheduledAt: options.trigger.scheduledAt } : {}),
+        ...(options?.trigger?.payload !== undefined ? { payload: options.trigger.payload } : {}),
+      }
+    : undefined
+  let current: StudioNode | undefined = root
+  let input = root.type === 'start'
+    ? (typeof requestedInput === 'string' ? requestedInput : (root.data.input ?? ''))
+    : ''
   const outputs: Record<string, Record<string, string>> = {}
   const resultOutputs: Record<string, unknown> = {}
   const variables: Record<string, string> = {}
@@ -422,6 +460,7 @@ export async function runWorkflow(
           config,
           ctx,
           environmentVariables: workflow.workflow.environmentVariables ?? [],
+          ...(triggerContext && node.id === root.id ? { trigger: triggerContext } : {}),
           ...(onEvent ? { emit } : {}),
           ...(signal ? { signal } : {}),
         })

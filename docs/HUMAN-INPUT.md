@@ -106,7 +106,7 @@
 
 - `tests/human-input-smoke.mjs`（纳入 `npm run check`）：带字段/动作/超时的保存与加载；非法字段名/重复、保留动作 id、空标题、超时越界、嵌套在迭代体内的拒绝；`/run` 暂停且不写历史；`human-pending`；错误动作/缺字段/坏选项/坏文件列表不消费暂停；成功恢复（批准分支）；拒绝分支；流式暂停与续跑事件；两个连续人工介入节点；过期 410 与清理；预览/单节点拒绝；删除应用清理待处理暂停。
 - `tests/dify-dsl-smoke.mjs`：human-input 导入（字段、变量默认值、选项、动作、超时、delivery/v2 warning、动作出线映射）、导出、文件占位 warning、往返、`human-input-v2` 兼容。
-- 当前 `npm run check` 为 **31 个 smoke + 客户端 smoke**。
+- 当前 `npm run check` 为 **32 个 smoke + 客户端 smoke**。
 
 ## 8. 真实 DSH 验证（2026-12-30）
 

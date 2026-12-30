@@ -25,6 +25,7 @@ import type {
   StudioOutputValueType,
   StudioParameterExtractorParameter,
   StudioRunStep,
+  StudioTriggerContext,
 } from '../shared/workflow'
 import type { StudioRunEvent } from '../shared/run-events'
 
@@ -44,6 +45,8 @@ export interface NodeExecutionInput {
   signal?: AbortSignal
   /** App-level LLM environment variables for the current workflow. */
   environmentVariables?: StudioEnvironmentVariable[]
+  /** Present only when the currently executing node is a trigger root. */
+  trigger?: StudioTriggerContext
 }
 
 export interface NodeExecutionOutcome {
@@ -491,6 +494,20 @@ async function executeAgentBridge(
 const executors: Record<StudioNodeKind, NodeExecutor> = {
   async start(exec) {
     return { text: exec.input, fields: { input: exec.input } }
+  },
+
+  async 'trigger-schedule'(exec) {
+    const trigger = exec.trigger
+    return {
+      text: '',
+      fields: {
+        trigger_type: 'schedule',
+        trigger_source: trigger?.source ?? 'manual',
+        scheduled_at: trigger?.scheduledAt ?? '',
+        triggered_at: trigger?.firedAt ?? new Date().toISOString(),
+        ...(trigger?.payload ?? {}),
+      },
+    }
   },
 
   async end(exec) {

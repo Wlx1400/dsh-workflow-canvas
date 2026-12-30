@@ -85,4 +85,4 @@ LLM Inspector 提示消息与上下文区下方新增「视觉（图片输入）
 ## 7. 下一步
 
 - Dify 文件变量/启动时上传与通用文件内容块（需要新的运行入参和文件选择 UI）。
-- 相关的工作流级节点均已实现：Question Classifier、Parameter Extractor、Tool、Iteration、Loop、Human-Input、Document Extractor、List Operator（见各节点文档）；Trigger 类节点仍待实现。
+- 相关的工作流级节点均已实现：Question Classifier、Parameter Extractor、Tool、Iteration、Loop、Human-Input、Schedule Trigger、Document Extractor、List Operator（见各节点文档）；Webhook/集成触发器仍待实现。

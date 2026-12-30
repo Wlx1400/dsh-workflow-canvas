@@ -1,17 +1,18 @@
 import { promises as fs } from 'node:fs'
-import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
 
 import { StudioError } from './errors'
 import { runWorkflow } from './engine'
 import { runSingleNode } from './single-node'
-import { createHumanPauseStore, type HumanPauseRecord, type HumanPauseSource } from './human-pause-store'
-import { humanExpiresAt, humanPromptBase, submitHumanInput, type HumanPauseRequest } from './human-input'
+import { createHumanPauseStore, type HumanPauseRecord } from './human-pause-store'
+import { createHumanPauseCallback } from './human-pause-service'
+import { submitHumanInput } from './human-input'
 import { createKnowledgeStore } from './knowledge'
 import { modelSummary } from './llm'
 import { generateSchema } from './schema-generation'
 import { listHostTools } from './tools-catalog'
+import type { StudioScheduleManager } from './schedule'
 import {
   clampRunHistoryLimit,
   resolveDataDir,
@@ -240,6 +241,7 @@ async function recordRunQuietly(store: StudioStore, input: RunRecordInput): Prom
  *   POST /workflow-canvas/human-resume -> StudioRunResult     args: { pauseId, actionId, values }
  *   POST /workflow-canvas/human-resume-stream -> NDJSON stream (resume a paused run)
  *   POST /workflow-canvas/human-cancel -> { cancelled, pauseId }  args: { pauseId }
+ *   POST /workflow-canvas/schedule-status -> { plans }         args: { id? }
  *   POST /workflow-canvas/run-history -> RunHistoryPayload    body { args: { id?, limit?, clear? } }
  *   POST /workflow-canvas/monitor   -> MonitorStats             body { args: { limit? } }
  *   POST /workflow-canvas/create    -> { id, workflow, savedAt, apps }   args: { name? }
@@ -306,6 +308,7 @@ export function registerStudioRoutes(
   ctx: { get(name: string): unknown; logger?: { warn?(message: string): void } },
   config: StudioHostConfig,
   store: StudioStore,
+  schedules?: StudioScheduleManager,
 ): () => void {
   const webServer = webServerOf(ctx)
   if (!webServer) {
@@ -315,48 +318,6 @@ export function registerStudioRoutes(
   const knowledge = createKnowledgeStore(resolveDataDir(config))
   const pauses = createHumanPauseStore(resolveDataDir(config))
   void pauses.purgeExpired().catch(() => {})
-
-  /**
-   * Persist a pause callback for one run. The stored record captures the
-   * normalized workflow snapshot and engine checkpoint so a later resume never
-   * depends on the (possibly edited or unsaved) editor graph.
-   */
-  const pauseCallbackFor = (
-    history: { appId: string; appName: string },
-    workflow: StudioWorkflow,
-    input: string,
-    source: HumanPauseSource,
-    startedAt: number,
-  ): ((request: HumanPauseRequest) => Promise<StudioHumanInputPrompt>) => {
-    return async (request) => {
-      const pauseId = `hi_${randomUUID().replace(/-/g, '')}`
-      const createdAt = new Date().toISOString()
-      const node = workflow.workflow.graph.nodes.find((item) => item.id === request.nodeId)
-      const prompt: StudioHumanInputPrompt = {
-        pauseId,
-        appId: history.appId,
-        appName: history.appName,
-        nodeId: request.nodeId,
-        nodeTitle: request.nodeTitle,
-        formContent: request.formContent,
-        inputs: request.inputs,
-        actions: request.actions,
-        defaults: request.defaults,
-        createdAt,
-        expiresAt: humanExpiresAt(createdAt, node?.data.humanTimeout, node?.data.humanTimeoutUnit),
-        steps: request.checkpoint.steps,
-      }
-      await pauses.save({
-        prompt,
-        workflow,
-        input,
-        checkpoint: request.checkpoint,
-        startedAt,
-        source,
-      })
-      return prompt
-    }
-  }
 
   /**
    * Validate a Human Input submission against the paused snapshot, then claim
@@ -475,6 +436,7 @@ export function registerStudioRoutes(
         if (endpoint === 'save') {
           if (args.workflow === undefined) throw new StudioError('缺少 args.workflow', 'INVALID_REQUEST', 400)
           const saved = await store.saveApp(args.workflow, optionalAppId(args))
+          await schedules?.syncApp(saved.id)
           sendJson(res, 200, { ok: true, value: saved })
           return
         }
@@ -487,6 +449,7 @@ export function registerStudioRoutes(
         if (endpoint === 'duplicate') {
           const id = requiredStringArg(args, 'id')
           const duplicated = await store.duplicateApp(id)
+          await schedules?.syncApp(duplicated.id)
           sendJson(res, 200, { ok: true, value: duplicated })
           return
         }
@@ -494,6 +457,7 @@ export function registerStudioRoutes(
           if (typeof args.id !== 'string' || args.id === '') throw new StudioError('缺少 args.id', 'INVALID_REQUEST', 400)
           const deleted = await store.deleteApp(args.id)
           await pauses.removeByApp(args.id)
+          await schedules?.removeApp(args.id)
           sendJson(res, 200, { ok: true, value: deleted })
           return
         }
@@ -523,7 +487,7 @@ export function registerStudioRoutes(
           const history = await resolveHistoryTarget(store, args, loaded, workflow)
           const recordInput = effectiveInput(workflow, input)
           const startedAt = Date.now()
-          const onPause = pauseCallbackFor(history, workflow, recordInput, 'run', startedAt)
+          const onPause = createHumanPauseCallback(pauses, history, workflow, recordInput, 'run', startedAt)
           let result: StudioRunResult | undefined
           try {
             result = await runWorkflow(ctx, config, workflow, input, undefined, { stopAtNodeId, onPause })
@@ -576,7 +540,7 @@ export function registerStudioRoutes(
           const history = await resolveHistoryTarget(store, args, loaded, workflow)
           const recordInput = effectiveInput(workflow, input)
           const startedAt = Date.now()
-          const onPause = pauseCallbackFor(history, workflow, recordInput, 'stream', startedAt)
+          const onPause = createHumanPauseCallback(pauses, history, workflow, recordInput, 'stream', startedAt)
           // Client disconnect cancels the run (only /run-stream supports this).
           const cancelController = new AbortController()
           const onClose = (): void => {
@@ -641,11 +605,17 @@ export function registerStudioRoutes(
           sendJson(res, 200, { ok: true, value: { cancelled: true, pauseId } })
           return
         }
+        if (endpoint === 'schedule-status') {
+          const appId = optionalAppId(args)
+          const plans = schedules ? await schedules.status(appId) : []
+          sendJson(res, 200, { ok: true, value: { plans } })
+          return
+        }
         if (endpoint === 'human-resume') {
           const claim = await claimHumanResume(args)
           const { record, workflow, actionId, values } = claim
           const target = { appId: record.prompt.appId, appName: record.prompt.appName }
-          const onPause = pauseCallbackFor(target, workflow, record.input, record.source, record.startedAt)
+          const onPause = createHumanPauseCallback(pauses, target, workflow, record.input, record.source, record.startedAt)
           let result: StudioRunResult
           try {
             result = await runWorkflow(ctx, config, workflow, record.input, undefined, {
@@ -686,7 +656,7 @@ export function registerStudioRoutes(
           const claim = await claimHumanResume(args)
           const { record, workflow, actionId, values } = claim
           const target = { appId: record.prompt.appId, appName: record.prompt.appName }
-          const onPause = pauseCallbackFor(target, workflow, record.input, record.source, record.startedAt)
+          const onPause = createHumanPauseCallback(pauses, target, workflow, record.input, record.source, record.startedAt)
           const cancelController = new AbortController()
           const onClose = (): void => {
             if (!responseFinished && res.writableEnded !== true) cancelController.abort()
